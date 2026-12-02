@@ -44,6 +44,21 @@ gains separately from its loop clock and mix envelopes. A future path editor
 can supply time-varying positions to the same gain calculation. This
 milestone supports manually applied positions.
 
+## Adjust the reverb
+
+Open the assigned **Player Program** in the admin and find **Audio effects**.
+The default reverb applies to every sound unless that sound has a track
+override. Set the default to **0%** for a dry starting point, then add reverb
+to the individual sounds that need it. **100%** uses the player's original
+reverb level. Saving the program updates connected players during playback.
+
+To hear the entire room dry, open the **Player**, clear **Apply program audio
+effects**, and save. The switch controls every playback computer using that
+Player's token. Switch it back on to hear the saved program default and
+overrides again. Speaker placement and direct track levels still apply in
+both modes. These controls adjust reverb added during playback. Ambience
+already in a recording is part of its direct sound.
+
 ## What BeatSync actually does
 
 The reference studied is the supplied `beatsync-main` source tree. Paths below

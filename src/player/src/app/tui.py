@@ -141,7 +141,7 @@ def _queue_manifest_layers(manifest: dict, layers: list, player) -> None:
     for layer in layers:
         local_path = manifest.get(str(layer["sound_id"]))
         if local_path:
-            player.queue_sound(local_path, layer["gain"])
+            player.queue_sound(local_path, layer["gain"], sound_id=str(layer["sound_id"]))
     player.dequeue_cosound()
 
 
@@ -787,6 +787,12 @@ class CosoundPlayerApp(App):
             self._sync_vote_chime(info)
         except Exception as error:
             self.log(f"Vote chime refresh failed: {error}")
+        try:
+            self.player.set_track_reverb(
+                info.get("track_reverb"), enabled=info.get("program_effects_enabled", True)
+            )
+        except ValueError as error:
+            self.log(f"Invalid track reverb settings: {error}")
         if self.presence is not None:
             try:
                 self.player.set_spatial_room(info.get("spatial_room"), self.presence["instance_id"])

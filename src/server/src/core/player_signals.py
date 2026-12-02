@@ -14,7 +14,7 @@ from django.db.models.signals import (
 )
 from django.dispatch import receiver
 
-from core.models import Artist, PlayerProgram, Manager, Player, Sound
+from core.models import Artist, Manager, Player, PlayerProgram, ProgramTrackReverb, Sound
 from core.player_events import notify_players_changed
 
 
@@ -73,25 +73,31 @@ def player_deleted(sender, instance, using, **kwargs):
 )
 def program_before_save(sender, instance, using, raw=False, update_fields=None, **kwargs):
     instance._chime_changed = False
+    instance._reverb_changed = False
     instance._previous_chime_name = ""
     if raw or not instance.pk:
         return
-    if update_fields is not None and "chime" not in update_fields:
+    watches_chime = update_fields is None or "chime" in update_fields
+    watches_reverb = update_fields is None or "reverb_send_percent" in update_fields
+    if not (watches_chime or watches_reverb):
         return
     previous = (
-        PlayerProgram.objects.using(using)
-        .filter(pk=instance.pk)
-        .values_list("chime", flat=True)
-        .first()
+        PlayerProgram.objects.using(using).filter(pk=instance.pk)
+        .values("chime", "reverb_send_percent").first()
     )
+    if previous is None:
+        return
+    instance._reverb_changed = watches_reverb and previous["reverb_send_percent"] != instance.reverb_send_percent
+    if not watches_chime:
+        return
     current = instance.chime.name if instance.chime else ""
     newly_uploaded = bool(
         instance.chime
         and not getattr(instance.chime, "_committed", True)
     )
-    instance._chime_changed = newly_uploaded or previous != current
+    instance._chime_changed = newly_uploaded or previous["chime"] != current
     if instance._chime_changed:
-        instance._previous_chime_name = previous or ""
+        instance._previous_chime_name = previous["chime"] or ""
 
 
 @receiver(
@@ -100,7 +106,7 @@ def program_before_save(sender, instance, using, raw=False, update_fields=None, 
     dispatch_uid="player_events.program_saved",
 )
 def program_saved(sender, instance, using, raw=False, created=False, **kwargs):
-    if raw or created or not getattr(instance, "_chime_changed", False):
+    if raw or created or not (instance._chime_changed or instance._reverb_changed):
         return
     player_ids = (
         Player.objects.using(using)
@@ -120,6 +126,14 @@ def program_saved(sender, instance, using, raw=False, created=False, **kwargs):
             ),
             using=using,
         )
+
+
+@receiver(post_save, sender=ProgramTrackReverb)
+@receiver(post_delete, sender=ProgramTrackReverb)
+def track_reverb_changed(sender, instance, using, raw=False, **kwargs):
+    if not raw:
+        player_ids = Player.objects.using(using).filter(program_id=instance.program_id).values_list("pk", flat=True)
+        notify_players_changed(player_ids, using=using)
 
 
 @receiver(

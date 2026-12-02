@@ -45,6 +45,9 @@ class SelectablePostTests(TestCase):
                     'algorithm_exploration_probability': 0.5,
                     'algorithm_exploration_size': 5,
                     'chime_volume': 0.5,
+                    'reverb_send_percent': 100,
+                    'track_reverb_overrides-TOTAL_FORMS': 0,
+                    'track_reverb_overrides-INITIAL_FORMS': 0,
                     'baseline': '',
                 },
             )

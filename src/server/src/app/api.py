@@ -95,6 +95,14 @@ def get_player(request) -> dict:
         "program_id": player.program_id,
         "playback_sync": player.playback_sync,
         "spatial_room": room_snapshot(player),
+        "program_effects_enabled": player.program_effects_enabled,
+        "track_reverb": {
+            "default": player.program.reverb_send_percent / 100,
+            "sounds": {
+                str(sound_id): percent / 100
+                for sound_id, percent in player.program.track_reverb_overrides.values_list("sound_id", "send_percent")
+            },
+        },
         "runtime": {
             "state_refresh_interval_seconds": player.state_refresh_interval_seconds,
         },

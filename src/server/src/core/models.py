@@ -540,6 +540,11 @@ class Player(DjangoDB.Model):
         related_name="player",
         blank=True,
     )
+    program_effects_enabled = DjangoDB.BooleanField(
+        default=True,
+        verbose_name="apply program audio effects",
+        help_text="Apply this program's track effects to this player. Switch off to hear the dry tracks.",
+    )
     playing: Prediction = SchemaField(default=Prediction)
     playback_sync = DjangoDB.JSONField(default=dict, editable=False)
     sleeping = DjangoDB.BooleanField(default=True)
@@ -1011,6 +1016,12 @@ class PlayerProgram(DjangoDB.Model):
             "The baseline must also be in this program's sound collection."
         ),
     )
+    reverb_send_percent = DjangoDB.PositiveSmallIntegerField(
+        default=100,
+        validators=[MaxValueValidator(100)],
+        verbose_name="default reverb send (%)",
+        help_text="Amount sent to the player's reverb for tracks without an override. 0 is dry and 100 uses the full send.",
+    )
     chime = DjangoDB.FileField(
         upload_to=chime_upload_path,
         blank=True,
@@ -1044,6 +1055,10 @@ class PlayerProgram(DjangoDB.Model):
     class Meta:
         ordering = ["-post__publication_date", "-post__created_at"]
         constraints = [
+            DjangoDB.CheckConstraint(
+                condition=DjangoDB.Q(reverb_send_percent__lte=100),
+                name="playerprogram_reverb_send_range",
+            ),
             DjangoDB.CheckConstraint(
                 condition=DjangoDB.Q(algorithm_refresh_interval_seconds__gte=5),
                 name="playerprogram_algorithm_refresh_at_least_5",
@@ -1261,6 +1276,29 @@ class PlayerProgram(DjangoDB.Model):
         return reverse(
             "vote:vote", urlconf="config.urls", query={"player": player.token}
         )
+
+
+class ProgramTrackReverb(DjangoDB.Model):
+    """How much of one sound this program sends to the player's reverb."""
+
+    program = DjangoDB.ForeignKey(
+        PlayerProgram, on_delete=DjangoDB.CASCADE, related_name="track_reverb_overrides",
+    )
+    sound = DjangoDB.ForeignKey(Sound, on_delete=DjangoDB.CASCADE)
+    send_percent = DjangoDB.PositiveSmallIntegerField(
+        validators=[MaxValueValidator(100)],
+        verbose_name="reverb send (%)",
+    )
+
+    class Meta:
+        verbose_name = "track reverb override"
+        constraints = [
+            DjangoDB.UniqueConstraint(fields=["program", "sound"], name="unique_program_track_reverb"),
+            DjangoDB.CheckConstraint(condition=DjangoDB.Q(send_percent__lte=100), name="track_reverb_send_range"),
+        ]
+
+    def __str__(self):
+        return f"{self.sound} ({self.send_percent}%)"
 
 
 class Comment(DjangoDB.Model):

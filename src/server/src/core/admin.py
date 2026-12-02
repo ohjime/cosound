@@ -22,8 +22,8 @@ from unfold.contrib.filters.admin import FieldTextFilter
 from unfold.forms import AdminPasswordChangeForm, UserChangeForm, UserCreationForm
 from taggit.models import Tag
 
-from core.models import Manager, User, Sound, Player, Listener, Cosound, Artist, Set, Comment, PlayerProgram, Post, Prediction
-from core.forms import PlayerProgramForm, SoundForm
+from core.models import Manager, User, Sound, Player, Listener, Cosound, Artist, Set, Comment, PlayerProgram, ProgramTrackReverb, Post, Prediction
+from core.forms import PlayerProgramForm, ProgramTrackReverbForm, SoundForm
 from core.post_admin import PostAdmin, PostLinkAdmin
 from core.spatial_room import LayoutConflict, LayoutEdit, apply_layout, room_snapshot
 
@@ -274,9 +274,42 @@ class SoundAdmin(FileFormAdmin, ModelAdmin, ImportExportModelAdmin):  # type: ig
 admin.site.register(Post, PostAdmin)
 
 
+class ProgramTrackReverbInline(TabularInline):
+    model = ProgramTrackReverb
+    form = ProgramTrackReverbForm
+    fields = ["sound", "send_percent"]
+    autocomplete_fields = ["sound"]
+    extra = 0
+    verbose_name = "track reverb override"
+    verbose_name_plural = "Track reverb overrides"
+
+    def get_autocomplete_fields(self, request):
+        # Program editors can select tracks from the collection picker, even
+        # when their role cannot access the Sound admin's autocomplete API.
+        if self.admin_site.get_model_admin(Sound).has_view_or_change_permission(request):
+            return self.autocomplete_fields
+        return ()
+
+    # Overrides are part of the program's audio settings.
+    def has_change_permission(self, request, obj=None):
+        return request.user.has_perm("core.change_playerprogram")
+
+    def has_add_permission(self, request, obj=None):
+        if obj is None:
+            return request.user.has_perm("core.add_playerprogram")
+        return self.has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return self.has_change_permission(request, obj)
+
+    def has_view_permission(self, request, obj=None):
+        return self.has_change_permission(request, obj) or request.user.has_perm("core.view_playerprogram")
+
+
 @admin.register(PlayerProgram)
 class PlayerProgramAdmin(FileFormAdminMixin, PostLinkAdmin):
     form = PlayerProgramForm
+    inlines = [ProgramTrackReverbInline]
     list_display = ["post"]
     filter_horizontal = ["collection"]
     autocomplete_fields = ["post", "baseline"]
@@ -313,6 +346,16 @@ class PlayerProgramAdmin(FileFormAdminMixin, PostLinkAdmin):
                     "algorithm_exploration_size",
                     "baseline",
                 ],
+            },
+        ),
+        (
+            "Audio effects",
+            {
+                "description": (
+                    "Add a track override below to give that sound its own reverb level. "
+                    "Remove the override to use the program default again."
+                ),
+                "fields": ["reverb_send_percent"],
             },
         ),
     ]
@@ -352,6 +395,7 @@ class PlayerAdmin(ModelAdmin):
                 "fields": [
                     "program",
                     "program_edit_link",
+                    "program_effects_enabled",
                     "playing_display",
                 ],
             },

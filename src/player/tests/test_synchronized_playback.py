@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from app.devices import OutputDevice
+from app.spatial import make_renderer
 from app.player import (
     LOCAL_ENTRY_FADE_SECONDS,
     RESUME_GAP_SECONDS,
@@ -37,7 +38,7 @@ class SynchronizedPlaybackTests(unittest.TestCase):
             sum((src["signal"] for src in sources), np.zeros((frames, 1), np.float32)),
             np.zeros(frames, np.float32),
         )
-        player.reverb.process = lambda send: np.zeros((len(send), 1), np.float32)
+        player.reverb.process = lambda send, **_: np.zeros((len(send), 1), np.float32)
         return player
 
     def install(self, player, descriptor=None, gain=1, data=None, settle=True):
@@ -69,6 +70,57 @@ class SynchronizedPlaybackTests(unittest.TestCase):
         a = self.render(first, 1030.01, latency=0.01)
         b = self.render(late, 1030.01, latency=0.19)
         np.testing.assert_allclose(a, b, atol=1e-7)
+
+    def test_live_reverb_edits_ramp_the_send_and_keep_loop_phase_in_both_mixers(self):
+        for synchronized in (True, False):
+            with self.subTest(synchronized=synchronized):
+                player = self.player()
+                player.renderer = make_renderer(player.layout, player.fs)
+                player.reverb.process = Mock(side_effect=lambda send, **_: np.zeros((len(send), 1), np.float32))
+                if synchronized:
+                    self.install(player, timeline(fade=0))
+                else:
+                    player.queue_sound("one.wav", 1, sound_id="1")
+                    data = np.full((48000, 1), 0.5, np.float32)
+                    with patch("app.player.sf.read", return_value=(data, 48000)):
+                        player.dequeue_cosound()
+                    player.active_tracks["one.wav"]["curr_gain"] = 1.0
+                frames = player._reverb_fade_samples // 2
+                settings = {"default": 0.75, "sounds": {"1": 0.0}}
+                def render(block):
+                    dry = self.render(player, 1030 + block * frames / player.fs, frames)
+                    np.testing.assert_allclose(dry, 0.5)
+                    return player.reverb.process.call_args.args[0]
+
+                np.testing.assert_allclose(render(0), 0.5)
+                player.set_track_reverb(settings)
+                first, second = render(1), render(2)
+                self.assertGreater(first[0], 0.49)
+                self.assertAlmostEqual(first[-1], 0.25, places=5)
+                self.assertAlmostEqual(second[-1], 0.0)
+                player.set_track_reverb({"default": 0.75, "sounds": {}})
+                render(3)
+                self.assertAlmostEqual(render(4)[-1], 0.375)
+                player.set_track_reverb(settings, enabled=False)
+                render(5)
+                self.assertAlmostEqual(render(6)[-1], 0.0)
+                self.assertFalse(player.reverb.process.call_args.kwargs["enabled"])
+                player.set_track_reverb(None)
+                render(7)
+                self.assertAlmostEqual(render(8)[-1], 0.5)
+                self.assertTrue(player.reverb.process.call_args.kwargs["enabled"])
+                pointer = "sync_ptr" if synchronized else "ptr"
+                self.assertAlmostEqual(player.active_tracks["one.wav"][pointer], frames * 9, places=4)
+
+    def test_legacy_tracks_with_sound_ids_can_join_a_new_server_timeline(self):
+        player = self.player()
+        with patch("app.player.sf.read", return_value=(np.ones((48000, 1), np.float32), 48000)):
+            player.queue_sound("one.wav", 1, sound_id=1)
+            player.queue_sound("old.wav", 1, sound_id=2)
+            player.dequeue_cosound()
+        self.install(player, timeline(fade=0))
+        np.testing.assert_allclose(self.render(player, 1030), 0.5)
+        self.assertEqual(set(player.active_tracks), {"one.wav"})
 
     def test_shared_fade_starts_at_sample_inside_callback(self):
         player = self.player()

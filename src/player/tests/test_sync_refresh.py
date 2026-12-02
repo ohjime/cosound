@@ -45,7 +45,10 @@ class RecordingPlayer:
         self.scheduled.append((dict(manifest), plan))
         self.current_plan = plan
 
-    def queue_sound(self, path, gain):
+    def set_track_reverb(self, descriptor, *, enabled=True):
+        self.track_reverb = (descriptor, enabled)
+
+    def queue_sound(self, path, gain, sound_id=None):
         self.queued.append((path, gain))
 
     def dequeue_cosound(self):
@@ -266,6 +269,17 @@ class SyncRefreshTests(unittest.TestCase):
         self.get_manifest.assert_not_called()
         self.condition.assert_not_called()
         self.apply_state.assert_not_called()
+
+    def test_reverb_and_player_bypass_refresh_without_loading_or_rescheduling(self):
+        settings = {"default": 0.1, "sounds": {"1": 0.5}}
+        for enabled in (True, False, True):
+            self.refresh({**self.initial, "track_reverb": settings, "program_effects_enabled": enabled})
+            self.assertEqual(self.player.track_reverb, (settings, enabled))
+        self.refresh(self.initial)
+        self.assertEqual(self.player.track_reverb, (None, True))
+        self.assertEqual(self.player.scheduled, [])
+        self.assertEqual(self.player.dequeue_count, 0)
+        self.get_manifest.assert_not_called()
 
     def test_layout_only_refresh_changes_routing_without_rescheduling_mix(self):
         self.app.presence = {"instance_id": "left"}

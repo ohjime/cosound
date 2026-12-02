@@ -69,6 +69,7 @@ class RoomPanner:
         steps = np.arange(1, frames + 1, dtype=np.float32) / self.fade_samples
         dry = np.zeros((frames, self.channels), dtype=np.float32)
         send = np.zeros(frames, dtype=np.float32)
+        sub = np.zeros(frames, dtype=np.float32) if self.sub_filter is not None else None
         next_gains = {}
         for source in sources:
             sound_id = source.get("sound_id")
@@ -86,11 +87,14 @@ class RoomPanner:
             dry += mono[:, None] * gains
             # Local bass and diffuse return follow only the energy assigned to
             # this device. An exclusively remote source has zero local send.
-            send += mono * np.linalg.norm(gains, axis=-1)
+            local_signal = mono * np.linalg.norm(gains, axis=-1)
+            send += local_signal * source.get("reverb_send", 1.0)
+            if sub is not None:
+                sub += local_signal
 
         self.last_gains = next_gains
-        if self.sub_filter is not None:
-            bass = self.sub_filter.process(send)
+        if sub is not None:
+            bass = self.sub_filter.process(sub)
             for channel in self.subs:
                 dry[:, channel] += bass
 

@@ -54,7 +54,7 @@ def _levels_of(buffers, sample_rate):
 
 class CommunalPlayer(ABC):
     @abstractmethod
-    def queue_sound(self, sound_path, gain):
+    def queue_sound(self, sound_path, gain, sound_id=None):
         raise NotImplementedError
 
     @abstractmethod
@@ -105,6 +105,10 @@ class SoundDevicePlayer(CommunalPlayer):
         self.renderer = make_renderer(
             self.layout, self.fs, rotation_deg_per_s=rotation_deg_per_s
         )
+        self._program_effects_enabled = True
+        self._default_reverb_send = 1.0
+        self._sound_reverb_sends = {}
+        self._reverb_fade_samples = max(1, round(self.fs * 0.05))
         self.reverb = FDNReverb(
             self.channels, self.fs, room=reverb_room, amount=reverb_amount
         )
@@ -253,10 +257,11 @@ class SoundDevicePlayer(CommunalPlayer):
 
     # --- Queueing -----------------------------------------------------------
 
-    def queue_sound(self, sound_path, gain):
+    def queue_sound(self, sound_path, gain, sound_id=None):
         """Prepares a sound to be transitioned into the mix."""
+        key = str(sound_id) if sound_id is not None else None
         with self.lock:
-            self.pending_queue[str(sound_path)] = float(gain)
+            self.pending_queue[str(sound_path)] = (float(gain), key)
 
     def _assign_azimuth(self):
         if not self._positions:
@@ -295,7 +300,7 @@ class SoundDevicePlayer(CommunalPlayer):
 
         # Load audio outside the lock to avoid blocking the real-time callback.
         new_tracks = {}
-        for path, target_gain in pending.items():
+        for path, (target_gain, sound_id) in pending.items():
             data, sr = sf.read(path, dtype="float32", always_2d=True)
             if sr != self.fs:
                 data = resample_audio(data, sr, self.fs)
@@ -304,15 +309,18 @@ class SoundDevicePlayer(CommunalPlayer):
             new_tracks[path] = {
                 "data": data,
                 "ptr": 0,
+                "sound_id": sound_id,
                 "curr_gain": 0.0,
                 "target_gain": float(target_gain),
             }
 
         with self.lock:
-            for path, target_gain in pending.items():
+            for path, (target_gain, sound_id) in pending.items():
                 track = self.active_tracks.get(path)
                 if track:
                     track["target_gain"] = float(target_gain)
+                    if sound_id is not None:
+                        track["sound_id"] = sound_id
                     continue
                 new_track = new_tracks.get(path)
                 if new_track:
@@ -340,8 +348,9 @@ class SoundDevicePlayer(CommunalPlayer):
                     skipped.append(sound_id)
                 continue
             path = str(path)
-            if path in existing and existing[path].get("sound_id") == sound_id:
-                prepared[path] = existing[path]
+            track = existing.get(path)
+            if track and track.get("sound_id") == sound_id and "duration" in track:
+                prepared[path] = track
                 continue
             try:
                 data, sr = sf.read(path, dtype="float32", always_2d=True)
@@ -393,6 +402,40 @@ class SoundDevicePlayer(CommunalPlayer):
                 # Keep earlier queued deadlines until the callback passes them.
                 self._sync_plans.append(plan)
         return skipped
+
+    def set_track_reverb(self, descriptor, *, enabled=True):
+        """Replace the program's sends without touching the playback timeline."""
+        if type(enabled) is not bool:
+            raise ValueError("Program effects enabled must be a boolean")
+        if descriptor is None or not enabled:
+            default, sounds = float(enabled), {}
+        else:
+            if not isinstance(descriptor, dict):
+                raise ValueError("Invalid track reverb settings")
+            default = descriptor.get("default")
+            sounds = descriptor.get("sounds")
+            if not isinstance(sounds, dict) or any(
+                type(level) not in (float, int) or not 0 <= level <= 1
+                for level in (default, *sounds.values())
+            ):
+                raise ValueError("Reverb sends must be between 0 and 1")
+        with self.lock:
+            self._program_effects_enabled = enabled
+            self._default_reverb_send = default
+            self._sound_reverb_sends = dict(sounds)
+
+    def _reverb_send(self, track, frames):
+        """Ramp an edited send at audio rate; new layers start at their saved level."""
+        target = self._sound_reverb_sends.get(track.get("sound_id"), self._default_reverb_send)
+        current = track.get("reverb_send", target)
+        if current == target or not frames:
+            track["reverb_send"] = current
+            return current
+        delta = target - current
+        steps = np.arange(1, frames + 1, dtype=np.float32) / self._reverb_fade_samples
+        envelope = current + np.sign(delta) * np.minimum(steps, abs(delta))
+        track["reverb_send"] = float(envelope[-1]) if steps[-1] < abs(delta) else target
+        return envelope
 
     def set_spatial_room(self, snapshot, instance_id):
         plan = RoomGains.from_snapshot(snapshot, instance_id, self.channels)
@@ -481,7 +524,7 @@ class SoundDevicePlayer(CommunalPlayer):
         sources, levels = [], {}
         for path, track in list(self.active_tracks.items()):
             sound_id = track.get("sound_id")
-            if sound_id is None:
+            if sound_id is None or "duration" not in track:
                 del self.active_tracks[path]
                 continue
             gain = np.zeros(frames)
@@ -492,7 +535,10 @@ class SoundDevicePlayer(CommunalPlayer):
             # Loop origins stay fixed across gain changes, removals and rejoins.
             chunk = loop_chunk(track, frames, server_time, plans[-1].epoch, self.fs)
             signal = (chunk * gain[:, None]).astype(np.float32)
-            sources.append({"signal": signal, "azimuth": track["azimuth"], "sound_id": sound_id})
+            sources.append({
+                "signal": signal, "azimuth": track["azimuth"], "sound_id": sound_id,
+                "reverb_send": self._reverb_send(track, frames),
+            })
             levels[path] = float(np.max(np.abs(signal))) if frames else 0.0
 
         # Retain the active envelope and future deadlines, not the entire run.
@@ -589,7 +635,10 @@ class SoundDevicePlayer(CommunalPlayer):
                     ramp = np.full(frames, current, dtype=np.float32)
 
                 gained = (chunk * ramp[:, np.newaxis]).astype(np.float32)
-                sources.append({"signal": gained, "azimuth": track.get("azimuth")})
+                sources.append({
+                    "signal": gained, "azimuth": track.get("azimuth"),
+                    "reverb_send": self._reverb_send(track, frames),
+                })
                 if gained.size:
                     levels[path] = float(np.max(np.abs(gained)))
 
@@ -598,6 +647,7 @@ class SoundDevicePlayer(CommunalPlayer):
                 if track["curr_gain"] <= 0 and track["target_gain"] == 0:
                     del self.active_tracks[path]
 
+            effects_enabled = self._program_effects_enabled
             output_gain = 0.0 if self.muted else self.master_gain
             self.levels = {
                 path: min(1.0, peak * output_gain) for path, peak in levels.items()
@@ -610,7 +660,7 @@ class SoundDevicePlayer(CommunalPlayer):
                 (server_time - self._sync_plans[-1].epoch) * self.renderer.rotation_deg_per_s
             ) % 360.0
         dry, send = self._room_panner.render(sources, frames, room_plan, self.renderer)
-        wet = self.reverb.process(send)
+        wet = self.reverb.process(send, enabled=effects_enabled)
         mix = dry + wet
 
         # Average the mix's own level before the chime joins it, so the

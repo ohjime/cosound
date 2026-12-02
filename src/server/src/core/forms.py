@@ -4,8 +4,8 @@ from django import forms
 from django.forms import ModelForm
 from taggit.models import Tag
 from unfold.widgets import UnfoldAdminSelect2MultipleWidget
-from core.widgets import AudioUploadWidget
-from core.models import Comment, PlayerProgram, Post, Sound, User
+from core.widgets import AudioUploadWidget, ReverbPercentWidget
+from core.models import Comment, PlayerProgram, Post, ProgramTrackReverb, Sound, User
 from core.fonts import article_font_choices
 from core.post_widgets import AuthorsWidget, EasyMDEWidget
 
@@ -101,6 +101,17 @@ class PostForm(forms.ModelForm):
         return self.cleaned_data.get("authors") or []
 
 
+class ProgramTrackReverbForm(forms.ModelForm):
+    send_percent = forms.IntegerField(
+        min_value=0, max_value=100, initial=0, label="Reverb (%)", widget=ReverbPercentWidget,
+    )
+
+    class Meta:
+        model = ProgramTrackReverb
+        fields = ["sound", "send_percent"]
+        labels = {"sound": "Track"}
+
+
 class PlayerProgramForm(FileFormMixin, forms.ModelForm):
     chime = UploadedFileField(
         required=False,
@@ -115,11 +126,14 @@ class PlayerProgramForm(FileFormMixin, forms.ModelForm):
 
     class Meta:
         model = PlayerProgram
+        widgets = {"reverb_send_percent": ReverbPercentWidget}
+        labels = {"reverb_send_percent": "Default track reverb (%)"}
         fields = [
             "post",
             "collection",
             "chime",
             "chime_volume",
+            "reverb_send_percent",
             "algorithm_refresh_interval_seconds",
             "algorithm_active_listener_minutes",
             "algorithm_sleep_after_minutes",

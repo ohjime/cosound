@@ -73,6 +73,7 @@ class ChimeAudioTests(unittest.TestCase):
         player.channels = 2
         player.master_gain = 0.7
         player.muted = False
+        player._program_effects_enabled = True
         player.active_tracks = {}
         player.pending_queue = {"current-mix.wav": 0.5}
         player.fs = 48000
@@ -89,7 +90,7 @@ class ChimeAudioTests(unittest.TestCase):
         player.renderer = Mock()
         player.renderer.render.side_effect = lambda sources, frames: (np.zeros((frames, 2), np.float32), np.zeros((frames, 2), np.float32))
         player.reverb = Mock()
-        player.reverb.process.side_effect = lambda send: np.zeros_like(send)
+        player.reverb.process.side_effect = lambda send, **_: np.zeros_like(send)
         return player
 
     def test_one_shot_finishes_without_altering_mix_or_looping(self):

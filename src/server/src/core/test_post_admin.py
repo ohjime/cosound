@@ -1,6 +1,7 @@
 from urllib.parse import parse_qs, urlsplit
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.templatetags.static import static
 from django.test import TestCase
 from django.urls import resolve, reverse
@@ -66,6 +67,9 @@ class PlayerProgramAdminTests(TestCase):
             "algorithm_exploration_probability": 0.5,
             "algorithm_exploration_size": 5,
             "chime_volume": 0.5,
+            "reverb_send_percent": 100,
+            "track_reverb_overrides-TOTAL_FORMS": 0,
+            "track_reverb_overrides-INITIAL_FORMS": 0,
             "baseline": "",
             **overrides,
         }
@@ -103,6 +107,29 @@ class PlayerProgramAdminTests(TestCase):
         ])
         self.assertEqual(list(post.collection.all()), [self.sound])
         self.assertIsNotNone(post.post.publication_date)
+
+    def test_program_editor_can_set_track_reverb_without_sound_admin_permission(self):
+        editor = get_user_model().objects.create_user(
+            username="program-editor", email="editor@example.com", is_staff=True,
+        )
+        editor.user_permissions.add(Permission.objects.get(codename="change_playerprogram"))
+        self.client.force_login(editor)
+        url = reverse("admin:core_playerprogram_change", args=[self.player.program_id])
+        page = self.client.get(url)
+        picker = page.context["inline_admin_formsets"][0].formset.empty_form["sound"]
+        self.assertIn(self.sound.title, str(picker))
+        self.assertNotIn("data-ajax--url", str(picker))
+
+        data = self.program_fields(collection=[self.sound.pk], reverb_send_percent=25)
+        data.update({
+            "track_reverb_overrides-TOTAL_FORMS": 1,
+            "track_reverb_overrides-0-sound": self.sound.pk,
+            "track_reverb_overrides-0-send_percent": 0,
+        })
+        self.assertRedirects(self.client.post(url, data), reverse("admin:core_playerprogram_changelist"))
+        self.player.program.refresh_from_db()
+        self.assertEqual(self.player.program.reverb_send_percent, 25)
+        self.assertEqual(self.player.program.track_reverb_overrides.get(sound=self.sound).send_percent, 0)
 
     def test_existing_program_can_publish_with_an_empty_collection(self):
         post = PlayerProgram.objects.create(post=Post.objects.create(title="Draft", composer=self.admin))

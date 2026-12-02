@@ -263,7 +263,7 @@ class PlayerUIUpdateTests(unittest.IsolatedAsyncioTestCase):
                 app._show_live_status("Reconnecting… (polling active)")
                 self.assertIn("RECONNECTING", str(app.query_one("#live-status", Static).content))
 
-        player.queue_sound.assert_called_once_with("/conditioned/1.wav", 0.5)
+        player.queue_sound.assert_called_once_with("/conditioned/1.wav", 0.5, sound_id="1")
         player.dequeue_cosound.assert_called_once_with()
 
     async def test_textual_worker_triggers_coalesced_refresh_and_cancels_on_exit(self):

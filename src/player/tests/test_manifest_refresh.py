@@ -18,7 +18,10 @@ class FakePlayer:
         self.vote_chimes = []
         self.vote_chime_volumes = []
 
-    def queue_sound(self, path, gain):
+    def set_track_reverb(self, descriptor, *, enabled=True):
+        self.track_reverb = (descriptor, enabled)
+
+    def queue_sound(self, path, gain, sound_id=None):
         self.queued.append((path, gain))
         self.queue_threads.append(current_thread().name)
 

@@ -102,6 +102,8 @@ class SpatialRenderer(ABC):
 
         ``sources`` items: ``{"signal": (frames, src_ch) float32, "azimuth":
         float | None}``. ``signal`` already has its per-track gain applied.
+        An optional ``reverb_send`` scales its mono contribution to the reverb
+        bus (a scalar or a per-frame ramp).
         """
 
 
@@ -173,7 +175,7 @@ class VBAPRenderer(SpatialRenderer):
 
         for src in sources:
             mono = _downmix_mono(src["signal"])
-            send += mono
+            send += mono * src.get("reverb_send", 1.0)
             if sub is not None:
                 sub += mono
             az = src.get("azimuth")
@@ -218,16 +220,17 @@ class DecorrelatedUpmixRenderer(SpatialRenderer):
         for src in sources:
             sig = src["signal"]
             if sig.ndim == 1 or sig.shape[1] == 1:
-                m = _downmix_mono(sig)
-                left += m
-                right += m
+                mono = _downmix_mono(sig)
+                left += mono
+                right += mono
             else:
                 left += sig[:, 0]
                 right += sig[:, 1]
-        send = 0.5 * (left + right)
+                mono = 0.5 * (sig[:, 0] + sig[:, 1])
+            send += mono * src.get("reverb_send", 1.0)
 
         if self.channels == 1:
-            out[:, 0] = send
+            out[:, 0] = 0.5 * (left + right)
             return out, send
 
         for ch in range(self.channels):
@@ -265,12 +268,12 @@ class StereoPanRenderer(SpatialRenderer):
                 mono = _downmix_mono(sig)
                 out[:, 0] += mono * gl
                 out[:, 1] += mono * gr
-                send += mono
+                send += mono * src.get("reverb_send", 1.0)
             else:
                 # Already-stereo content keeps its own image; don't re-pan it.
                 out[:, 0] += sig[:, 0]
                 out[:, 1] += sig[:, 1]
-                send += 0.5 * (sig[:, 0] + sig[:, 1])
+                send += 0.5 * (sig[:, 0] + sig[:, 1]) * src.get("reverb_send", 1.0)
 
         return out, send
 

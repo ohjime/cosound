@@ -60,6 +60,8 @@ class FDNReverb:
         self.damp_state = np.zeros(self.m, dtype=np.float32)
         self.damping = 0.35  # one-zero LP coefficient in the feedback path
 
+        self._bypass_gain = 1.0
+        self._fade_samples = max(1, round(fs * 0.05))
         self.set_room(room)
         self.set_amount(amount)
 
@@ -81,17 +83,26 @@ class FDNReverb:
             buf.fill(0.0)
         self.damp_state.fill(0.0)
 
-    def process(self, send: np.ndarray) -> np.ndarray:
+    def process(self, send: np.ndarray, *, enabled=True) -> np.ndarray:
         """Render the mono ``send`` (shape ``(frames,)``) to ``(frames, N)`` wet."""
         send = np.ascontiguousarray(send, dtype=np.float32).reshape(-1)
         frames = send.shape[0]
         out = np.zeros((frames, self.channels), dtype=np.float32)
-        if self.wet_gain <= 0.0 or frames == 0:
-            # Still advance the delay lines so the tail stays time-consistent.
-            self._advance(send, out, frames)
+        if frames == 0 or (not enabled and self._bypass_gain == 0.0):
             return out
-        self._advance(send, out, frames)
+        # Let the existing tail close smoothly on bypass. Clear the delay lines
+        # at silence so an old tail cannot return after effects are re-enabled.
+        self._advance(send if enabled else np.zeros_like(send), out, frames)
         out *= self.wet_gain
+        target = float(enabled)
+        if self._bypass_gain != target:
+            delta = target - self._bypass_gain
+            step = np.arange(1, frames + 1, dtype=np.float32) / self._fade_samples
+            gain = self._bypass_gain + np.sign(delta) * np.minimum(step, abs(delta))
+            out *= gain[:, None]
+            self._bypass_gain = target if step[-1] >= abs(delta) else float(gain[-1])
+            if self._bypass_gain == 0.0:
+                self.reset()
         return out
 
     def _advance(self, send: np.ndarray, out: np.ndarray, frames: int) -> None:

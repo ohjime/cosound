@@ -1,0 +1,38 @@
+{% load static %}
+{% if original and has_change_permission and not is_popup %}
+    <link rel="stylesheet" href="{% static 'core/css/room_layout.css' %}">
+    <section class="room-layout" aria-labelledby="room-layout-heading" data-room-layout data-url="{% url 'admin:core_player_room_layout' original.pk %}">
+        {% csrf_token %}
+        <header class="room-layout__header">
+            <div>
+                <h2 id="room-layout-heading">Room map</h2>
+                <p>Place speakers to match the room. Move a layer closer to a speaker to hear more of it there.</p>
+            </div>
+            <label class="room-layout__switch">
+                <input type="checkbox" role="switch" data-enabled disabled>
+                Spatial mix
+            </label>
+        </header>
+
+        <div class="room-layout__body">
+            <div class="room-layout__stage">
+                <div class="room-layout__plane" data-plane role="group" aria-label="Speaker and layer positions" aria-describedby="room-layout-help"></div>
+            </div>
+            <div class="room-layout__inventory">
+                <h3>Speakers <span data-count="speakers"></span></h3>
+                <div class="room-layout__items" data-list="speakers"></div>
+                <h3>Playing layers <span data-count="tracks"></span></h3>
+                <div class="room-layout__items" data-list="tracks"></div>
+            </div>
+        </div>
+        <p class="room-layout__help" id="room-layout-help">Drag a node, or select one from the list and click the map. Arrow keys move the selected node.</p>
+        <footer class="room-layout__footer">
+            <span data-status role="status">Loading room…</span>
+            <div>
+                <button type="button" data-reload hidden>Reload room</button>
+                <button type="button" data-apply disabled>Apply to players</button>
+            </div>
+        </footer>
+    </section>
+    <script src="{% static 'core/js/room_layout.js' %}" defer></script>
+{% endif %}

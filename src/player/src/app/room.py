@@ -1,0 +1,108 @@
+"""Room coordinates to local output gains. All geometry runs off the audio thread."""
+
+from dataclasses import dataclass
+from math import dist, hypot, isfinite
+
+import numpy as np
+
+from app.spatial import StreamFIR, make_lowpass_fir
+
+
+def _point(node):
+    xy = (node["x"], node["y"])
+    if not all(type(v) in (float, int) and isfinite(v) and 0 <= v <= 1 for v in xy):
+        raise ValueError("Invalid room coordinates")
+    return xy
+
+
+@dataclass(frozen=True)
+class RoomGains:
+    centre: np.ndarray
+    tracks: dict[str, np.ndarray]
+
+    @classmethod
+    def from_snapshot(cls, room, instance_id, channels):
+        if room is None:
+            return None
+        if not isinstance(room, dict):
+            raise ValueError("Invalid room layout")
+        if room.get("version") != 1 or room.get("enabled") is not True:
+            return None
+
+        speakers = {speaker["id"]: _point(speaker) for speaker in room["speakers"]}
+        local_ids = [f"{instance_id}:{channel}" for channel in range(channels)]
+
+        def weights(point):
+            distances = {key: dist(pos, point) for key, pos in speakers.items()}
+            # An exact hit sends only to the coincident speakers. Scaling by the
+            # minimum distance first keeps inverse-distance weights bounded.
+            minimum = min(distances.values(), default=0.0)
+            raw = {key: (minimum / d if d else 1.0) for key, d in distances.items()}
+            norm = hypot(*raw.values()) or 1.0
+            return np.array([raw.get(key, 0.0) / norm for key in local_ids], dtype=np.float32)
+
+        return cls(weights((0.5, 0.5)), {
+            str(track["sound_id"]): weights(_point(track)) for track in room["tracks"]
+        })
+
+
+class RoomPanner:
+    """Audio-thread state for smooth room edits and switches to/from local routing."""
+
+    def __init__(self, fs, layout):
+        self.channels = layout.channels
+        self.fade_samples = max(1, round(fs * 0.08))
+        self.blend = 0.0
+        self.previous = None
+        self.last_gains = {}
+        self.subs = layout.lfe_channels
+        self.sub_filter = StreamFIR(make_lowpass_fir(110, fs)) if self.subs else None
+
+    def render(self, sources, frames, plan, renderer):
+        if plan is None and self.blend == 0.0:
+            return renderer.render(sources, frames)
+
+        # On disable, keep the previous room field during the fade to the
+        # device's original renderer. Reversing a switch starts mid-ramp.
+        routing = plan if plan is not None else self.previous
+        target_blend = float(plan is not None)
+        steps = np.arange(1, frames + 1, dtype=np.float32) / self.fade_samples
+        dry = np.zeros((frames, self.channels), dtype=np.float32)
+        send = np.zeros(frames, dtype=np.float32)
+        next_gains = {}
+        for source in sources:
+            sound_id = source.get("sound_id")
+            target = routing.tracks.get(sound_id, routing.centre)
+            current = self.last_gains.get(sound_id, target)
+            if np.array_equal(current, target) or frames == 0:
+                gains = target
+                next_gains[sound_id] = target
+            else:
+                delta = target - current
+                gains = current + np.sign(delta) * np.minimum(np.abs(delta), steps[:, None])
+                next_gains[sound_id] = gains[-1].copy()
+            signal = source["signal"]
+            mono = signal[:, 0] if signal.shape[1] == 1 else signal.mean(axis=1)
+            dry += mono[:, None] * gains
+            # Local bass and diffuse return follow only the energy assigned to
+            # this device. An exclusively remote source has zero local send.
+            send += mono * np.linalg.norm(gains, axis=-1)
+
+        self.last_gains = next_gains
+        if self.sub_filter is not None:
+            bass = self.sub_filter.process(send)
+            for channel in self.subs:
+                dry[:, channel] += bass
+
+        if self.blend != target_blend and frames:
+            blend = self.blend + np.sign(target_blend - self.blend) * np.minimum(
+                abs(target_blend - self.blend), steps
+            )
+            local, local_send = renderer.render(sources, frames)
+            dry = local + blend[:, None] * (dry - local)
+            send = local_send + blend * (send - local_send)
+            self.blend = float(blend[-1])
+        self.previous = routing if self.blend or plan is not None else None
+        if self.previous is None:
+            self.last_gains.clear()
+        return dry, send

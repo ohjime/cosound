@@ -11,6 +11,8 @@ import numpy as np
 import soundfile as sf
 
 from app import client
+from app.layout import SpeakerLayout
+from app.room import RoomPanner
 from app.chime import (
     VOTE_CHIME_MAX_RATIO,
     VOTE_CHIME_DOWNVOTE_DEGREES,
@@ -74,6 +76,7 @@ class ChimeAudioTests(unittest.TestCase):
         player.active_tracks = {}
         player.pending_queue = {"current-mix.wav": 0.5}
         player.fs = 48000
+        player._room_panner = RoomPanner(player.fs, SpeakerLayout(2, "stereo", "high"))
         player._default_vote_chime = vote_chime_scale(48000)
         player._vote_chime = player._default_vote_chime
         player._vote_chime_positions = []

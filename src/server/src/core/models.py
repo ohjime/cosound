@@ -724,6 +724,39 @@ class Player(DjangoDB.Model):
         print(prediction.summary())
 
 
+class SpatialRoom(DjangoDB.Model):
+    """Manual placements live independently of the predictor's mix and timeline."""
+
+    player = DjangoDB.OneToOneField(Player, on_delete=DjangoDB.CASCADE, primary_key=True)
+    enabled = DjangoDB.BooleanField(default=False)
+    revision = DjangoDB.PositiveBigIntegerField(default=0)
+    track_positions = DjangoDB.JSONField(default=dict)
+
+
+class SpatialSpeaker(DjangoDB.Model):
+    player = DjangoDB.ForeignKey(Player, on_delete=DjangoDB.CASCADE)
+    instance_id = DjangoDB.UUIDField()
+    channel = DjangoDB.PositiveSmallIntegerField()
+    name = DjangoDB.CharField(max_length=80)
+    x = DjangoDB.FloatField()
+    y = DjangoDB.FloatField()
+    # Keep positions across disconnects and changes of output configuration.
+    linked = DjangoDB.BooleanField(default=True)
+    last_seen = DjangoDB.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            DjangoDB.UniqueConstraint(
+                fields=("player", "instance_id", "channel"),
+                name="unique_spatial_room_output",
+            ),
+        ]
+
+    @property
+    def output_id(self):
+        return f"{self.instance_id}:{self.channel}"
+
+
 class AlgorithmDecision(DjangoDB.Model):
     """One versioned predictor decision, including holds and no-action results.
 

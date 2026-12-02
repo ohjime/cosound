@@ -32,6 +32,17 @@ def _api_get(path: str, api_key: str) -> dict:
         return json.loads(response.read().decode("utf-8"))
 
 
+def announce_speakers(api_key: str, presence: dict) -> None:
+    request = urllib.request.Request(
+        f"{API_BASE_URL}/spatial/presence",
+        data=json.dumps(presence).encode("utf-8"),
+        headers={"X-API-Key": api_key, "Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT):
+        pass
+
+
 def get_latest_manifest(api_key: str) -> dict:
     """Fetch the player's sound library: {sound_id: remote_url}."""
     return _api_get("/manifest", api_key)

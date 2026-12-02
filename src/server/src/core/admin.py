@@ -9,7 +9,7 @@ from django.contrib import admin, messages
 from django.apps import apps as django_apps
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.http import HttpResponseNotAllowed, HttpResponseRedirect
+from django.http import Http404, HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse
 from django.urls import path, reverse
 from django.utils.safestring import mark_safe
 from django.utils.html import format_html
@@ -25,6 +25,7 @@ from taggit.models import Tag
 from core.models import Manager, User, Sound, Player, Listener, Cosound, Artist, Set, Comment, PlayerProgram, Post, Prediction
 from core.forms import PlayerProgramForm, SoundForm
 from core.post_admin import PostAdmin, PostLinkAdmin
+from core.spatial_room import LayoutConflict, LayoutEdit, apply_layout, room_snapshot
 
 
 logger = logging.getLogger(__name__)
@@ -319,6 +320,7 @@ class PlayerProgramAdmin(FileFormAdminMixin, PostLinkAdmin):
 
 @admin.register(Player)
 class PlayerAdmin(ModelAdmin):
+    change_form_outer_before_template = "admin/room_layout.html"
     list_display = ["name", "manager", "sleeping", "activated_at"]
     list_filter = [("name", FieldTextFilter), "sleeping"]
     autocomplete_fields = ["program"]
@@ -431,12 +433,37 @@ class PlayerAdmin(ModelAdmin):
         urls = super().get_urls()
         custom = [
             path(
+                "<int:object_id>/room-layout/",
+                self.admin_site.admin_view(self.room_layout_view),
+                name="core_player_room_layout",
+            ),
+            path(
                 "<path:object_id>/regenerate-token/",
                 self.admin_site.admin_view(self.regenerate_token_view),
                 name="core_player_regenerate_token",
             ),
         ]
         return custom + urls
+
+    def room_layout_view(self, request, object_id):
+        player = self.get_object(request, object_id)
+        if player is None:
+            raise Http404
+        if request.method == "GET":
+            if not self.has_view_or_change_permission(request, player):
+                raise PermissionDenied
+            return JsonResponse(room_snapshot(player, admin=True))
+        if request.method != "POST":
+            return HttpResponseNotAllowed(["GET", "POST"])
+        if not self.has_change_permission(request, player):
+            raise PermissionDenied
+        try:
+            edit = LayoutEdit.model_validate_json(request.body)
+            return JsonResponse(apply_layout(player.pk, edit))
+        except LayoutConflict as exc:
+            return JsonResponse({"error": str(exc)}, status=409)
+        except ValueError:
+            return JsonResponse({"error": "Invalid room edit. Check the node IDs and coordinates."}, status=400)
 
     def regenerate_token_view(self, request, object_id):
         player = self.get_object(request, object_id)
@@ -478,9 +505,9 @@ class PlayerAdmin(ModelAdmin):
                   📋 Copy Token
                 </button>
                 <div class="py-6 text-md text-font-light dark:text-font-dark">
-                    The buttons below copy premade commands to run this player using it's token. To run, Download the main repo from
-                    <a href="https://github.com/ohjime/cosound" target="_blank" rel="noopener" class="underline">https://github.com/ohjime/cosound</a>,
-                    open the folder in a terminal, and paste one of the commands copied below.
+                    On each playback computer, open the
+                    <a href="https://github.com/ohjime/cosound/tree/feature/spatial-room-mix" target="_blank" rel="noopener" class="underline">spatial room player branch</a>.
+                    From that checkout, run the player command below. Use this same Player token on every computer in the room.
                     Use the Remote command if the player is running remotely (production),
                     or the Local command if the player is running locally (development).
                     Use the <strong>Master</strong> slider to set the player's master volume (0–100). The copied

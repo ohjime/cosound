@@ -4,6 +4,7 @@ from ninja.security import APIKeyHeader
 from ninja.throttling import AuthRateThrottle
 
 from core.models import Player, Sound
+from core.spatial_room import ReceiverPresence, register_outputs, room_snapshot
 
 api = NinjaAPI()
 
@@ -21,8 +22,15 @@ class PlayerTokenAuth(APIKeyHeader):
 class PlayerRateThrottle(AuthRateThrottle):
     """Renames and identical player names must not change/share rate limits."""
 
+    scope = "player"
+
     def get_cache_key(self, request):
-        return self.cache_format % {"scope": "player", "ident": request.auth.pk}
+        return self.cache_format % {"scope": self.scope, "ident": request.auth.pk}
+
+
+class PresenceThrottle(PlayerRateThrottle):
+    # Heartbeats from many installations must not consume their playback reads.
+    scope = "player-presence"
 
 
 @api.get(
@@ -54,6 +62,16 @@ def get_cosound(request) -> dict[str, float]:
     }
 
 
+@api.post(
+    "/spatial/presence",
+    auth=PlayerTokenAuth(),
+    throttle=[PresenceThrottle(settings.PLAYER_API_RATE)],
+)
+def report_spatial_presence(request, payload: ReceiverPresence):
+    register_outputs(request.auth.pk, payload)
+    return {"ok": True}
+
+
 @api.get(
     "/player",
     auth=PlayerTokenAuth(),
@@ -76,6 +94,7 @@ def get_player(request) -> dict:
         "photo": request.build_absolute_uri(player.photo.url) if player.photo else "",
         "program_id": player.program_id,
         "playback_sync": player.playback_sync,
+        "spatial_room": room_snapshot(player),
         "runtime": {
             "state_refresh_interval_seconds": player.state_refresh_interval_seconds,
         },

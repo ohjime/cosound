@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from app import tui
 from app.playback import PlaybackPlan
@@ -266,6 +266,15 @@ class SyncRefreshTests(unittest.TestCase):
         self.get_manifest.assert_not_called()
         self.condition.assert_not_called()
         self.apply_state.assert_not_called()
+
+    def test_layout_only_refresh_changes_routing_without_rescheduling_mix(self):
+        self.app.presence = {"instance_id": "left"}
+        self.player.set_spatial_room = Mock()
+        room = {"version": 1, "enabled": True, "speakers": [], "tracks": []}
+        self.refresh({**self.initial, "spatial_room": room})
+        self.player.set_spatial_room.assert_called_once_with(room, "left")
+        self.assertEqual(self.player.scheduled, [])
+        self.get_manifest.assert_not_called()
 
     def test_legacy_snapshot_uses_existing_queue_path_and_skips_unchanged_mix(self):
         self.app._cosound_signature = None

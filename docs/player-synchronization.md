@@ -7,11 +7,42 @@ audio cable is required. Different Player tokens still represent independent
 players, with their own predictions; sharing a server alone does not make their
 mixes identical.
 
-This synchronizes soundscape loops and their gain transitions. It does not make
-different speaker layouts produce identical channel signals, or turn separate
-audio interfaces into a single addressable multichannel interface. Physical
-speaker distance, device processing, and room acoustics still affect what a
-listener hears.
+## Place speakers and layers in the room
+
+Use the `feature/spatial-room-mix` branch on the server and each playback
+computer. Start each player with its usual command and the same room token.
+In production, the command is available under **Copy Remote Player Command**
+on the Player's admin page.
+
+1. Open **Admin → Players**, select the Player, and find **Room map**. The
+   speaker list shows the computer, output device, and channel. A stereo
+   device contributes two nodes. Dedicated subwoofer channels follow local
+   bass routing. To give a computer a recognizable label, set
+   `COSOUND_SPEAKER_NAME` before starting the player.
+2. Place the speaker nodes where their physical speakers sit. Active layers
+   start in the centre. Select a layer by name when several notes overlap,
+   then drag it, click a destination, or position it with the arrow keys.
+3. Turn on **Spatial mix** and click **Apply to players**. Each player ramps
+   the layer's gain on its outputs while the loop keeps its shared phase.
+   Placing a layer directly on a speaker sends its direct signal there.
+   Equidistant speakers share it equally. The local reverb can still be heard
+   on other channels of the same device.
+4. Apply further edits while listening. To return to the device's usual mix,
+   switch off **Spatial mix** and apply. The room remembers placements,
+   including a sound that leaves the mix and later returns.
+
+Players announce their outputs roughly every 25 seconds. After 90 seconds
+without a heartbeat an output is shown as offline and omitted from the gain
+calculation. Returning outputs recover their positions. Output identity
+normally follows the local user's installation and device name. Set a unique,
+stable `COSOUND_INSTANCE_ID` (UUID) when deployments clone user profiles or
+when an output needs to retain its identity across device name changes.
+
+The v1 room snapshot stores normalized 2D positions keyed by sound ID and
+output ID. The player converts positions to constant-power inverse-distance
+gains separately from its loop clock and mix envelopes. A future path editor
+can supply time-varying positions to the same gain calculation. This
+milestone supports manually applied positions.
 
 ## What BeatSync actually does
 

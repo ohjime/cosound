@@ -10,6 +10,7 @@ from app.devices import detect_output, list_output_devices
 from app.layout import infer_layout, default_source_azimuths
 from app.spatial import make_renderer
 from app.reverb import FDNReverb
+from app.room import RoomGains, RoomPanner
 from app.conditioning import _resample as resample_audio
 from app.sync import ServerClock
 from app.playback import PlaybackPlan, loop_chunk
@@ -123,6 +124,8 @@ class SoundDevicePlayer(CommunalPlayer):
         self.last_status = None
         self.clock = ServerClock()
         self._sync_plans = []
+        self._room_plan = None
+        self._room_panner = RoomPanner(self.fs, self.layout)
         self._scheduled_chimes = []
         self._dac_timing_available = False
         self._audio_clock_anchor = None
@@ -391,6 +394,11 @@ class SoundDevicePlayer(CommunalPlayer):
                 self._sync_plans.append(plan)
         return skipped
 
+    def set_spatial_room(self, snapshot, instance_id):
+        plan = RoomGains.from_snapshot(snapshot, instance_id, self.channels)
+        with self.lock:
+            self._room_plan = plan
+
     def get_sync_status(self):
         """Diagnostics describe the estimate, not measured acoustic accuracy."""
         self._capture_audio_clock()
@@ -484,7 +492,7 @@ class SoundDevicePlayer(CommunalPlayer):
             # Loop origins stay fixed across gain changes, removals and rejoins.
             chunk = loop_chunk(track, frames, server_time, plans[-1].epoch, self.fs)
             signal = (chunk * gain[:, None]).astype(np.float32)
-            sources.append({"signal": signal, "azimuth": track["azimuth"]})
+            sources.append({"signal": signal, "azimuth": track["azimuth"], "sound_id": sound_id})
             levels[path] = float(np.max(np.abs(signal))) if frames else 0.0
 
         # Retain the active envelope and future deadlines, not the entire run.
@@ -547,6 +555,7 @@ class SoundDevicePlayer(CommunalPlayer):
             chime_peak = self._vote_chime_peak
             chime_loudness_level = self._vote_chime_loudness
             synchronized = bool(getattr(self, "_sync_plans", []))
+            room_plan = self._room_plan if synchronized else None
             if gapped:
                 self._rearm_local_entry()
             if synchronized:
@@ -600,7 +609,7 @@ class SoundDevicePlayer(CommunalPlayer):
             self.renderer._angle = (
                 (server_time - self._sync_plans[-1].epoch) * self.renderer.rotation_deg_per_s
             ) % 360.0
-        dry, send = self.renderer.render(sources, frames)
+        dry, send = self._room_panner.render(sources, frames, room_plan, self.renderer)
         wet = self.reverb.process(send)
         mix = dry + wet
 

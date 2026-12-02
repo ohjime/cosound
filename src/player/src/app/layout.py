@@ -88,7 +88,8 @@ def infer_layout(device: OutputDevice, override: dict | None = None) -> SpeakerL
     n = int(device.channels)
 
     forced_mode = override.get("mode")
-    lfe = list(override.get("lfe_channels", device.lfe_channels))
+    # A player may open only the first N channels of a larger interface.
+    lfe = [ch for ch in override.get("lfe_channels", device.lfe_channels) if 0 <= ch < n]
 
     # Explicit azimuths from config -> trust them, use VBAP.
     if override.get("azimuths"):

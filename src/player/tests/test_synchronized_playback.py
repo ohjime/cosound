@@ -251,6 +251,22 @@ class SynchronizedPlaybackTests(unittest.TestCase):
         self.assertEqual(player._sync_plans[-1].revision, "one")
         self.assertEqual(set(player.active_tracks), {"one.wav"})
 
+    def test_room_move_changes_speaker_amplitudes_without_moving_loop_phase(self):
+        left, right = self.player(), self.player()
+        room = {"version": 1, "enabled": True, "tracks": [{"sound_id": 1, "x": 0, "y": 0.5}],
+                "speakers": [{"id": "left:0", "x": 0, "y": 0.5}, {"id": "right:0", "x": 1, "y": 0.5}]}
+        for player, name in [(left, "left"), (right, "right")]:
+            self.install(player, timeline(fade=0))
+            player.set_spatial_room(room, name)
+        for instance, expected in [(left, 0.5), (right, 0.0)]:
+            self.assertAlmostEqual(self.render(instance, 1030, 4800)[-1], expected)
+        room["tracks"][0]["x"] = 1
+        for instance, name, expected in [(left, "left", 0.0), (right, "right", 0.5)]:
+            instance.set_spatial_room(room, name)
+            self.assertAlmostEqual(self.render(instance, 1030.1, 4800)[-1], expected)
+            self.assertEqual(len(instance._sync_plans), 1)
+        self.assertEqual(left.active_tracks["one.wav"]["sync_ptr"], right.active_tracks["one.wav"]["sync_ptr"])
+
     def test_old_snapshots_and_repeated_polls_do_not_restart_or_reload(self):
         player = self.player()
         self.install(player, timeline("latest", 1020))

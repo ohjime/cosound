@@ -1,0 +1,109 @@
+import json
+import os
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import Mock, patch
+
+import numpy as np
+
+from app.client import announce_speakers
+from app.devices import OutputDevice
+from app.layout import SpeakerLayout, infer_layout
+from app.presence import speaker_presence
+from app.room import RoomGains, RoomPanner
+
+
+def snapshot(tracks):
+    return {
+        "version": 1, "enabled": True,
+        "speakers": [
+            {"id": "front:0", "x": 0.0, "y": 0.5},
+            {"id": "front:1", "x": 1.0, "y": 0.5},
+            {"id": "back:0", "x": 0.5, "y": 1.0},
+        ],
+        "tracks": tracks,
+    }
+
+
+class RoomTests(unittest.TestCase):
+    def test_energy_is_normalized_across_devices_and_unplaced_layers_use_centre(self):
+        room = snapshot([{"sound_id": 5, "x": 0.8, "y": 0.5}])
+        front = RoomGains.from_snapshot(room, "front", 2)
+        back = RoomGains.from_snapshot(room, "back", 1)
+        np.testing.assert_allclose(front.centre, np.ones(2) / np.sqrt(3))
+        np.testing.assert_allclose(back.centre, [1 / np.sqrt(3)])
+        gains = np.concatenate([front.tracks["5"], back.tracks["5"]])
+        self.assertAlmostEqual(np.linalg.norm(gains), 1.0, places=6)
+        self.assertGreater(gains[1], gains[2])
+        self.assertGreater(gains[2], gains[0])
+
+    def test_coincident_speakers_split_exact_hit_and_other_channels_are_quiet(self):
+        room = snapshot([{"sound_id": 5, "x": 1, "y": 0.5}])
+        room["speakers"].append({"id": "back:2", "x": 1, "y": 0.5})
+        back = RoomGains.from_snapshot(room, "back", 3)
+        np.testing.assert_allclose(back.tracks["5"], [0, 0, 1 / np.sqrt(2)])
+        front = RoomGains.from_snapshot(room, "front", 2)
+        np.testing.assert_allclose(front.tracks["5"], [0, 1 / np.sqrt(2)])
+
+    def test_empty_room_is_silent_and_old_or_disabled_rooms_use_local_mixer(self):
+        for room in (None, {"version": 2}, {"enabled": False, "version": 1}):
+            self.assertIsNone(RoomGains.from_snapshot(room, "front", 2))
+        room = {**snapshot([]), "speakers": []}
+        np.testing.assert_equal(RoomGains.from_snapshot(room, "front", 2).centre, [0, 0])
+
+    def test_two_layers_route_independently_and_layout_edits_ramp_over_blocks(self):
+        room = snapshot([
+            {"sound_id": 1, "x": 0, "y": 0.5}, {"sound_id": 2, "x": 1, "y": 0.5}
+        ])
+        panner = RoomPanner(1000, SpeakerLayout(2, "stereo", "high"))
+        local = Mock()
+        local.render.side_effect = lambda _, n: (np.zeros((n, 2)), np.zeros(n))
+
+        def render(n, snap):
+            plan = RoomGains.from_snapshot(snap, "front", 2)
+            sources = [{"sound_id": key, "signal": np.full((n, 1), level, np.float32)}
+                       for key, level in [("1", 0.5), ("2", 0.25)]]
+            return panner.render(sources, n, plan, local)[0]
+
+        render(100, room)
+        np.testing.assert_allclose(render(1, room)[0], [0.5, 0.25])
+        room["tracks"][0]["x"] = 1
+        a = render(40, room)
+        b = render(40, room)
+        self.assertGreater(a[0, 0], 0.49)
+        self.assertLess(a[-1, 0], a[0, 0])
+        np.testing.assert_allclose(b[-1], [0, 0.75])
+        fade_out = render(100, None)
+        self.assertGreater(fade_out[0, 1], 0.73)
+        np.testing.assert_equal(fade_out[-1], [0, 0])
+        self.assertIsNone(panner.previous)
+
+    def test_outputs_keep_identity_across_runs_and_exclude_lfe(self):
+        layout = SpeakerLayout(6, "vbap", "high", positional=list(range(6)), lfe_channels=[3])
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_CONFIG_HOME": tmp}, clear=True):
+            with ThreadPoolExecutor(4) as threads:
+                peers = list(threads.map(lambda _: speaker_presence("Speakers", layout), range(4)))
+            first = peers[0]
+            self.assertEqual(peers, [first] * 4)
+            self.assertNotEqual(speaker_presence("Second output", layout)["instance_id"], first["instance_id"])
+            with patch.dict(os.environ, {"COSOUND_INSTANCE_ID": first["instance_id"], "COSOUND_SPEAKER_NAME": "Gallery"}):
+                renamed = speaker_presence("Changed output", layout)
+        self.assertEqual(renamed, {**first, "name": "Gallery"})
+        self.assertEqual(first["channels"], [0, 1, 2, 4, 5])
+
+    def test_limiting_an_interface_to_stereo_excludes_unopened_sub_channels(self):
+        device = OutputDevice(None, "5.1 system", 2, 48000, "Test", lfe_channels=[3])
+        layout = infer_layout(device)
+        self.assertEqual(layout.lfe_channels, [])
+        self.assertIsNone(RoomPanner(48000, layout).sub_filter)
+
+    def test_presence_is_authenticated_and_posts_output_indices(self):
+        payload = {"instance_id": "test", "channels": [0, 1], "name": "Gallery"}
+        with patch("app.client.urllib.request.urlopen") as request:
+            announce_speakers("test-token", payload)
+        req = request.call_args.args[0]
+        self.assertEqual(req.get_method(), "POST")
+        self.assertTrue(req.full_url.endswith("/spatial/presence"))
+        self.assertEqual(req.get_header("X-api-key"), "test-token")
+        self.assertEqual(json.loads(req.data), payload)

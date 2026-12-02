@@ -8,9 +8,11 @@ Layout (matches design mock):
 - Sticky footer: mute button, volume control (readout + slider), exit button.
 """
 
+import asyncio
 import os
 from datetime import datetime
 from threading import Lock
+from urllib.error import HTTPError
 
 from rich.text import Text
 
@@ -24,6 +26,7 @@ from textual.widgets import Button, Static
 
 from app.chime import load_vote_chime
 from app.client import (
+    announce_speakers,
     discard_vote_chime,
     get_latest_manifest,
     get_player_info,
@@ -588,13 +591,14 @@ class CosoundPlayerApp(App):
     }
     """
 
-    def __init__(self, api_key: str, manifest: dict, player) -> None:
+    def __init__(self, api_key: str, manifest: dict, player, presence: dict | None = None) -> None:
         # ansi_color keeps the ansi_* CSS colors mapped to the terminal's own
         # palette instead of Textual's built-in theme approximation.
         super().__init__(ansi_color=True)
         self.api_key = api_key
         self.manifest = manifest
         self.player = player
+        self.presence = presence
         self.player_info: dict = {}
         self._cosound_signature = None
         # Sounds the current revision wants but could not get yet.
@@ -647,6 +651,31 @@ class CosoundPlayerApp(App):
         )
         self.refresh_cosound()
         self._watch_live_updates()
+        if self.presence is not None:
+            self._announce_outputs()
+
+    @work(group="speaker-presence", exclusive=True, exit_on_error=False)
+    async def _announce_outputs(self) -> None:
+        online = False
+        while True:
+            delay = 25
+            try:
+                await asyncio.to_thread(announce_speakers, self.api_key, self.presence)
+            except HTTPError as error:
+                online = False
+                # Existing deployments can be upgraded during this run.
+                if error.code in (404, 405):
+                    delay = 120
+                else:
+                    self.log(f"Speaker registration failed: {error}")
+            except OSError as error:
+                online = False
+                self.log(f"Speaker registration failed: {error}")
+            else:
+                if not online:
+                    self.refresh_cosound()
+                online = True
+            await asyncio.sleep(delay)
 
     @work(group="live-updates", exclusive=True, exit_on_error=False)
     async def _watch_live_updates(self) -> None:
@@ -758,6 +787,11 @@ class CosoundPlayerApp(App):
             self._sync_vote_chime(info)
         except Exception as error:
             self.log(f"Vote chime refresh failed: {error}")
+        if self.presence is not None:
+            try:
+                self.player.set_spatial_room(info.get("spatial_room"), self.presence["instance_id"])
+            except (KeyError, TypeError, ValueError) as error:
+                self.log(f"Invalid room layout: {error}")
         manifest = dict(self.manifest)
 
         # Same cosound as last time: leave audio and the history list alone,

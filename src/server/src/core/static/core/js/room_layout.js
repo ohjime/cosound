@@ -1,0 +1,284 @@
+// The room endpoint supplies normalized positions for the current speakers and sounds.
+(() => {
+    const root = document.querySelector("[data-room-layout]");
+    if (!root) return;
+    const plane = root.querySelector("[data-plane]");
+    const toggle = root.querySelector("[data-enabled]");
+    const apply = root.querySelector("[data-apply]");
+    const reload = root.querySelector("[data-reload]");
+    const status = root.querySelector("[data-status]");
+    const kinds = ["speakers", "tracks"];
+    const idField = { speakers: "id", tracks: "sound_id" };
+    const nodes = new Map();
+    let saved = null;
+    let selected = null;
+    let drag = null;
+    let saving = false;
+    let loading = false;
+    let conflicted = false;
+    let generation = 0;
+
+    const keyOf = (kind, item) => kind + "/" + item[idField[kind]];
+    const changed = (node) => node.x !== node.item.x || node.y !== node.item.y;
+    const dirty = () => saved && (toggle.checked !== saved.enabled || [...nodes.values()].some(changed));
+    const editable = () => saved && !saving && !conflicted;
+    const clamp = (n) => Math.max(0, Math.min(1, Math.round(n * 1000) / 1000));
+
+    function updateControls() {
+        toggle.disabled = !editable();
+        apply.disabled = !editable() || !dirty() || !!drag;
+        reload.hidden = !!saved && !dirty() && !conflicted;
+        reload.disabled = loading || saving;
+        reload.textContent = conflicted || !saved ? "Reload room" : "Discard edits";
+    }
+
+    function updateDraftStatus() {
+        status.textContent = dirty() ? "Unapplied changes" : "Layout is up to date";
+        updateControls();
+    }
+
+    function select(key) {
+        if (!nodes.has(key)) return;
+        selected = key;
+        for (const [id, node] of nodes) {
+            node.row.setAttribute("aria-pressed", String(id === key));
+            node.marker.setAttribute("aria-pressed", String(id === key));
+        }
+    }
+
+    function position(node, x, y) {
+        node.x = x;
+        node.y = y;
+        node.marker.style.left = x * 100 + "%";
+        node.marker.style.top = y * 100 + "%";
+        const label = node.label + " (" + Math.round(x * 100) + "% across, " + Math.round(y * 100) + "% down)";
+        node.marker.setAttribute("aria-label", label);
+        node.marker.title = label;
+        node.row.title = label;
+    }
+
+    function showStacks() {
+        const groups = new Map();
+        for (const node of nodes.values()) {
+            delete node.marker.dataset.stack;
+            const at = node.x + "," + node.y;
+            if (!groups.has(at)) groups.set(at, []);
+            groups.get(at).push(node);
+        }
+        for (const group of groups.values()) {
+            if (group.length > 1) {
+                for (const node of group) node.marker.dataset.stack = "×" + group.length;
+            }
+        }
+    }
+
+    function makeNode(kind, item, index, list) {
+        const key = keyOf(kind, item);
+        const label = kind === "speakers" ? item.name : item.title;
+        const code = (kind === "speakers" ? "S" : "♪") + (index + 1);
+        const row = document.createElement("button");
+        row.type = "button";
+        row.dataset.key = key;
+        row.dataset.kind = kind;
+        const chip = document.createElement("span");
+        chip.className = "room-layout__chip";
+        chip.textContent = code;
+        chip.setAttribute("aria-hidden", "true");
+        const name = document.createElement("span");
+        name.className = "room-layout__name";
+        name.textContent = label;
+        row.append(chip, name);
+        if (kind === "speakers" && !item.online) {
+            const offline = document.createElement("span");
+            offline.className = "room-layout__offline";
+            offline.textContent = "Offline";
+            row.append(offline);
+        }
+        list.append(row);
+
+        const marker = document.createElement("button");
+        marker.type = "button";
+        marker.className = "room-layout__marker";
+        marker.dataset.key = key;
+        marker.dataset.kind = kind;
+        marker.textContent = code;
+        plane.append(marker);
+        const node = { item, label, row, marker, kind };
+        nodes.set(key, node);
+        position(node, item.x, item.y);
+    }
+
+    function render(data) {
+        const focused = document.activeElement;
+        const focusKey = focused?.dataset.key;
+        const focusPart = plane.contains(focused) ? "marker" : "row";
+        saved = data;
+        conflicted = false;
+        toggle.checked = data.enabled;
+        nodes.clear();
+        plane.replaceChildren();
+        for (const kind of kinds) {
+            const list = root.querySelector('[data-list="' + kind + '"]');
+            list.replaceChildren();
+            root.querySelector('[data-count="' + kind + '"]').textContent = data[kind].length;
+            if (data[kind].length) {
+                data[kind].forEach((item, index) => makeNode(kind, item, index, list));
+            } else {
+                const empty = document.createElement("p");
+                empty.className = "room-layout__empty";
+                empty.textContent = kind === "speakers" ? "Start an updated player with this room’s token to link a speaker." : "Layers appear here when a soundscape is playing.";
+                list.append(empty);
+            }
+        }
+        showStacks();
+        if (!nodes.has(selected)) selected = nodes.keys().next().value;
+        select(selected);
+        if (focusKey) nodes.get(focusKey)?.[focusPart].focus({ preventScroll: true });
+        updateDraftStatus();
+    }
+
+    async function fetchRoom(discardDraft = false) {
+        if (loading || saving) return;
+        const started = generation;
+        loading = true;
+        updateControls();
+        try {
+            const res = await fetch(root.dataset.url, { headers: { Accept: "application/json" }, cache: "no-store" });
+            if (!res.ok) throw new Error();
+            const data = await res.json();
+            // A drag or save may have started while this roster refresh was in flight.
+            if (started === generation && !drag && (discardDraft || !dirty())) {
+                if (discardDraft || JSON.stringify(saved) !== JSON.stringify(data)) render(data);
+                else updateDraftStatus();
+            }
+        } catch {
+            if (discardDraft || (!dirty() && !saving)) status.textContent = "Room could not be refreshed. Check your connection and try again.";
+        } finally {
+            loading = false;
+            updateControls();
+        }
+    }
+
+    apply.addEventListener("click", async () => {
+        if (!editable() || !dirty() || drag) return;
+        const patch = { revision: saved.revision, enabled: toggle.checked, speakers: [], tracks: [] };
+        for (const node of nodes.values()) {
+            if (!changed(node)) continue;
+            const id = idField[node.kind];
+            patch[node.kind].push({ [id]: node.item[id], x: node.x, y: node.y });
+        }
+        saving = true;
+        generation++;
+        status.textContent = "Applying layout…";
+        updateControls();
+        try {
+            const res = await fetch(root.dataset.url, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRFToken": root.querySelector("[name=csrfmiddlewaretoken]").value,
+                },
+                body: JSON.stringify(patch),
+            });
+            if (res.status === 409) {
+                conflicted = true;
+                status.textContent = "The room changed elsewhere. Reload its current layout and redo your edits.";
+                return;
+            }
+            if (!res.ok) {
+                const result = await res.json().catch(() => ({}));
+                throw new Error(result.error || "Could not apply the layout. Retry or reload the page.");
+            }
+            render(await res.json());
+            status.textContent = "Layout applied to players";
+        } catch (error) {
+            status.textContent = error.message || "Could not apply the layout. Retry or reload the page.";
+        } finally {
+            saving = false;
+            updateControls();
+        }
+    });
+
+    reload.addEventListener("click", () => {
+        if (saving || loading) return;
+        generation++;
+        if (saved && !conflicted) render(saved);
+        fetchRoom(true);
+    });
+
+    toggle.addEventListener("change", () => {
+        generation++;
+        updateDraftStatus();
+    });
+
+    root.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-key]");
+        if (button) select(button.dataset.key);
+    });
+
+    root.addEventListener("keydown", (event) => {
+        const button = event.target.closest("[data-key]");
+        const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+        const step = arrows[event.key];
+        if (!button || !step || !editable() || drag) return;
+        event.preventDefault();
+        generation++;
+        select(button.dataset.key);
+        const node = nodes.get(selected);
+        position(node, clamp(node.x + step[0] * .01), clamp(node.y + step[1] * .01));
+        showStacks();
+        status.textContent = dirty() ? node.marker.title + " · Unapplied changes" : node.marker.title;
+        updateControls();
+    });
+
+    function movePointer(event) {
+        const box = plane.getBoundingClientRect();
+        position(drag.node, clamp(drag.x + (event.clientX - drag.startX) / box.width),
+            clamp(drag.y + (event.clientY - drag.startY) / box.height));
+    }
+
+    plane.addEventListener("pointerdown", (event) => {
+        if (!editable() || drag || event.button !== 0 || !event.isPrimary) return;
+        const marker = event.target.closest("[data-key]");
+        if (marker) select(marker.dataset.key);
+        const node = nodes.get(selected);
+        if (!node) return;
+        generation++;
+        const box = plane.getBoundingClientRect();
+        drag = {
+            node, pointerId: event.pointerId, originalX: node.x, originalY: node.y,
+            startX: event.clientX, startY: event.clientY,
+            x: marker ? node.x : (event.clientX - box.left) / box.width,
+            y: marker ? node.y : (event.clientY - box.top) / box.height,
+        };
+        plane.classList.add("is-dragging");
+        node.marker.setPointerCapture(event.pointerId);
+        node.marker.focus({ preventScroll: true });
+        movePointer(event);
+        updateControls();
+    });
+    plane.addEventListener("pointermove", (event) => {
+        if (drag?.pointerId === event.pointerId) movePointer(event);
+    });
+    plane.addEventListener("pointerup", (event) => {
+        if (drag?.pointerId !== event.pointerId) return;
+        movePointer(event);
+        drag = null;
+        plane.classList.remove("is-dragging");
+        showStacks();
+        updateDraftStatus();
+    });
+    plane.addEventListener("lostpointercapture", (event) => {
+        if (drag?.pointerId !== event.pointerId) return;
+        position(drag.node, drag.originalX, drag.originalY);
+        drag = null;
+        plane.classList.remove("is-dragging");
+        showStacks();
+        updateDraftStatus();
+    });
+
+    fetchRoom();
+    window.setInterval(() => {
+        if (!document.hidden && !dirty() && !drag && !conflicted) fetchRoom();
+    }, 10000);
+})();

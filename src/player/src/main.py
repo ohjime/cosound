@@ -3,6 +3,7 @@ import os
 import json
 import argparse
 from app.player import SoundDevicePlayer
+from app.presence import speaker_presence
 from app.client import (
     get_sound,
     get_latest_manifest,
@@ -85,7 +86,14 @@ def main(
         device=output_device,
     )
     print(f"Speaker layout: {player.layout.describe()}")
-    app = CosoundPlayerApp(api_key=api_key, manifest=manifest, player=player)
+    try:
+        presence = speaker_presence(player.device_obj.name, player.layout)
+    except (OSError, ValueError) as error:
+        print(f"Could not identify room outputs: {error}. Set COSOUND_INSTANCE_ID to a stable UUID.")
+        presence = None
+    else:
+        print(f"Room outputs: {presence['name']} ({presence['instance_id']})")
+    app = CosoundPlayerApp(api_key=api_key, manifest=manifest, player=player, presence=presence)
     # A full collection holds the GIL throughout, and it was measured at 28–45 ms,
     # longer than the audio thread can wait. Everything loaded so far lives for
     # the whole run, so move it out of the collector's reach.

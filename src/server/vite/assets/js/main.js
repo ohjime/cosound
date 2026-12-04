@@ -19,7 +19,7 @@ installSoundSelectorGuard();
 installExploreLayerLinks();
 // Components have to be registered before start(), or the elements that use
 // them are already past initialisation by the time the name exists.
-Alpine.data('cardDemo', cardDemo);
+Alpine.data('cardDemo', () => cardDemo([], new URL('../images/nfc-flavor.png', import.meta.url).href));
 Alpine.data('layerCarousel', layerCarousel);
 Alpine.data('trimTrack', trimTrack);
 Alpine.data('voteCountdown', voteCountdown);

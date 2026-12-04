@@ -1,9 +1,7 @@
 <c-vars sounds />
 <div class="h-full w-full"
      data-card-demo
-     data-light-mode="true"
-     aria-hidden="true"
-     inert>
+     data-light-mode="true">
     <c-core-deck>
         <c-core-card showExit="false" bgColor="bg-[#1f3f23]" ringColor="ring-[#2d2d2d]">
             {% if sounds %}
@@ -22,15 +20,18 @@
                         </div>
                     </div>
                     <div data-card-demo-artwork-viewport class="absolute inset-0 overflow-hidden rounded-t-md">
+                        <input data-card-editor-only data-card-artwork-file type="file" accept="image/*" hidden @change="loadArtwork($event, copy)" />
+                        <button data-card-editor-only data-card-artwork-button type="button" class="absolute inset-0 z-30 cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white" :aria-label="`Change card ${copy} artwork`" title="Change artwork" @click="$el.previousElementSibling.click()"></button>
+                        <button data-card-editor-only type="button" x-show="cardOverrides[copy]?.artwork" class="absolute right-1 bottom-1 z-40 cursor-pointer rounded bg-black/75 px-2 py-1 text-xs text-white" :aria-label="`Reset card ${copy} artwork to sheet default`" @click="clearCardArtwork(copy)">Reset artwork</button>
                         <div data-card-demo-figure class="h-full w-full">
                             <div class="relative h-full w-full">
-                                <template x-if="uploadedArtworkUrl">
+                                <template x-if="cardArtwork(copy)">
                                     <img data-card-demo-uploaded-artwork
-                                        :src="uploadedArtworkUrl"
-                                        :alt="artworkTitle || uploadedArtworkName || 'Uploaded artwork'"
+                                        :src="cardArtwork(copy)"
+                                        :alt="artworkTitle || 'Album artwork'"
                                         class="absolute inset-0 h-full w-full object-cover object-center" />
                                 </template>
-                                <div x-show="!uploadedArtworkUrl"
+                                <div x-show="!cardArtwork(copy)"
                                     data-card-demo-carousel @scroll.debounce.5ms="updateActive($event.currentTarget)"
                                     class="carousel h-full w-full">
                                     <template x-for="layer in layers" :key="layer.sound_id">
@@ -95,15 +96,15 @@
                             </div>
                         </div>
                     </div>
-                    <button x-show="showLeftArrow" data-card-demo-side-arrow="left" type="button" @click="move(-1)" aria-label="Previous carousel panel"
-                    class="absolute top-1/2 z-10 flex aspect-square cursor-pointer items-center justify-center text-amber-600 stroke-white">
+                    <button data-card-demo-side-arrow="left" type="button" @click="toggleCardArrow(copy, 'left')" :data-arrow-off="String(!arrowVisible(copy, 'left'))" :aria-pressed="arrowVisible(copy, 'left')" :aria-label="`Card ${copy} left arrow`"
+                    class="absolute top-1/2 z-40 flex aspect-square cursor-pointer items-center justify-center text-amber-600 stroke-white">
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-full w-full" viewBox="0 -960 960 960"
                         fill="currentColor">
                         <path d="M560-280 360-480l200-200v400Z" stroke-width="40" stroke-linejoin="round" />
                     </svg>
                     </button>
-                    <button x-show="showRightArrow" data-card-demo-side-arrow="right" type="button" @click="move(1)" :disabled="isLast" aria-label="Next carousel panel"
-                    class="absolute top-1/2 z-10 flex aspect-square cursor-pointer items-center justify-center text-amber-600 stroke-white disabled:cursor-not-allowed disabled:text-neutral-600 disabled:stroke-neutral-500">
+                    <button data-card-demo-side-arrow="right" type="button" @click="toggleCardArrow(copy, 'right')" :data-arrow-off="String(!arrowVisible(copy, 'right'))" :aria-pressed="arrowVisible(copy, 'right')" :aria-label="`Card ${copy} right arrow`"
+                    class="absolute top-1/2 z-40 flex aspect-square cursor-pointer items-center justify-center text-amber-600 stroke-white">
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-full w-full" viewBox="0 -960 960 960"
                         fill="currentColor">
                         <path d="M400-280v-400l200 200-200 200Z" stroke-width="40" stroke-linejoin="round" />
@@ -112,7 +113,7 @@
                 </figure>
             </div>
             <div data-card-demo-slider-row class="z-20 flex flex-row items-center justify-center">
-                <div class="tooltip tooltip-right z-30 shrink-0"
+                <div inert class="tooltip tooltip-right z-30 shrink-0"
                     :data-tip="currentLayer?.mute ? 'Unmute this layer' : 'Mute this layer'">
                     <button data-card-demo-slider-control type="button" :aria-label="currentLayer?.mute ? 'Unmute this layer' : 'Mute this layer'"
                         :aria-pressed="Boolean(currentLayer?.mute)"
@@ -139,18 +140,15 @@
                         </svg>
                     </button>
                 </div>
-                <div data-card-demo-slider-track-shell class="min-w-0 flex-1 touch-none select-none" x-data="{ dragging: false }"
-                    @pointermove.window="if (dragging) setGainFromPointer($event, $refs.track)"
-                    @pointerup.window="dragging = false" @pointercancel.window="dragging = false">
-                    <div data-card-demo-volume-track x-ref="track" role="slider" tabindex="0" aria-label="Current layer volume" aria-valuemin="0"
-                        aria-valuemax="100" :aria-valuenow="Math.round(currentLayer?.gain ?? 0)"
-                        class="relative h-2 w-full cursor-pointer rounded-full bg-amber-500 transition-[filter]"
-                        :class="isSilenced(currentLayer) ? 'grayscale' : ''"
-                        @pointerdown="dragging = true; setGainFromPointer($event, $refs.track)"
-                        @keydown.left.prevent="stepGain(-5)" @keydown.down.prevent="stepGain(-5)"
-                        @keydown.right.prevent="stepGain(5)" @keydown.up.prevent="stepGain(5)">
-                        <div x-show="showBottomArrow"
-                            data-card-demo-bottom-arrow
+                <div data-card-demo-slider-track-shell class="min-w-0 flex-1 touch-none select-none">
+                    <div data-card-demo-volume-track
+                        class="relative h-2 w-full rounded-full bg-amber-500 transition-[filter]"
+                        :class="isSilenced(currentLayer) ? 'grayscale' : ''">
+                        <button data-card-demo-bottom-arrow type="button"
+                            :data-arrow-off="String(!arrowVisible(copy, 'bottom'))"
+                            :aria-pressed="arrowVisible(copy, 'bottom')"
+                            :aria-label="`Card ${copy} bottom arrow`"
+                            @click="toggleCardArrow(copy, 'bottom')"
                             class="pointer-events-none absolute top-1/2 flex aspect-square items-center justify-center transition-[filter,opacity] duration-300"
                             :class="isSilenced(currentLayer) ? 'grayscale' : ''"
                             :style="`left: ${bottomArrowValue}%`">
@@ -159,10 +157,10 @@
                                 fill="currentColor">
                                 <path d="M400-280v-400l200 200-200 200Z" stroke-width="40" stroke-linejoin="round" />
                             </svg>
-                        </div>
+                        </button>
                     </div>
                 </div>
-                <div class="tooltip tooltip-left z-30 shrink-0"
+                <div inert class="tooltip tooltip-left z-30 shrink-0"
                     :data-tip="currentLayer?.isolated ? 'Stop isolating this layer' : 'Isolate this layer'">
                     <button data-card-demo-slider-control type="button"
                         :aria-label="currentLayer?.isolated ? 'Stop isolating this layer' : 'Isolate this layer'"

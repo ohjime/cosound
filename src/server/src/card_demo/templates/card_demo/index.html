@@ -69,7 +69,7 @@
         /* The card color resolves per card, so Rainbow can give each card
            slot its own hue. */
         [data-card-demo] {
-            --card-shell: hsl(var(--card-hue) 34% var(--card-brightness));
+            --card-shell: var(--card-body-color, hsl(var(--card-hue) 34% var(--card-brightness)));
             --card-media-inset: 1.5rem;
             --card-media-top: 1.75rem;
             --card-flavor-inset: 1rem;
@@ -200,6 +200,27 @@
             width: 5.5rem;
             height: 5.5rem;
             transform: translate(-50%, -4rem) scaleX(1.25) scaleY(0.75);
+        }
+
+        [data-card-demo] [data-arrow-off="true"] svg {
+            opacity: 0.25;
+        }
+
+        [data-card-demo] [data-card-demo-side-arrow],
+        [data-card-demo] [data-card-demo-bottom-arrow] {
+            pointer-events: none;
+        }
+
+        [data-card-demo] [data-arrow-off] path {
+            pointer-events: visiblePainted;
+            cursor: pointer;
+        }
+
+        @media print {
+            [data-card-editor-only],
+            [data-card-demo] [data-arrow-off="true"] {
+                display: none !important;
+            }
         }
 
         [data-card-demo] [data-card-demo-like] {
@@ -859,7 +880,8 @@
                                class="toggle toggle-sm" />
                     </label>
                     <div>
-                        <span class="mb-2 block text-xs font-semibold uppercase tracking-[0.12em]">Visible arrows</span>
+                        <span class="mb-2 block text-xs font-semibold uppercase tracking-[0.12em]">Default arrows</span>
+                        <p class="mb-2 text-xs opacity-70">Click an arrow on a card to toggle it. Dim arrows won’t print.</p>
                         <div class="grid grid-cols-3 gap-2">
                             <label class="flex flex-col items-center gap-1 rounded-lg bg-base-100 p-2 text-xs" for="card-demo-left-arrow">
                                 <span>Left</span>
@@ -915,7 +937,7 @@
                                aria-describedby="card-demo-artwork-help"
                                @change="loadArtwork($event)"
                                class="file-input file-input-sm w-full bg-base-100" />
-                        <span id="card-demo-artwork-help" class="mt-1 block text-xs opacity-60">Image files up to 10 MB · previewed only on this device</span>
+                        <span id="card-demo-artwork-help" class="mt-1 block text-xs opacity-60">Default for the sheet. Click a card’s artwork to override it. Image files up to 10 MB · previewed only on this device</span>
                     </label>
                     <div x-show="uploadedArtworkUrl"
                          style="display: none"
@@ -1041,7 +1063,16 @@
                      aria-label="US Letter print sheet preview">
                     <div data-print-grid-island>
                         <template x-for="copy in sheetCopies" :key="copy">
-                            <div data-print-card-slot :style="cardSlotStyle(copy)">
+                            <div :data-print-card-slot="copy" :style="cardSlotStyle(copy)">
+                                <div data-card-editor-only class="absolute top-1 right-1 z-40 flex items-center gap-1 rounded bg-black/70 px-1 text-xs text-white">
+                                    <label class="flex items-center gap-1">
+                                        Body <input type="color" class="h-5 w-5 cursor-pointer" :aria-label="`Card ${copy} body color`" :value="cardColor(copy, 'body')" @input="setCardColor(copy, 'body', $event.target.value)" />
+                                    </label>
+                                    <label class="flex items-center gap-1">
+                                        Ring <input type="color" class="h-5 w-5 cursor-pointer" :aria-label="`Card ${copy} ring color`" :value="cardColor(copy, 'ring')" @input="setCardColor(copy, 'ring', $event.target.value)" />
+                                    </label>
+                                    <button type="button" x-show="cardOverrides[copy]?.body || cardOverrides[copy]?.ring" class="cursor-pointer px-1 underline" :aria-label="`Reset card ${copy} colors to sheet settings`" @click="resetCardColors(copy)">Reset</button>
+                                </div>
                                 <c-card-demo-card :sounds="sounds" />
                             </div>
                         </template>

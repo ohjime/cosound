@@ -154,7 +154,7 @@ function holographicMask(card) {
     }
     for (const icon of card.querySelectorAll(HOLOGRAPHIC_ARROWS)) {
         const path = icon.querySelector("path");
-        if (!shown(icon) || !path) continue;
+        if (!shown(icon) || !path || icon.parentElement?.dataset.arrowOff === "true") continue;
         // The glyph box is already stretched by the arrow's own transform, so
         // mapping the viewBox onto it unevenly reproduces the drawn arrow.
         const box = local(icon);
@@ -179,7 +179,19 @@ function holographicMask(card) {
 }
 
 /** UI-only facsimile of the Explore card. It never creates or loads audio. */
-export function cardDemo(initialLayers = []) {
+function hslHex(hue, saturation, lightness) {
+    const l = lightness / 100;
+    const a = saturation / 100 * Math.min(l, 1 - l);
+    return "#" + [0, 8, 4].map((n) => {
+        const k = (n + hue / 30) % 12;
+        const channel = l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+        return Math.round(255 * channel).toString(16).padStart(2, "0");
+    }).join("");
+}
+
+const ARROW_FIELDS = { left: "showLeftArrow", right: "showRightArrow", bottom: "showBottomArrow" };
+
+export function cardDemo(initialLayers = [], defaultFlavorOverlayUrl = "") {
     return {
         layers: initialLayers.map(normalizeLayer),
         currentIndex: 0,
@@ -196,14 +208,16 @@ export function cardDemo(initialLayers = []) {
         cardGapIn: 0.25,
         holographic: false,
         holographicCardMask: "",
+        holographicSlotMasks: {},
+        cardOverrides: {},
         showCutLines: true,
         showGuide: true,
         guideWidthIn: 2.2,
         guideHeightIn: 3.34,
         flavorText: "",
         flavorTextSize: 12,
-        flavorOverlayUrl: "",
-        flavorOverlayName: "",
+        flavorOverlayUrl: defaultFlavorOverlayUrl,
+        flavorOverlayName: defaultFlavorOverlayUrl ? "CoSound NFC" : "",
         flavorOverlayError: "",
         flavorOverlayTintHue: 128,
         flavorOverlayTintBrightness: 50,
@@ -379,7 +393,52 @@ export function cardDemo(initialLayers = []) {
             return roundTo(((copy - 1) * 360) / this.sheetCount, 2);
         },
         cardSlotStyle(copy) {
-            return this.rainbow ? `--card-hue: ${this.rainbowHue(copy)}` : "";
+            const card = this.cardOverrides[copy];
+            return [
+                this.rainbow ? `--card-hue: ${this.rainbowHue(copy)}` : "",
+                card?.body ? `--card-body-color: ${card.body}` : "",
+                card?.ring ? `--ring-surface: ${card.ring}` : "",
+                this.holographic && this.holographicSlotMasks[copy]
+                    ? `--holographic-mask: ${this.holographicSlotMasks[copy]}` : "",
+            ].filter(Boolean).join("; ");
+        },
+        editCard(copy) {
+            this.cardOverrides[copy] ??= { artwork: "", arrows: {} };
+            return this.cardOverrides[copy];
+        },
+        cardColor(copy, part) {
+            const custom = this.cardOverrides[copy]?.[part];
+            if (custom) return custom;
+            if (part === "ring") return hslHex(this.ringHue, 18, this.ringBrightness);
+            return hslHex(this.rainbow ? this.rainbowHue(copy) : this.cardHue, 34, this.cardBrightness);
+        },
+        setCardColor(copy, part, value) {
+            if (["body", "ring"].includes(part) && /^#[0-9a-f]{6}$/i.test(value)) {
+                this.editCard(copy)[part] = value;
+            }
+        },
+        resetCardColors(copy) {
+            const card = this.cardOverrides[copy];
+            if (!card) return;
+            delete card.body;
+            delete card.ring;
+        },
+        arrowVisible(copy, direction) {
+            return this.cardOverrides[copy]?.arrows[direction] ?? this[ARROW_FIELDS[direction]];
+        },
+        toggleCardArrow(copy, direction) {
+            if (Object.hasOwn(ARROW_FIELDS, direction)) {
+                this.editCard(copy).arrows[direction] = !this.arrowVisible(copy, direction);
+            }
+        },
+        cardArtwork(copy) {
+            return this.cardOverrides[copy]?.artwork || this.uploadedArtworkUrl;
+        },
+        clearCardArtwork(copy) {
+            const card = this.cardOverrides[copy];
+            if (!card?.artwork) return;
+            URL.revokeObjectURL(card.artwork);
+            card.artwork = "";
         },
         // Cut lines run down the middle of every gap and the same half gap
         // outside the outer cards, so each card cuts out with an equal margin.
@@ -424,6 +483,9 @@ export function cardDemo(initialLayers = []) {
                 this.showRightArrow,
                 this.showBottomArrow,
                 this.bottomArrowValue,
+                this.sheetCopies.map((copy) =>
+                    Object.keys(ARROW_FIELDS).map((direction) => this.arrowVisible(copy, direction)).join(",")
+                ).join(";"),
             ].join("|");
         },
         get printStyle() {
@@ -432,12 +494,16 @@ export function cardDemo(initialLayers = []) {
                 `--holographic-mask: ${(this.holographic && this.holographicCardMask) || "none"}`,
             ].join("; ");
         },
-        // Every card shares one layout, so tracing the first card gives the
-        // holes for all of them.
         measureHolographic(root = globalThis.document) {
             if (!this.holographic) return;
             const card = root?.querySelector("[data-print-holographic] [data-core-card]");
             if (card) this.holographicCardMask = holographicMask(card);
+            const masks = {};
+            for (const slot of root?.querySelectorAll?.("[data-print-holographic] [data-print-card-slot]") ?? []) {
+                const item = slot.querySelector("[data-core-card]");
+                if (item && slot.dataset.printCardSlot) masks[slot.dataset.printCardSlot] = holographicMask(item);
+            }
+            this.holographicSlotMasks = masks;
         },
         get editorStyle() {
             return [
@@ -580,14 +646,14 @@ export function cardDemo(initialLayers = []) {
         weightName(value) {
             return FONT_WEIGHT_NAMES[fontWeight(value)];
         },
-        loadArtwork(event) {
+        loadArtwork(event, copy) {
             const file = event?.target?.files?.[0];
             if (!file) return false;
-            const loaded = this.setArtwork(file);
+            const loaded = this.setArtwork(file, copy);
             if (event?.target) event.target.value = "";
             return loaded;
         },
-        setArtwork(file) {
+        setArtwork(file, copy) {
             if (!file.type?.startsWith("image/")) {
                 this.artworkError = "Choose an image file.";
                 return false;
@@ -597,6 +663,12 @@ export function cardDemo(initialLayers = []) {
                 return false;
             }
             const nextUrl = URL.createObjectURL(file);
+            if (copy != null) {
+                this.clearCardArtwork(copy);
+                this.editCard(copy).artwork = nextUrl;
+                this.artworkError = "";
+                return true;
+            }
             if (this.uploadedArtworkUrl.startsWith("blob:")) {
                 URL.revokeObjectURL(this.uploadedArtworkUrl);
             }
@@ -614,6 +686,7 @@ export function cardDemo(initialLayers = []) {
             this.artworkError = "";
         },
         destroy() {
+            for (const copy of Object.keys(this.cardOverrides)) this.clearCardArtwork(copy);
             this.clearArtwork();
             this.clearFlavorOverlay();
         },

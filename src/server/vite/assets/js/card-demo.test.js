@@ -840,3 +840,47 @@ test("layer and master volume controls clamp their UI values", () => {
     demo.adjustAll(-200);
     assert.deepEqual(demo.layers.map((layer) => layer.gain), [0, 0]);
 });
+
+test("the default flavor image is replaceable and can be cleared", () => {
+    const demo = cardDemo([], "/static/nfc-flavor.png");
+    assert.equal(demo.flavorOverlayUrl, "/static/nfc-flavor.png");
+    assert.equal(demo.flavorOverlayName, "CoSound NFC");
+    demo.clearFlavorOverlay();
+    assert.equal(demo.flavorOverlayUrl, "");
+});
+
+test("artwork overrides are isolated and fall back to sheet artwork after reset", () => {
+    const demo = cardDemo();
+    const image = new Blob(["test"], { type: "image/png" });
+    assert.equal(demo.setArtwork(image), true);
+    assert.equal(demo.setArtwork(image, 1), true);
+    assert.notEqual(demo.cardArtwork(1), demo.cardArtwork(2));
+    assert.equal(demo.cardArtwork(2), demo.uploadedArtworkUrl);
+    assert.equal(demo.setArtwork(new Blob(["not an image"]), 1), false);
+    assert.notEqual(demo.cardArtwork(1), demo.cardArtwork(2));
+    demo.clearCardArtwork(1);
+    assert.equal(demo.cardArtwork(1), demo.cardArtwork(2));
+    demo.destroy();
+});
+
+test("per-card arrows and colors override sheet defaults without affecting other cards", () => {
+    const demo = cardDemo();
+    demo.toggleCardArrow(1, "left");
+    assert.equal(demo.arrowVisible(1, "left"), false);
+    assert.equal(demo.arrowVisible(1, "right"), true);
+    assert.equal(demo.arrowVisible(2, "left"), true);
+    demo.showLeftArrow = false;
+    demo.toggleCardArrow(1, "left");
+    assert.equal(demo.arrowVisible(1, "left"), true);
+    assert.equal(demo.arrowVisible(2, "left"), false);
+
+    demo.setCardColor(1, "body", "#eb96f0");
+    demo.setCardColor(1, "ring", "#454545");
+    demo.rainbow = true;
+    assert.equal(demo.cardColor(1, "body"), "#eb96f0");
+    assert.match(demo.cardSlotStyle(1), /--card-body-color: #eb96f0; --ring-surface: #454545/);
+    assert.notEqual(demo.cardColor(1, "body"), demo.cardColor(2, "body"));
+    assert.match(demo.cardSlotStyle(2), /^--card-hue:/);
+    demo.resetCardColors(1);
+    assert.equal(demo.cardSlotStyle(1), "--card-hue: 0");
+});

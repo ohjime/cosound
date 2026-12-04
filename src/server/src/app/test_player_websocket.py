@@ -106,16 +106,17 @@ class PlayerSocketTests(TransactionTestCase):
         async with socket_connection(self.player.token) as socket:
             await self.assert_ready(socket)
             layer = get_channel_layer()
-            event = {"type": "player.test_output", "instance_id": instance, "channel": 3, "extra": "private"}
+            event = {"type": "player.test_output", "instance_id": instance, "channels": [3, 4], "extra": "private"}
             await layer.group_send(player_group_name(self.other.pk), event)
             self.assertTrue(await socket.receive_nothing(timeout=0.03))
-            for invalid in [{"channel": -1}, {"channel": True}, {"instance_id": "short"}]:
+            for invalid in [{"channels": [-1]}, {"channels": [True]}, {"channels": []}, {"channels": [3, 3]},
+                            {"channels": 3}, {"instance_id": "short"}]:
                 await layer.group_send(player_group_name(self.player.pk), {**event, **invalid})
             self.assertTrue(await socket.receive_nothing(timeout=0.03))
             await layer.group_send(player_group_name(self.player.pk), event)
             message = await socket.receive_output()
             self.assertJSONEqual(message["text"], {
-                "type": "player.test_output", "schema_version": 1, "instance_id": instance, "channel": 3,
+                "type": "player.test_output", "schema_version": 1, "instance_id": instance, "channels": [3, 4],
             })
 
     async def test_vote_schedule_is_shared_and_invalid_timestamp_is_omitted(self):

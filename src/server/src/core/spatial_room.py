@@ -8,7 +8,9 @@ from uuid import UUID
 from django.db import transaction
 from django.utils import timezone
 from ninja import Schema
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+
+from django.db.models import Q
 
 from core.models import Player, Sound, SpatialRoom, SpatialSpeaker
 from core.player_events import notify_players_changed
@@ -60,7 +62,25 @@ class OutputTest(BaseModel):
     id: Annotated[str, StringConstraints(max_length=48)]
 
 
+class GroupEdit(BaseModel):
+    """Join outputs into one speaker (the first keeps its place), or split one."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+    revision: Annotated[int, Field(ge=0)]
+    group: Annotated[list[str], Field(min_length=2, max_length=256)] | None = None
+    ungroup: str | None = None
+
+    @model_validator(mode="after")
+    def one_action(self):
+        if (self.group is None) == (self.ungroup is None):
+            raise ValueError("Send either group or ungroup")
+        return self
+
+
 class LayoutConflict(Exception):
+    pass
+
+
+class InvalidGroup(ValueError):
     pass
 
 
@@ -106,6 +126,25 @@ def register_outputs(player_id, presence):
         notify_players_changed([player_id])
 
 
+def room_speakers(player_id):
+    """Linked outputs as (leader, members): one entry per physical speaker.
+
+    A leader whose own channel has gone away still holds the position of the
+    members that remain linked.
+    """
+    groups = {}
+    outputs = SpatialSpeaker.objects.filter(player_id=player_id, linked=True).select_related("group_leader")
+    for output in outputs.order_by("pk"):
+        leader = output.group_leader or output
+        groups.setdefault(leader.pk, (leader, []))[1].append(output)
+    return [(leader, sorted(members, key=lambda m: m.channel)) for _, (leader, members) in sorted(groups.items())]
+
+
+def _label(members):
+    channels = " + ".join(f"Ch {member.channel + 1}" for member in members)
+    return f"{members[0].name} · {channels}"
+
+
 def room_snapshot(player, *, admin=False):
     room = SpatialRoom.objects.filter(player_id=player.pk).first()
     enabled = bool(room and room.enabled)
@@ -116,17 +155,26 @@ def room_snapshot(player, *, admin=False):
         return snapshot
 
     cutoff = timezone.now() - PRESENCE_TTL
-    speakers = SpatialSpeaker.objects.filter(player_id=player.pk, linked=True).order_by("pk")
-    if not admin:
-        speakers = speakers.filter(last_seen__gte=cutoff)
-    for speaker in speakers:
-        node = {"id": speaker.output_id, "x": speaker.x, "y": speaker.y}
+
+    def online(output):
+        return output.last_seen is not None and output.last_seen >= cutoff
+
+    for leader, members in room_speakers(player.pk):
         if admin:
-            node.update(
-                name=f"{speaker.name} · Ch {speaker.channel + 1}",
-                online=speaker.last_seen is not None and speaker.last_seen >= cutoff,
-            )
-        snapshot["speakers"].append(node)
+            snapshot["speakers"].append({
+                "id": leader.output_id, "x": leader.x, "y": leader.y, "name": _label(members),
+                "online": any(online(member) for member in members),
+                "channels": [member.channel for member in members],
+            })
+            continue
+        # Players receive every output at its speaker's position. The group key
+        # lets them treat the channels as one speaker; an older player ignores
+        # it and still finds the channels together at that position.
+        for member in filter(online, members):
+            node = {"id": member.output_id, "x": leader.x, "y": leader.y}
+            if len(members) > 1:
+                node["group"] = leader.output_id
+            snapshot["speakers"].append(node)
 
     ids = [layer.sound_id for layer in player.playing.layers]
     titles = {}
@@ -150,10 +198,7 @@ def apply_layout(player_id, edit):
     room, _ = SpatialRoom.objects.get_or_create(player_id=player_id)
     if edit.revision != room.revision:
         raise LayoutConflict("Another edit was saved. Reload the map to see the latest positions.")
-    outputs = {
-        speaker.output_id: speaker
-        for speaker in SpatialSpeaker.objects.filter(player_id=player_id, linked=True)
-    }
+    outputs = {leader.output_id: leader for leader, _ in room_speakers(player_id)}
     playing = {layer.sound_id for layer in player.playing.layers}
     if any(node.id not in outputs for node in edit.speakers) or any(
         node.sound_id not in playing for node in edit.tracks
@@ -186,8 +231,7 @@ def apply_layout(player_id, edit):
     return room_snapshot(player, admin=True)
 
 
-def online_output(player_id, output_id):
-    """The linked, currently announced output with this map ID, if any."""
+def _find_output(player_id, output_id):
     instance, _, channel = output_id.rpartition(":")
     if not channel.isdigit():
         return None
@@ -196,6 +240,53 @@ def online_output(player_id, output_id):
     except ValueError:
         return None
     return SpatialSpeaker.objects.filter(
-        player_id=player_id, instance_id=instance, channel=int(channel), linked=True,
+        player_id=player_id, instance_id=instance, channel=int(channel),
+    ).select_related("group_leader").first()
+
+
+def online_channels(player_id, output_id):
+    """(instance ID, channels) currently announced for this map speaker, or None."""
+    output = _find_output(player_id, output_id)
+    if output is None:
+        return None
+    leader = output.group_leader or output
+    channels = list(SpatialSpeaker.objects.filter(
+        Q(pk=leader.pk) | Q(group_leader=leader), linked=True,
         last_seen__gte=timezone.now() - PRESENCE_TTL,
-    ).first()
+    ).order_by("channel").values_list("channel", flat=True))
+    return (leader.instance_id, channels) if channels else None
+
+
+@transaction.atomic
+def edit_groups(player_id, edit):
+    player = Player.objects.select_for_update().get(pk=player_id)
+    room, _ = SpatialRoom.objects.get_or_create(player_id=player_id)
+    if edit.revision != room.revision:
+        raise LayoutConflict("Another edit was saved. Reload the map to see the latest positions.")
+    leaders = {leader.output_id: leader for leader, _ in room_speakers(player_id)}
+    requested = edit.group if edit.group is not None else [edit.ungroup]
+    if len(set(requested)) != len(requested):
+        raise InvalidGroup("Pick each speaker only once.")
+    if any(output_id not in leaders for output_id in requested):
+        raise LayoutConflict("The linked outputs changed. Reload the map.")
+
+    if edit.group is not None:
+        leader, *joining = (leaders[output_id] for output_id in edit.group)
+        if any(other.instance_id != leader.instance_id for other in joining):
+            raise InvalidGroup("Only channels of the same computer and output device can be grouped.")
+        # Joining an existing group brings all of its channels, linked or not.
+        SpatialSpeaker.objects.filter(
+            Q(pk__in=[other.pk for other in joining]) | Q(group_leader__in=joining),
+        ).update(group_leader=leader)
+    else:
+        leader = leaders[edit.ungroup]
+        # Split channels start where the speaker was, ready to be dragged apart.
+        if not SpatialSpeaker.objects.filter(group_leader=leader).update(
+            group_leader=None, x=leader.x, y=leader.y,
+        ):
+            raise InvalidGroup("That speaker is a single channel.")
+    room.revision += 1
+    room.save(update_fields=["revision"])
+    # QuerySet.update() skips the model signals that would otherwise notify.
+    notify_players_changed([player.pk])
+    return room_snapshot(player, admin=True)

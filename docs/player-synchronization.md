@@ -25,6 +25,13 @@ on the Player's admin page.
    and follows the player's volume and mute. Test also selects the node, so
    the next click on the map places it. An interface can expose more channels
    than have speakers attached; Test shows which channels are actually wired.
+   When two channels feed the same physical speaker, Shift-click (or
+   Cmd/Ctrl-click) both rows and press **Group**. The grouped speaker is one
+   node at the first channel's position, and Test plays its channels
+   together. In the spatial mix it counts as one speaker, with its share
+   split evenly in power across its channels. Grouping works for channels of
+   the same computer and output device. Select a group and press **Ungroup**
+   to split it again; its channels then start at the group's position.
 3. Place the speaker nodes where their physical speakers sit. Active layers
    start in the centre. Select a layer by name when several notes overlap,
    then drag it, click a destination, or position it with the arrow keys.

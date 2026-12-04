@@ -46,6 +46,29 @@ class RoomTests(unittest.TestCase):
         front = RoomGains.from_snapshot(room, "front", 2)
         np.testing.assert_allclose(front.tracks["5"], [0, 1 / np.sqrt(2)])
 
+    def test_grouped_channels_count_as_one_speaker_and_split_its_share(self):
+        speakers = [
+            {"id": "mono:0", "x": 0.0, "y": 0.5},
+            {"id": "pair:0", "x": 1.0, "y": 0.5, "group": "pair:0"},
+            {"id": "pair:1", "x": 1.0, "y": 0.5, "group": "pair:0"},
+        ]
+        room = {"version": 1, "enabled": True, "speakers": speakers, "tracks": [
+            {"sound_id": 5, "x": 1.0, "y": 0.5}, {"sound_id": 6, "x": 0.5, "y": 0.5},
+        ]}
+        pair = RoomGains.from_snapshot(room, "pair", 2)
+        mono = RoomGains.from_snapshot(room, "mono", 1)
+        # On the speaker: both of its channels, nothing elsewhere, unit power.
+        np.testing.assert_allclose(pair.tracks["5"], [1 / np.sqrt(2)] * 2)
+        np.testing.assert_allclose(mono.tracks["5"], [0])
+        # Halfway: the pair is one speaker, so it gets half the power, not two
+        # thirds as two coincident channels would.
+        np.testing.assert_allclose(mono.tracks["6"], [1 / np.sqrt(2)])
+        np.testing.assert_allclose(pair.tracks["6"], [0.5, 0.5])
+        total = np.concatenate([pair.tracks["6"], mono.tracks["6"]])
+        self.assertAlmostEqual(float(np.linalg.norm(total)), 1.0, places=6)
+        with self.assertRaises(ValueError):
+            RoomGains.from_snapshot({**room, "speakers": [{**speakers[1], "group": 3}]}, "pair", 2)
+
     def test_empty_room_is_silent_and_old_or_disabled_rooms_use_local_mixer(self):
         for room in (None, {"version": 2}, {"enabled": False, "version": 1}):
             self.assertIsNone(RoomGains.from_snapshot(room, "front", 2))

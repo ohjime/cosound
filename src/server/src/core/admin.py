@@ -26,7 +26,10 @@ from core.models import Manager, User, Sound, Player, Listener, Cosound, Artist,
 from core.forms import PlayerProgramForm, ProgramTrackReverbForm, SoundForm
 from core.post_admin import PostAdmin, PostLinkAdmin
 from core.player_events import publish_output_test
-from core.spatial_room import LayoutConflict, LayoutEdit, OutputTest, apply_layout, online_output, room_snapshot
+from core.spatial_room import (
+    GroupEdit, InvalidGroup, LayoutConflict, LayoutEdit, OutputTest,
+    apply_layout, edit_groups, online_channels, room_snapshot,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -488,6 +491,11 @@ class PlayerAdmin(ModelAdmin):
                 name="core_player_room_test",
             ),
             path(
+                "<int:object_id>/room-layout/groups/",
+                self.admin_site.admin_view(self.room_groups_view),
+                name="core_player_room_groups",
+            ),
+            path(
                 "<path:object_id>/regenerate-token/",
                 self.admin_site.admin_view(self.regenerate_token_view),
                 name="core_player_regenerate_token",
@@ -529,15 +537,35 @@ class PlayerAdmin(ModelAdmin):
             output_id = OutputTest.model_validate_json(request.body).id
         except ValueError:
             return JsonResponse({"error": "Invalid speaker. Reload the map and try again."}, status=400)
-        speaker = online_output(player.pk, output_id)
-        if speaker is None:
+        found = online_channels(player.pk, output_id)
+        if found is None:
             return JsonResponse(
                 {"error": "That speaker is offline. Start its player, wait for it to show online, then test it."},
                 status=409,
             )
-        if not publish_output_test(player.pk, speaker.instance_id, speaker.channel):
+        instance_id, channels = found
+        if not publish_output_test(player.pk, instance_id, channels):
             return JsonResponse({"error": "Could not reach the players. Try again in a moment."}, status=503)
-        return JsonResponse({"id": speaker.output_id})
+        return JsonResponse({"id": output_id, "channels": channels})
+
+    def room_groups_view(self, request, object_id):
+        """Combine channels that feed one physical speaker, or split them."""
+        player = self.get_object(request, object_id)
+        if player is None:
+            raise Http404
+        if request.method != "POST":
+            return HttpResponseNotAllowed(["POST"])
+        if not self.has_change_permission(request, player):
+            raise PermissionDenied
+        try:
+            edit = GroupEdit.model_validate_json(request.body)
+            return JsonResponse(edit_groups(player.pk, edit))
+        except LayoutConflict as exc:
+            return JsonResponse({"error": str(exc)}, status=409)
+        except InvalidGroup as exc:
+            return JsonResponse({"error": str(exc)}, status=400)
+        except ValueError:
+            return JsonResponse({"error": "Invalid speaker group. Reload the map and try again."}, status=400)
 
     def regenerate_token_view(self, request, object_id):
         player = self.get_object(request, object_id)

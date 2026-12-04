@@ -7,11 +7,15 @@
     const apply = root.querySelector("[data-apply]");
     const reload = root.querySelector("[data-reload]");
     const status = root.querySelector("[data-status]");
+    const groupButton = root.querySelector("[data-group]");
+    const groupHint = root.querySelector("[data-group-hint]");
     const kinds = ["speakers", "tracks"];
     const idField = { speakers: "id", tracks: "sound_id" };
     const nodes = new Map();
     let saved = null;
     let selected = null;
+    // Speakers picked together for grouping, in the order they were picked.
+    let picked = [];
     let drag = null;
     let saving = false;
     let loading = false;
@@ -30,6 +34,37 @@
         reload.hidden = !!saved && !dirty() && !conflicted;
         reload.disabled = loading || saving;
         reload.textContent = conflicted || !saved ? "Reload room" : "Discard edits";
+        updateGrouping();
+    }
+
+    const deviceOf = (node) => node.item.id.slice(0, node.item.id.lastIndexOf(":"));
+    const pickedSpeakers = () => picked.map((key) => nodes.get(key)).filter((node) => node?.kind === "speakers");
+
+    function updateGrouping() {
+        if (!groupButton) return;
+        const speakers = pickedSpeakers();
+        const current = nodes.get(selected);
+        const blocked = !editable() || !!drag;
+        let hint = "";
+        groupButton.hidden = false;
+        if (speakers.length >= 2) {
+            groupButton.dataset.action = "group";
+            groupButton.textContent = "Group " + speakers.map((node) => node.code).join(" + ");
+            const mixedDevices = new Set(speakers.map(deviceOf)).size > 1;
+            groupButton.disabled = blocked || mixedDevices || dirty();
+            if (mixedDevices) hint = "Only channels of the same computer and device can be grouped.";
+            else if (dirty()) hint = "Apply or discard your edits before grouping.";
+            else hint = "They become one speaker where " + speakers[0].code + " is.";
+        } else if (current?.kind === "speakers" && current.item.channels.length > 1) {
+            groupButton.dataset.action = "ungroup";
+            groupButton.textContent = "Ungroup " + current.code;
+            groupButton.disabled = blocked || dirty();
+            hint = dirty() ? "Apply or discard your edits before ungrouping." : "";
+        } else {
+            groupButton.hidden = true;
+            hint = nodes.size ? "Two channels on one speaker? Shift-click both, then group them." : "";
+        }
+        groupHint.textContent = hint;
     }
 
     function updateDraftStatus() {
@@ -37,13 +72,29 @@
         updateControls();
     }
 
-    function select(key) {
-        if (!nodes.has(key)) return;
-        selected = key;
+    function paint() {
         for (const [id, node] of nodes) {
-            node.row.setAttribute("aria-pressed", String(id === key));
-            node.marker.setAttribute("aria-pressed", String(id === key));
+            const on = id === selected || picked.includes(id);
+            node.row.setAttribute("aria-pressed", String(on));
+            node.marker.setAttribute("aria-pressed", String(on));
         }
+        updateGrouping();
+    }
+
+    // With extend, add or remove a speaker from the set picked for grouping.
+    function select(key, extend = false) {
+        if (!nodes.has(key)) return;
+        const speaker = nodes.get(key).kind === "speakers";
+        if (extend && speaker && pickedSpeakers().length) {
+            picked = picked.filter((id) => nodes.get(id)?.kind === "speakers");
+            picked = picked.includes(key) ? picked.filter((id) => id !== key) : [...picked, key];
+            if (!picked.length) picked = [key];
+            selected = picked.at(-1);
+        } else {
+            picked = [key];
+            selected = key;
+        }
+        paint();
     }
 
     function position(node, x, y) {
@@ -118,7 +169,8 @@
         marker.dataset.kind = kind;
         marker.textContent = code;
         plane.append(marker);
-        const node = { item, label, row, marker, kind };
+        if (kind === "speakers" && item.channels.length > 1) marker.classList.add("is-group");
+        const node = { item, label, code, row, marker, kind };
         nodes.set(key, node);
         position(node, item.x, item.y);
     }
@@ -148,7 +200,9 @@
         }
         showStacks();
         if (!nodes.has(selected)) selected = nodes.keys().next().value;
-        select(selected);
+        picked = picked.filter((key) => nodes.has(key));
+        if (!picked.includes(selected)) picked = selected ? [selected] : [];
+        paint();
         if (focusKey) nodes.get(focusKey)?.[focusPart].focus({ preventScroll: true });
         else if (focusTest) root.querySelector('[data-test="' + CSS.escape(focusTest) + '"]')?.focus({ preventScroll: true });
         updateDraftStatus();
@@ -276,7 +330,51 @@
             return;
         }
         const button = event.target.closest("[data-key]");
-        if (button) select(button.dataset.key);
+        // Only list rows extend the pick; the map's markers are for dragging.
+        const extend = !plane.contains(button) && (event.shiftKey || event.metaKey || event.ctrlKey);
+        if (button) select(button.dataset.key, extend);
+    });
+
+    groupButton?.addEventListener("click", async () => {
+        if (groupButton.disabled || !editable() || dirty() || drag) return;
+        const grouping = groupButton.dataset.action === "group";
+        const body = { revision: saved.revision };
+        if (grouping) body.group = pickedSpeakers().map((node) => node.item.id);
+        else body.ungroup = nodes.get(selected).item.id;
+        const keep = keyOf("speakers", { id: grouping ? body.group[0] : body.ungroup });
+        saving = true;
+        generation++;
+        status.textContent = grouping ? "Grouping speakers…" : "Ungrouping speaker…";
+        updateControls();
+        try {
+            const res = await fetch(root.dataset.groupUrl, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRFToken": root.querySelector("[name=csrfmiddlewaretoken]").value,
+                },
+                body: JSON.stringify(body),
+            });
+            const result = await res.json().catch(() => ({}));
+            if (res.status === 409) {
+                conflicted = true;
+                status.textContent = result.error || "The room changed elsewhere. Reload its current layout and try again.";
+                return;
+            }
+            if (!res.ok) throw new Error(result.error || "Could not change the speaker group. Retry or reload the page.");
+            picked = [keep];
+            selected = keep;
+            render(result);
+            const node = nodes.get(keep);
+            status.textContent = grouping
+                ? "Grouped as " + (node?.label || "one speaker") + ". Test it to hear every channel together."
+                : "Ungrouped. The channels now sit together on the map; drag each where it belongs.";
+        } catch (error) {
+            status.textContent = error.message || "Could not change the speaker group. Retry or reload the page.";
+        } finally {
+            saving = false;
+            updateControls();
+        }
     });
 
     root.addEventListener("keydown", (event) => {

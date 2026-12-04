@@ -690,18 +690,19 @@ class CosoundPlayerApp(App):
             **timing,
         )
 
-    def _test_output(self, instance_id: str, channel: int) -> None:
-        """Play the room map's Test burst if it names one of this player's outputs."""
+    def _test_output(self, instance_id: str, channels: list[int]) -> None:
+        """Play the room map's Test burst if it names this player's outputs."""
         if self.presence is None or instance_id != self.presence["instance_id"]:
             return
-        if channel not in self.presence["channels"]:
+        if not channels or any(channel not in self.presence["channels"] for channel in channels):
             return
         try:
-            self.player.test_output(channel)
+            self.player.test_output(channels)
         except ValueError as error:
             self.log(f"Speaker test ignored: {error}")
             return
-        self.notify(f"Testing output channel {channel + 1}", timeout=3)
+        names = " + ".join(str(channel + 1) for channel in channels)
+        self.notify(f"Testing output channel{'s' if len(channels) > 1 else ''} {names}", timeout=3)
 
     def _show_live_status(self, status: str) -> None:
         self._live_status = status

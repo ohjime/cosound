@@ -1,7 +1,7 @@
 """Room coordinates to local output gains. All geometry runs off the audio thread."""
 
 from dataclasses import dataclass
-from math import dist, hypot, isfinite
+from math import dist, hypot, isfinite, sqrt
 
 import numpy as np
 
@@ -29,7 +29,16 @@ class RoomGains:
         if room.get("version") != 1 or room.get("enabled") is not True:
             return None
 
-        speakers = {speaker["id"]: _point(speaker) for speaker in room["speakers"]}
+        # Channels grouped as one physical speaker count once in the room: the
+        # speaker's share is split evenly in power across its channels.
+        speakers = {}
+        outputs = {}
+        for speaker in room["speakers"]:
+            group = speaker.get("group", speaker["id"])
+            if type(group) is not str:
+                raise ValueError("Invalid speaker group")
+            speakers.setdefault(group, _point(speaker))
+            outputs.setdefault(group, []).append(speaker["id"])
         local_ids = [f"{instance_id}:{channel}" for channel in range(channels)]
 
         def weights(point):
@@ -39,7 +48,11 @@ class RoomGains:
             minimum = min(distances.values(), default=0.0)
             raw = {key: (minimum / d if d else 1.0) for key, d in distances.items()}
             norm = hypot(*raw.values()) or 1.0
-            return np.array([raw.get(key, 0.0) / norm for key in local_ids], dtype=np.float32)
+            gains = {
+                output: raw[key] / norm / sqrt(len(members))
+                for key, members in outputs.items() for output in members
+            }
+            return np.array([gains.get(key, 0.0) for key in local_ids], dtype=np.float32)
 
         return cls(weights((0.5, 0.5)), {
             str(track["sound_id"]): weights(_point(track)) for track in room["tracks"]

@@ -748,6 +748,11 @@ class SpatialSpeaker(DjangoDB.Model):
     # Keep positions across disconnects and changes of output configuration.
     linked = DjangoDB.BooleanField(default=True)
     last_seen = DjangoDB.DateTimeField(null=True)
+    # Channels that feed one physical speaker share its leader's position and
+    # count as a single speaker in the room mix. A leader never has a leader.
+    group_leader = DjangoDB.ForeignKey(
+        "self", null=True, blank=True, on_delete=DjangoDB.SET_NULL, related_name="group_members",
+    )
 
     class Meta:
         constraints = [

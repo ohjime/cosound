@@ -151,12 +151,12 @@ class SpatialRoomTests(TestCase):
         with patch("core.admin.publish_output_test", return_value=True) as published:
             response = press(self.instance + ":1")
             self.assertEqual(response.status_code, 200, response.content)
-            self.assertEqual(response.json(), {"id": self.instance + ":1"})
+            self.assertEqual(response.json(), {"id": self.instance + ":1", "channels": [1]})
             published.assert_called_once()
             self.assertEqual(published.call_args.args[0], self.player.pk)
-            self.assertEqual((str(published.call_args.args[1]), published.call_args.args[2]), (self.instance, 1))
+            self.assertEqual((str(published.call_args.args[1]), published.call_args.args[2]), (self.instance, [1]))
             published.reset_mock()
-            for output_id in [foreign, self.instance + ":7", "not-a-uuid:0", self.instance + ":-1", self.instance]:
+            for output_id in [foreign, self.instance + ":7", "not-a-uuid:0", self.instance + ":-1", self.instance, ""]:
                 with self.subTest(output_id=output_id):
                     self.assertEqual(press(output_id).status_code, 409)
             self.assertEqual(self.client.post(url, {"id": 3}, content_type="application/json").status_code, 400)
@@ -182,3 +182,83 @@ class SpatialRoomTests(TestCase):
         with patch("core.admin.publish_output_test") as published:
             self.assertEqual(self.client.post(url, body, content_type="application/json").status_code, 403)
         published.assert_not_called()
+
+    def group(self, revision=0, **body):
+        url = reverse("admin:core_player_room_groups", args=[self.player.pk])
+        return self.client.post(url, {"revision": revision, **body}, content_type="application/json")
+
+    def test_grouped_channels_become_one_speaker_for_admins_and_players(self):
+        self.register([0, 1, 2, 3])
+        ids = [self.instance + f":{channel}" for channel in range(4)]
+        self.save(speakers=[{"id": ids[2], "x": .2, "y": .3}])
+        with patch("core.player_events.publish_player_changes") as published:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.group(1, group=[ids[2], ids[3]])
+            published.assert_called_once_with((self.player.pk,))
+        self.assertEqual(response.status_code, 200, response.content)
+        admin = response.json()
+        self.assertEqual(admin["revision"], 2)
+        self.assertEqual(len(admin["speakers"]), 3)
+        pair = next(s for s in admin["speakers"] if s["id"] == ids[2])
+        self.assertEqual((pair["channels"], pair["name"], pair["x"], pair["y"]), ([2, 3], "Kitchen · Ch 3 + Ch 4", .2, .3))
+        self.assertEqual(self.save(2, enabled=True).json()["revision"], 2)  # Already enabled: no change.
+        room = self.state()["spatial_room"]
+        self.assertIn({"id": ids[3], "x": .2, "y": .3, "group": ids[2]}, room["speakers"])
+        self.assertIn({"id": ids[2], "x": .2, "y": .3, "group": ids[2]}, room["speakers"])
+        self.assertIn({"id": ids[0], "x": room["speakers"][0]["x"], "y": room["speakers"][0]["y"]}, room["speakers"])
+
+        # Moving the speaker moves every channel; a member is not separately placeable.
+        self.assertEqual(self.save(2, speakers=[{"id": ids[3], "x": .9, "y": .9}]).status_code, 409)
+        self.assertEqual(self.save(2, speakers=[{"id": ids[2], "x": .6, "y": .7}]).status_code, 200)
+        self.assertTrue(all((s["x"], s["y"]) == (.6, .7) for s in self.state()["spatial_room"]["speakers"] if "group" in s))
+
+        # Testing the speaker sounds both channels.
+        with patch("core.admin.publish_output_test", return_value=True) as tested:
+            body = self.client.post(reverse("admin:core_player_room_test", args=[self.player.pk]),
+                                    {"id": ids[2]}, content_type="application/json").json()
+        self.assertEqual(body["channels"], [2, 3])
+        self.assertEqual(tested.call_args.args[2], [2, 3])
+
+        # Joining another channel extends the group; ungrouping restores single channels in place.
+        self.assertEqual(self.group(3, group=[ids[0], ids[2]]).status_code, 200)
+        joined = self.client.get(self.url).json()["speakers"]
+        self.assertEqual([s["channels"] for s in joined], [[0, 2, 3], [1]])
+        response = self.group(4, ungroup=ids[0])
+        self.assertEqual(response.status_code, 200, response.content)
+        split = response.json()["speakers"]
+        self.assertEqual([s["channels"] for s in split], [[0], [1], [2], [3]])
+        leader = split[0]
+        self.assertTrue(all((s["x"], s["y"]) == (leader["x"], leader["y"]) for s in split if s["id"] != ids[1]))
+
+    def test_grouping_rejects_stale_foreign_and_cross_device_requests(self):
+        self.register([0, 1])
+        other_device = str(uuid4())
+        self.register([0], instance=other_device)
+        ids = [self.instance + ":0", self.instance + ":1"]
+        self.assertEqual(self.group(5, group=ids).status_code, 409)
+        mixed = self.group(group=[ids[0], other_device + ":0"])
+        self.assertEqual(mixed.status_code, 400)
+        self.assertIn("same computer", mixed.json()["error"])
+        self.assertEqual(self.group(group=[ids[0], ids[0]]).status_code, 400)
+        self.assertEqual(self.group(group=[ids[0]]).status_code, 400)
+        self.assertEqual(self.group().status_code, 400)
+        self.assertEqual(self.group(group=ids, ungroup=ids[0]).status_code, 400)
+        self.assertEqual(self.group(ungroup=ids[0]).status_code, 400)
+        self.assertEqual(self.group(group=[ids[0], self.instance + ":9"]).status_code, 409)
+        self.assertEqual(self.client.get(self.url).json()["revision"], 0)
+        self.assertEqual(self.group(group=ids).status_code, 200)
+        self.assertEqual(self.group(1, ungroup=ids[1]).status_code, 409)
+        viewer = User.objects.create_user(username="viewer", email="viewer@example.com", is_staff=True)
+        viewer.user_permissions.add(Permission.objects.get(content_type__app_label="core", codename="view_player"))
+        self.client.force_login(viewer)
+        self.assertEqual(self.group(1, ungroup=ids[0]).status_code, 403)
+
+    def test_a_group_survives_its_leader_channel_going_away(self):
+        self.register([0, 1])
+        ids = [self.instance + ":0", self.instance + ":1"]
+        self.group(group=ids)
+        self.register([1])
+        speakers = self.client.get(self.url).json()["speakers"]
+        self.assertEqual([(s["id"], s["channels"], s["online"]) for s in speakers], [(ids[0], [1], True)])
+        self.save(1, enabled=True)
+        self.assertEqual([s["id"] for s in self.state()["spatial_room"]["speakers"]], [ids[1]])

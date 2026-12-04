@@ -80,8 +80,10 @@ def notify_player_vote(player_id, vote_id, pleasant, *, using=None):
     )
 
 
-def publish_output_test(player_id, instance_id, channel):
-    """Ask the instance driving one output to sound it alone; report delivery.
+def publish_output_test(player_id, instance_id, channels):
+    """Ask the instance driving one speaker to sound it alone; report delivery.
+
+    A speaker is one channel, or several grouped channels on the same device.
 
     Transient like a vote: a player that is offline right now simply misses
     it. The administrator is waiting on the answer, so unlike the other
@@ -90,7 +92,7 @@ def publish_output_test(player_id, instance_id, channel):
     try:
         async_to_sync(_send_player_changes)((player_id,), {
             "type": "player.test_output", "schema_version": 1,
-            "instance_id": str(instance_id), "channel": channel,
+            "instance_id": str(instance_id), "channels": list(channels),
         })
     except Exception:
         logger.warning("Could not publish speaker test", exc_info=True)

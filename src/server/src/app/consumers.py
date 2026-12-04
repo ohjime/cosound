@@ -186,15 +186,17 @@ class PlayerConsumer(AsyncJsonWebsocketConsumer):
 
     async def player_test_output(self, event):
         instance_id = event.get("instance_id")
-        channel = event.get("channel")
+        channels = event.get("channels")
         if (
             type(instance_id) is str and len(instance_id) == 36
-            and type(channel) is int and 0 <= channel <= 32767
+            and type(channels) is list and 1 <= len(channels) <= 64
+            and all(type(channel) is int and 0 <= channel <= 32767 for channel in channels)
+            and len(set(channels)) == len(channels)
             and await self._authorized()
         ):
             await self.send_json({
                 "type": "player.test_output", "schema_version": 1,
-                "instance_id": instance_id, "channel": channel,
+                "instance_id": instance_id, "channels": channels,
             })
 
     async def close(self, code=None, reason=None):

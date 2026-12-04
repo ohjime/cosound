@@ -26,13 +26,13 @@ class PlayerPublisherTests(SimpleTestCase):
     @patch("core.player_events.get_channel_layer")
     def test_speaker_test_names_one_output_and_reports_transport_failure(self, get_layer):
         get_layer.return_value = SimpleNamespace(group_send=AsyncMock())
-        self.assertTrue(publish_output_test(7, "a-uuid", 4))
+        self.assertTrue(publish_output_test(7, "a-uuid", (4, 5)))
         get_layer.return_value.group_send.assert_awaited_once_with(
-            "player.7", {"type": "player.test_output", "schema_version": 1, "instance_id": "a-uuid", "channel": 4},
+            "player.7", {"type": "player.test_output", "schema_version": 1, "instance_id": "a-uuid", "channels": [4, 5]},
         )
         get_layer.return_value.group_send.side_effect = ConnectionError("offline")
         with self.assertLogs("core.player_events", level="WARNING"):
-            self.assertFalse(publish_output_test(7, "a-uuid", 4))
+            self.assertFalse(publish_output_test(7, "a-uuid", [4]))
 
     @patch("core.player_events.get_channel_layer")
     def test_publishes_only_an_invalidation_to_each_player_group(self, get_layer):

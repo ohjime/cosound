@@ -143,9 +143,10 @@ async def _receive_changes(websocket, refresh: Callable[[], None], status,
         elif event.get("type") == "player.test_output" and on_test_output is not None:
             # Every instance on the token hears it; only the named one plays.
             instance_id = event.get("instance_id")
-            channel = event.get("channel")
-            if type(instance_id) is str and type(channel) is int and channel >= 0:
-                on_test_output(instance_id, channel)
+            channels = event.get("channels")
+            if (type(instance_id) is str and type(channels) is list and channels
+                    and all(type(channel) is int and channel >= 0 for channel in channels)):
+                on_test_output(instance_id, channels)
         elif event.get("type") == "player.vote_received" and on_vote is not None:
             vote_id = event.get("vote_id")
             if type(vote_id) is int and vote_id > 0 and vote_id not in seen_votes:
@@ -169,7 +170,7 @@ async def watch_player_changes(
     url: str | None = None,
     on_vote: Callable[..., None] | None = None,
     clock: ServerClock | None = None,
-    on_test_output: Callable[[str, int], None] | None = None,
+    on_test_output: Callable[[str, list[int]], None] | None = None,
 ) -> None:
     """Listen until cancelled, reconnecting with bounded, jittered backoff.
 

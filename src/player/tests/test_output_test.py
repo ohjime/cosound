@@ -69,7 +69,7 @@ class OutputTestSignalTests(unittest.TestCase):
 class OutputTestPlaybackTests(unittest.TestCase):
     def test_only_the_named_channel_sounds_and_the_burst_ends(self):
         player = make_player()
-        player.test_output(4)
+        player.test_output([4])
         length = len(player._output_test_burst[0])
         output = render(player, length + 64)
         silent = [channel for channel in range(CHANNELS) if channel != 4]
@@ -81,7 +81,7 @@ class OutputTestPlaybackTests(unittest.TestCase):
 
     def test_level_follows_the_mix_floor_and_never_exceeds_the_ceiling(self):
         player = make_player()
-        player.test_output(0)
+        player.test_output([0])
         length = len(player._output_test_burst[0])
         output = render(player, length)[:, 0]
         self.assertLessEqual(np.max(np.abs(output)), OUTPUT_TEST_PEAK_CEILING + 1e-6)
@@ -92,43 +92,56 @@ class OutputTestPlaybackTests(unittest.TestCase):
 
     def test_master_volume_and_mute_apply(self):
         loud = make_player()
-        loud.test_output(1)
+        loud.test_output([1])
         reference = np.max(np.abs(render(loud, 4800)))
         quiet = make_player()
         quiet.master_gain = 0.02
-        quiet.test_output(1)
+        quiet.test_output([1])
         np.testing.assert_allclose(np.max(np.abs(render(quiet, 4800))), reference * 0.02, rtol=1e-5)
         muted = make_player()
         muted.muted = True
-        muted.test_output(1)
+        muted.test_output([1])
         np.testing.assert_array_equal(render(muted, 4800), 0)
 
     def test_a_new_press_restarts_on_the_new_channel_only(self):
         player = make_player()
-        player.test_output(2)
+        player.test_output([2])
         render(player, 4800)
-        player.test_output(3)
+        player.test_output([3])
         output = render(player, 4800)
         np.testing.assert_array_equal(output[:, 2], 0)
         self.assertGreater(np.max(np.abs(output[:, 3])), 0)
-        self.assertEqual(player._output_test, (3, 4800))
+        self.assertEqual(player._output_test, ([3], 4800))
+
+    def test_a_grouped_speaker_sounds_all_its_channels_at_one_channels_level(self):
+        single = make_player()
+        single.test_output([1])
+        alone = render(single, 9600)[:, 1]
+        group = make_player()
+        group.test_output([1, 3])
+        output = render(group, 9600)
+        np.testing.assert_array_equal(output[:, 1], output[:, 3])
+        np.testing.assert_allclose(output[:, 1], alone / np.sqrt(2), rtol=1e-5, atol=1e-7)
+        np.testing.assert_array_equal(output[:, [0, 2, 4, 5]], 0)
 
     def test_rejects_channels_this_device_does_not_have(self):
         player = make_player()
-        for channel in (-1, CHANNELS, True, 1.0, "1"):
-            with self.subTest(channel=channel), self.assertRaises(ValueError):
-                player.test_output(channel)
+        for channels in ([-1], [CHANNELS], [True], [1.0], ["1"], [], [2, 2]):
+            with self.subTest(channels=channels), self.assertRaises(ValueError):
+                player.test_output(channels)
         self.assertIsNone(getattr(player, "_output_test", None))
 
 
 class OutputTestEventTests(unittest.IsolatedAsyncioTestCase):
     async def test_valid_requests_are_forwarded_without_refreshing(self):
         events = [
-            {"instance_id": "abc", "channel": 2},
-            {"instance_id": "abc", "channel": -1},
-            {"instance_id": "abc", "channel": True},
-            {"instance_id": 7, "channel": 2},
-            {"channel": 2},
+            {"instance_id": "abc", "channels": [2, 3]},
+            {"instance_id": "abc", "channels": [-1]},
+            {"instance_id": "abc", "channels": [True]},
+            {"instance_id": "abc", "channels": []},
+            {"instance_id": "abc", "channels": 2},
+            {"instance_id": 7, "channels": [2]},
+            {"channels": [2]},
         ]
 
         class Socket:
@@ -141,7 +154,7 @@ class OutputTestEventTests(unittest.IsolatedAsyncioTestCase):
 
         refresh, tested = Mock(), Mock()
         await _receive_changes(Socket(), refresh, Mock(), on_test_output=tested)
-        tested.assert_called_once_with("abc", 2)
+        tested.assert_called_once_with("abc", [2, 3])
         refresh.assert_called_once_with()  # Ready only.
 
     def test_only_this_instances_own_outputs_play(self):
@@ -149,11 +162,11 @@ class OutputTestEventTests(unittest.IsolatedAsyncioTestCase):
         presence = {"instance_id": "mine", "name": "Studio", "channels": [0, 1, 2]}
         app = tui.CosoundPlayerApp("key", {}, player, presence=presence)
         app.notify = Mock()
-        app._test_output("theirs", 1)
-        app._test_output("mine", 5)
+        app._test_output("theirs", [1])
+        app._test_output("mine", [2, 5])
         player.test_output.assert_not_called()
-        app._test_output("mine", 2)
-        player.test_output.assert_called_once_with(2)
+        app._test_output("mine", [1, 2])
+        player.test_output.assert_called_once_with([1, 2])
         app.notify.assert_called_once()
 
 

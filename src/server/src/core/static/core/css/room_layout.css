@@ -155,6 +155,26 @@
 .room-layout__entry { display: flex; align-items: center; gap: .25rem; }
 .room-layout__entry > [data-key] { flex: 1; min-width: 0; }
 .room-layout__items [data-key] { user-select: none; }
+.room-layout__items .room-layout__switch-use {
+    flex: none;
+    width: auto;
+    padding: .25rem .5rem;
+    border-color: var(--room-line);
+    color: var(--room-muted);
+    font-size: .76rem;
+    white-space: nowrap;
+}
+.room-layout__entry--unused { padding: .15rem 0 .15rem .35rem; }
+.room-layout__entry--unused .room-layout__name { flex: 1; color: var(--room-muted); font-size: .8rem; }
+.room-layout__unused { margin: .9rem .4rem 0 0; }
+.room-layout__unused summary {
+    padding: .35rem 0;
+    cursor: pointer;
+    color: var(--room-muted);
+    font-size: .8rem;
+    font-weight: 650;
+}
+.room-layout__unused p { margin: 0 0 .45rem; color: var(--room-muted); font-size: .76rem; line-height: 1.4; }
 .room-layout__items .room-layout__test {
     flex: none;
     width: auto;

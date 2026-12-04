@@ -184,7 +184,7 @@ class SpatialRoomTests(TestCase):
         published.assert_not_called()
 
     def group(self, revision=0, **body):
-        url = reverse("admin:core_player_room_groups", args=[self.player.pk])
+        url = reverse("admin:core_player_room_speakers", args=[self.player.pk])
         return self.client.post(url, {"revision": revision, **body}, content_type="application/json")
 
     def test_grouped_channels_become_one_speaker_for_admins_and_players(self):
@@ -262,3 +262,55 @@ class SpatialRoomTests(TestCase):
         self.assertEqual([(s["id"], s["channels"], s["online"]) for s in speakers], [(ids[0], [1], True)])
         self.save(1, enabled=True)
         self.assertEqual([s["id"] for s in self.state()["spatial_room"]["speakers"]], [ids[1]])
+
+    def test_switched_off_speakers_leave_the_mix_but_stay_testable(self):
+        self.register([0, 1, 2, 3])
+        ids = [self.instance + f":{channel}" for channel in range(4)]
+        self.assertEqual(self.group(group=[ids[2], ids[3]]).status_code, 200)
+        with patch("core.player_events.publish_player_changes") as published:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.group(1, turn_off=ids[2])
+            published.assert_called_once_with((self.player.pk,))
+        self.assertEqual(response.status_code, 200, response.content)
+        admin = response.json()
+        self.assertEqual(admin["revision"], 2)
+        self.assertEqual([(s["id"], s["in_use"]) for s in admin["speakers"]],
+                         [(ids[0], True), (ids[1], True), (ids[2], False)])
+        self.assertEqual(admin["off"], [ids[2], ids[3]])
+
+        # Players learn about switched-off channels even without the room mix.
+        room = self.state()["spatial_room"]
+        self.assertFalse(room["enabled"])
+        self.assertEqual(room["off"], [ids[2], ids[3]])
+        self.save(2, enabled=True)
+        room = self.state()["spatial_room"]
+        self.assertEqual([s["id"] for s in room["speakers"]], ids[:2])
+        self.assertEqual(room["off"], [ids[2], ids[3]])
+
+        with patch("core.admin.publish_output_test", return_value=True) as tested:
+            response = self.client.post(reverse("admin:core_player_room_test", args=[self.player.pk]),
+                                        {"id": ids[2]}, content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(tested.call_args.args[2], [2, 3])
+
+        # Already off: nothing to save. Back on: back in the mix.
+        with self.captureOnCommitCallbacks() as events:
+            self.assertEqual(self.group(3, turn_off=ids[2]).json()["revision"], 3)
+        self.assertEqual(events, [])
+        self.assertEqual(self.group(3, turn_on=ids[2]).json()["revision"], 4)
+        room = self.state()["spatial_room"]
+        self.assertEqual(room["off"], [])
+        self.assertEqual(len(room["speakers"]), 4)
+
+    def test_joining_a_group_takes_its_on_or_off_state(self):
+        self.register([0, 1])
+        ids = [self.instance + ":0", self.instance + ":1"]
+        self.group(turn_off=ids[1])
+        self.assertEqual(self.group(1, group=ids).status_code, 200)
+        self.assertEqual(self.state()["spatial_room"]["off"], [])
+        self.assertEqual(self.group(2, turn_off=ids[0]).status_code, 200)
+        self.assertEqual(self.group(3, ungroup=ids[0]).status_code, 200)
+        self.assertEqual(self.state()["spatial_room"]["off"], ids)
+        for body in ({"turn_off": ids[0], "turn_on": ids[0]}, {"turn_on": 3}, {"turn_on": self.instance + ":7"}):
+            with self.subTest(body=body):
+                self.assertIn(self.group(4, **body).status_code, (400, 409))

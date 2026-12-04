@@ -15,6 +15,28 @@ def _point(node):
     return xy
 
 
+def off_channels(room, instance_id):
+    """This device's channels an administrator switched off, sorted.
+
+    Applies whether or not the room mix is enabled. A snapshot from a server
+    without the setting has no list, which means every channel is on.
+    """
+    if room is None:
+        return []
+    if not isinstance(room, dict):
+        raise ValueError("Invalid room layout")
+    if room.get("version") != 1:
+        return []
+    outputs = room.get("off", [])
+    if type(outputs) is not list or any(type(output) is not str for output in outputs):
+        raise ValueError("Invalid list of switched-off outputs")
+    prefix = f"{instance_id}:"
+    return sorted({
+        int(output[len(prefix):]) for output in outputs
+        if output.startswith(prefix) and output[len(prefix):].isdigit()
+    })
+
+
 @dataclass(frozen=True)
 class RoomGains:
     centre: np.ndarray

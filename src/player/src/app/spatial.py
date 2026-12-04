@@ -96,6 +96,15 @@ class SpatialRenderer(ABC):
         self.channels = layout.channels
         self.fs = int(fs)
 
+    def set_active(self, channels: list[int]) -> None:
+        """Render only to these output channels; the rest are switched off.
+
+        Called off the audio thread. Renderers that spread sound over their
+        channels redistribute it, so switching off empty outputs does not
+        leave the remaining speakers quieter. The player silences inactive
+        channels regardless, so a renderer may ignore this.
+        """
+
     @abstractmethod
     def render(self, sources: list[dict], frames: int) -> tuple[np.ndarray, np.ndarray]:
         """Return ``(out (frames, channels), send (frames,))``.
@@ -121,66 +130,84 @@ class VBAPRenderer(SpatialRenderer):
         self.rotation_deg_per_s = float(rotation_deg_per_s)
         self._angle = 0.0
 
-        # Speaker ring: output-channel index + unit vector, sorted by azimuth.
-        ring = sorted(zip(layout.positional, layout.azimuths), key=lambda p: p[1])
-        self._chan = [c for c, _ in ring]
-        self._vecs = [_az_vector(a) for _, a in ring]
-
-        # Precompute the inverse base matrix for every adjacent speaker arc
-        # (including the wrap-around arc) for fast VBAP gain solving.
-        self._arcs = []
-        k = len(self._chan)
-        for i in range(k if k > 2 else max(0, k - 1)):
-            ia, ib = i, (i + 1) % k
-            if ia == ib:
-                continue
-            base = np.column_stack([self._vecs[ia], self._vecs[ib]])
-            try:
-                inv = np.linalg.inv(base)
-            except np.linalg.LinAlgError:
-                continue
-            self._arcs.append((ia, ib, inv))
+        self._ring = self._build_ring(zip(layout.positional, layout.azimuths))
 
         self.lfe = list(layout.lfe_channels)
         self._sub_fir = (
             StreamFIR(make_lowpass_fir(sub_crossover_hz, fs)) if self.lfe else None
         )
 
-    def _pan_gains(self, az_deg: float) -> tuple[int, int, float, float]:
+    @staticmethod
+    def _build_ring(speakers):
+        """(channels, unit vectors, arcs) for (channel, azimuth) pairs."""
+        # Speaker ring: output-channel index + unit vector, sorted by azimuth.
+        ring = sorted(speakers, key=lambda p: p[1])
+        chan = [c for c, _ in ring]
+        vecs = [_az_vector(a) for _, a in ring]
+
+        # Precompute the inverse base matrix for every adjacent speaker arc
+        # (including the wrap-around arc) for fast VBAP gain solving.
+        arcs = []
+        k = len(chan)
+        for i in range(k if k > 2 else max(0, k - 1)):
+            ia, ib = i, (i + 1) % k
+            if ia == ib:
+                continue
+            base = np.column_stack([vecs[ia], vecs[ib]])
+            try:
+                inv = np.linalg.inv(base)
+            except np.linalg.LinAlgError:
+                continue
+            arcs.append((ia, ib, inv))
+        return chan, vecs, arcs
+
+    def set_active(self, channels):
+        # Pan between the remaining speakers rather than into a gap. One
+        # assignment, so the audio thread sees the old ring or the new one.
+        active = set(channels)
+        self._ring = self._build_ring(
+            (c, a) for c, a in zip(self.layout.positional, self.layout.azimuths) if c in active
+        )
+
+    def _pan_gains(self, az_deg: float, ring=None) -> tuple[int, int, float, float]:
         """Channel indices + gains for a source at ``az_deg`` (energy-normalised)."""
-        if len(self._chan) == 1:
-            return self._chan[0], self._chan[0], 1.0, 0.0
+        chan, vecs, arcs = ring or self._ring
+        if len(chan) == 1:
+            return chan[0], chan[0], 1.0, 0.0
         p = _az_vector(az_deg)
         best = None
-        for ia, ib, inv in self._arcs:
+        for ia, ib, inv in arcs:
             g = inv @ p
             if g[0] >= -1e-6 and g[1] >= -1e-6:
                 best = (ia, ib, g)
                 break
         if best is None:
             # Outside every arc (e.g. a partial ring): snap to nearest speaker.
-            dots = [float(np.dot(p, v)) for v in self._vecs]
+            dots = [float(np.dot(p, v)) for v in vecs]
             i = int(np.argmax(dots))
-            return self._chan[i], self._chan[i], 1.0, 0.0
+            return chan[i], chan[i], 1.0, 0.0
         ia, ib, g = best
         g = np.clip(g, 0.0, None)
         norm = np.sqrt(float(g[0] ** 2 + g[1] ** 2)) or 1.0
         g = g / norm
-        return self._chan[ia], self._chan[ib], float(g[0]), float(g[1])
+        return chan[ia], chan[ib], float(g[0]), float(g[1])
 
     def render(self, sources, frames):
         out = np.zeros((frames, self.channels), dtype=np.float32)
         send = np.zeros(frames, dtype=np.float32)
         sub = np.zeros(frames, dtype=np.float32) if self._sub_fir is not None else None
+        ring = self._ring
 
         for src in sources:
             mono = _downmix_mono(src["signal"])
             send += mono * src.get("reverb_send", 1.0)
             if sub is not None:
                 sub += mono
+            if not ring[0]:
+                continue
             az = src.get("azimuth")
             az = (0.0 if az is None else float(az)) + self._angle
-            c1, c2, g1, g2 = self._pan_gains(az)
+            c1, c2, g1, g2 = self._pan_gains(az, ring)
             out[:, c1] += mono * g1
             if c2 != c1:
                 out[:, c2] += mono * g2
@@ -206,7 +233,13 @@ class DecorrelatedUpmixRenderer(SpatialRenderer):
             for ch in range(self.channels)
         ]
         # Keep per-channel acoustic power ~constant as channel count grows.
-        self._gain = float(np.sqrt(2.0 / max(1, self.channels)))
+        self._plan = (tuple(range(self.channels)), float(np.sqrt(2.0 / max(1, self.channels))))
+
+    def set_active(self, channels):
+        # Share the field among the channels that are on, alternating left and
+        # right by their order, so each remaining speaker keeps a full share.
+        active = tuple(sorted(c for c in set(channels) if 0 <= c < self.channels))
+        self._plan = (active, float(np.sqrt(2.0 / max(1, len(active)))))
 
     def render(self, sources, frames):
         out = np.zeros((frames, self.channels), dtype=np.float32)
@@ -233,9 +266,10 @@ class DecorrelatedUpmixRenderer(SpatialRenderer):
             out[:, 0] = 0.5 * (left + right)
             return out, send
 
-        for ch in range(self.channels):
-            base = left if ch % 2 == 0 else right
-            out[:, ch] = self._fir[ch].process(base) * self._gain
+        active, gain = self._plan
+        for order, ch in enumerate(active):
+            base = left if order % 2 == 0 else right
+            out[:, ch] = self._fir[ch].process(base) * gain
         return out, send
 
 

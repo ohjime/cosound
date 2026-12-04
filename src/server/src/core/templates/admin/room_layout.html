@@ -1,7 +1,7 @@
 {% load static %}
 {% if original and has_change_permission and not is_popup %}
     <link rel="stylesheet" href="{% static 'core/css/room_layout.css' %}">
-    <section class="room-layout" aria-labelledby="room-layout-heading" data-room-layout data-url="{% url 'admin:core_player_room_layout' original.pk %}" data-test-url="{% url 'admin:core_player_room_test' original.pk %}" data-group-url="{% url 'admin:core_player_room_groups' original.pk %}">
+    <section class="room-layout" aria-labelledby="room-layout-heading" data-room-layout data-url="{% url 'admin:core_player_room_layout' original.pk %}" data-test-url="{% url 'admin:core_player_room_test' original.pk %}" data-speakers-url="{% url 'admin:core_player_room_speakers' original.pk %}">
         {% csrf_token %}
         <header class="room-layout__header">
             <div>
@@ -26,11 +26,17 @@
                     <button type="button" data-group hidden></button>
                 </div>
                 <div class="room-layout__items" data-list="speakers"></div>
+                <!-- Channels switched off here play nothing, with or without the room mix. -->
+                <details class="room-layout__unused" data-unused hidden>
+                    <summary>Not in use <span data-count="unused"></span></summary>
+                    <p>These channels play nothing, in the room mix or without it. Test still sounds them, so you can check what is attached.</p>
+                    <div class="room-layout__items" data-list="unused"></div>
+                </details>
                 <h3>Playing layers <span data-count="tracks"></span></h3>
                 <div class="room-layout__items" data-list="tracks"></div>
             </div>
         </div>
-        <p class="room-layout__help" id="room-layout-help">Drag a node, or select one from the list and click the map. Arrow keys move the selected node. Test plays four short bursts of noise from that speaker alone.</p>
+        <p class="room-layout__help" id="room-layout-help">Drag a node, or select one from the list and click the map. Arrow keys move the selected node. Test plays four short bursts of noise from that speaker alone. Off silences a channel with nothing attached.</p>
         <footer class="room-layout__footer">
             <span data-status role="status">Loading room…</span>
             <div>

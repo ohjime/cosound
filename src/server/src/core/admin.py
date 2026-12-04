@@ -27,8 +27,8 @@ from core.forms import PlayerProgramForm, ProgramTrackReverbForm, SoundForm
 from core.post_admin import PostAdmin, PostLinkAdmin
 from core.player_events import publish_output_test
 from core.spatial_room import (
-    GroupEdit, InvalidGroup, LayoutConflict, LayoutEdit, OutputTest,
-    apply_layout, edit_groups, online_channels, room_snapshot,
+    InvalidGroup, LayoutConflict, LayoutEdit, OutputTest, SpeakerEdit,
+    apply_layout, edit_speakers, online_channels, room_snapshot,
 )
 
 
@@ -491,9 +491,9 @@ class PlayerAdmin(ModelAdmin):
                 name="core_player_room_test",
             ),
             path(
-                "<int:object_id>/room-layout/groups/",
-                self.admin_site.admin_view(self.room_groups_view),
-                name="core_player_room_groups",
+                "<int:object_id>/room-layout/speakers/",
+                self.admin_site.admin_view(self.room_speakers_view),
+                name="core_player_room_speakers",
             ),
             path(
                 "<path:object_id>/regenerate-token/",
@@ -548,8 +548,8 @@ class PlayerAdmin(ModelAdmin):
             return JsonResponse({"error": "Could not reach the players. Try again in a moment."}, status=503)
         return JsonResponse({"id": output_id, "channels": channels})
 
-    def room_groups_view(self, request, object_id):
-        """Combine channels that feed one physical speaker, or split them."""
+    def room_speakers_view(self, request, object_id):
+        """Group or split a speaker's channels, or switch a speaker off or on."""
         player = self.get_object(request, object_id)
         if player is None:
             raise Http404
@@ -558,14 +558,14 @@ class PlayerAdmin(ModelAdmin):
         if not self.has_change_permission(request, player):
             raise PermissionDenied
         try:
-            edit = GroupEdit.model_validate_json(request.body)
-            return JsonResponse(edit_groups(player.pk, edit))
+            edit = SpeakerEdit.model_validate_json(request.body)
+            return JsonResponse(edit_speakers(player.pk, edit))
         except LayoutConflict as exc:
             return JsonResponse({"error": str(exc)}, status=409)
         except InvalidGroup as exc:
             return JsonResponse({"error": str(exc)}, status=400)
         except ValueError:
-            return JsonResponse({"error": "Invalid speaker group. Reload the map and try again."}, status=400)
+            return JsonResponse({"error": "Invalid speaker change. Reload the map and try again."}, status=400)
 
     def regenerate_token_view(self, request, object_id):
         player = self.get_object(request, object_id)

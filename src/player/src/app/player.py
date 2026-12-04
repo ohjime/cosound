@@ -10,7 +10,7 @@ from app.devices import detect_output, list_output_devices
 from app.layout import infer_layout, default_source_azimuths
 from app.spatial import make_renderer
 from app.reverb import FDNReverb
-from app.room import RoomGains, RoomPanner
+from app.room import RoomGains, RoomPanner, off_channels
 from app.conditioning import _resample as resample_audio
 from app.sync import ServerClock
 from app.playback import PlaybackPlan, loop_chunk
@@ -464,8 +464,14 @@ class SoundDevicePlayer(CommunalPlayer):
 
     def set_spatial_room(self, snapshot, instance_id):
         plan = RoomGains.from_snapshot(snapshot, instance_id, self.channels)
+        off = [channel for channel in off_channels(snapshot, instance_id) if channel < self.channels]
+        if off != getattr(self, "_off_channels", []):
+            # The local renderer re-spreads its field over the channels left on;
+            # the room mix already has none of these outputs in its snapshot.
+            self.renderer.set_active([c for c in range(self.channels) if c not in off])
         with self.lock:
             self._room_plan = plan
+            self._off_channels = off
 
     def get_sync_status(self):
         """Diagnostics describe the estimate, not measured acoustic accuracy."""
@@ -681,6 +687,7 @@ class SoundDevicePlayer(CommunalPlayer):
                     del self.active_tracks[path]
 
             effects_enabled = self._program_effects_enabled
+            off = getattr(self, "_off_channels", [])
             output_gain = 0.0 if self.muted else self.master_gain
             self.levels = {
                 path: min(1.0, peak * output_gain) for path, peak in levels.items()
@@ -695,6 +702,10 @@ class SoundDevicePlayer(CommunalPlayer):
         dry, send = self._room_panner.render(sources, frames, room_plan, self.renderer)
         wet = self.reverb.process(send, enabled=effects_enabled)
         mix = dry + wet
+        if off:
+            # Reverb, subwoofer bass and the room mix all stop here, so a
+            # switched-off channel is silent whatever produced its signal.
+            mix[:, off] = 0.0
 
         # Average the mix's own level before the chime joins it, so the
         # measurement never chases the acknowledgement it is levelling.  A
@@ -702,8 +713,13 @@ class SoundDevicePlayer(CommunalPlayer):
         # transients, and it is the raw level: master gain scales the chime and
         # the mix together further down, so turning the room down keeps the
         # balance between them.
-        if frames:
-            block_rms = float(np.sqrt(np.mean(np.square(mix), dtype=np.float64)))
+        live_channels = self.channels - len(off)
+        if frames and live_channels:
+            # Average over the channels that are on: silent ones would read as a
+            # quieter room and turn the chime and test burst down with it.
+            block_rms = float(np.sqrt(
+                np.sum(np.square(mix), dtype=np.float64) / (frames * live_channels)
+            ))
             coefficient = 1.0 - np.exp(-frames / (self.fs * VOTE_CHIME_RMS_SECONDS))
             self._mix_rms += coefficient * (block_rms - self._mix_rms)
         # The floor keeps a vote audible in a silent or sleeping room, where
@@ -714,7 +730,7 @@ class SoundDevicePlayer(CommunalPlayer):
             # RMS lands on `volume` of the way up to VOTE_CHIME_MAX_RATIO times
             # the mix's own level, so volume 0.25 sits level with the soundscape
             # and 1.0 is unmistakable over it.
-            spread = np.sqrt(self.channels)
+            spread = np.sqrt(max(1, live_channels))
             target = chime_volume * VOTE_CHIME_MAX_RATIO * reference
             chime_gain = min(
                 target * spread / chime_loudness_level,
@@ -723,9 +739,13 @@ class SoundDevicePlayer(CommunalPlayer):
                 VOTE_CHIME_OUTPUT_CEILING * spread / chime_peak,
             )
             mix += chime[:, np.newaxis] * (chime_gain / spread)
+            if off:
+                mix[:, off] = 0.0
         if output_test is not None:
             # Straight to the speaker's channels, bypassing the room map and
             # renderer: the point is to find where that physical output sits.
+            # Added after the switch-off mask, so Test still finds what is
+            # (or is not) attached to a channel that has been switched off.
             channels, samples, test_peak, test_loudness = output_test
             if len(samples) and test_loudness > 0.0 and test_peak > 0.0:
                 test_gain = min(

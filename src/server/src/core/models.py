@@ -753,6 +753,9 @@ class SpatialSpeaker(DjangoDB.Model):
     group_leader = DjangoDB.ForeignKey(
         "self", null=True, blank=True, on_delete=DjangoDB.SET_NULL, related_name="group_members",
     )
+    # An administrator can switch off channels with nothing attached, so the
+    # player stops sending sound to them, with or without the room mix.
+    in_use = DjangoDB.BooleanField(default=True)
 
     class Meta:
         constraints = [

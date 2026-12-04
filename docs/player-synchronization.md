@@ -32,6 +32,14 @@ on the Player's admin page.
    split evenly in power across its channels. Grouping works for channels of
    the same computer and output device. Select a group and press **Ungroup**
    to split it again; its channels then start at the group's position.
+   A channel with nothing attached still takes a share of the sound, which
+   is lost. Press **Off** beside it: it leaves the map and plays nothing,
+   with or without the spatial mix. The other channels share the sound
+   between them instead, so the speakers you hear are not left quieter.
+   Switched-off channels are listed under **Not in use**, where Test still
+   sounds them and **Turn on** brings them back. Off applies to every
+   channel of a grouped speaker. These speaker changes save immediately;
+   unapplied moves stay in place to apply afterwards.
 3. Place the speaker nodes where their physical speakers sit. Active layers
    start in the centre. Select a layer by name when several notes overlap,
    then drag it, click a destination, or position it with the arrow keys.

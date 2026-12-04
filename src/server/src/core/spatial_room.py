@@ -62,17 +62,21 @@ class OutputTest(BaseModel):
     id: Annotated[str, StringConstraints(max_length=48)]
 
 
-class GroupEdit(BaseModel):
-    """Join outputs into one speaker (the first keeps its place), or split one."""
+class SpeakerEdit(BaseModel):
+    """One change to the room's speakers: join outputs into one speaker (the
+    first keeps its place), split one, or switch one off or back on."""
     model_config = ConfigDict(extra="forbid", strict=True)
     revision: Annotated[int, Field(ge=0)]
     group: Annotated[list[str], Field(min_length=2, max_length=256)] | None = None
     ungroup: str | None = None
+    turn_off: str | None = None
+    turn_on: str | None = None
 
     @model_validator(mode="after")
     def one_action(self):
-        if (self.group is None) == (self.ungroup is None):
-            raise ValueError("Send either group or ungroup")
+        actions = (self.group, self.ungroup, self.turn_off, self.turn_on)
+        if sum(action is not None for action in actions) != 1:
+            raise ValueError("Send exactly one speaker change")
         return self
 
 
@@ -148,7 +152,13 @@ def _label(members):
 def room_snapshot(player, *, admin=False):
     room = SpatialRoom.objects.filter(player_id=player.pk).first()
     enabled = bool(room and room.enabled)
-    snapshot = {"version": 1, "enabled": enabled, "speakers": [], "tracks": []}
+    snapshot = {"version": 1, "enabled": enabled, "speakers": [], "tracks": [], "off": []}
+    speakers = room_speakers(player.pk)
+    # Switched-off channels stay silent in the room mix and without it, so
+    # players need them even while the room mix is disabled.
+    snapshot["off"] = [
+        member.output_id for leader, members in speakers if not leader.in_use for member in members
+    ]
     if admin:
         snapshot["revision"] = room.revision if room else 0
     elif not enabled:
@@ -159,13 +169,16 @@ def room_snapshot(player, *, admin=False):
     def online(output):
         return output.last_seen is not None and output.last_seen >= cutoff
 
-    for leader, members in room_speakers(player.pk):
+    for leader, members in speakers:
         if admin:
             snapshot["speakers"].append({
                 "id": leader.output_id, "x": leader.x, "y": leader.y, "name": _label(members),
                 "online": any(online(member) for member in members),
                 "channels": [member.channel for member in members],
+                "in_use": leader.in_use,
             })
+            continue
+        if not leader.in_use:
             continue
         # Players receive every output at its speaker's position. The group key
         # lets them treat the channels as one speaker; an older player ignores
@@ -258,13 +271,13 @@ def online_channels(player_id, output_id):
 
 
 @transaction.atomic
-def edit_groups(player_id, edit):
+def edit_speakers(player_id, edit):
     player = Player.objects.select_for_update().get(pk=player_id)
     room, _ = SpatialRoom.objects.get_or_create(player_id=player_id)
     if edit.revision != room.revision:
         raise LayoutConflict("Another edit was saved. Reload the map to see the latest positions.")
     leaders = {leader.output_id: leader for leader, _ in room_speakers(player_id)}
-    requested = edit.group if edit.group is not None else [edit.ungroup]
+    requested = edit.group or [edit.ungroup or edit.turn_off or edit.turn_on]
     if len(set(requested)) != len(requested):
         raise InvalidGroup("Pick each speaker only once.")
     if any(output_id not in leaders for output_id in requested):
@@ -277,7 +290,13 @@ def edit_groups(player_id, edit):
         # Joining an existing group brings all of its channels, linked or not.
         SpatialSpeaker.objects.filter(
             Q(pk__in=[other.pk for other in joining]) | Q(group_leader__in=joining),
-        ).update(group_leader=leader)
+        ).update(group_leader=leader, in_use=leader.in_use)
+    elif edit.ungroup is None:
+        leader = leaders[requested[0]]
+        in_use = edit.turn_on is not None
+        if leader.in_use == in_use:
+            return room_snapshot(player, admin=True)
+        SpatialSpeaker.objects.filter(Q(pk=leader.pk) | Q(group_leader=leader)).update(in_use=in_use)
     else:
         leader = leaders[edit.ungroup]
         # Split channels start where the speaker was, ready to be dragged apart.

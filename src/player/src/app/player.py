@@ -14,6 +14,11 @@ from app.room import RoomGains, RoomPanner
 from app.conditioning import _resample as resample_audio
 from app.sync import ServerClock
 from app.playback import PlaybackPlan, loop_chunk
+from app.output_test import (
+    OUTPUT_TEST_PEAK_CEILING,
+    OUTPUT_TEST_RMS_RATIO,
+    prepare_output_test,
+)
 from app.chime import (
     VOTE_CHIME_DEFAULT_VOLUME,
     VOTE_CHIME_DOWNVOTE_DEGREES,
@@ -202,6 +207,22 @@ class SoundDevicePlayer(CommunalPlayer):
             self._vote_chime_positions = self._vote_chime_positions[-7:] + [
                 (self._vote_chime_degree, 0)
             ]
+
+    def test_output(self, channel):
+        """Sound the identification burst on one output channel, alone.
+
+        A new request restarts the burst, on whichever channel it names, so
+        stepping through speakers never plays two at once.
+        """
+        if type(channel) is not int or not 0 <= channel < self.channels:
+            raise ValueError("No such output channel")
+        prepared = getattr(self, "_output_test_burst", None)
+        if prepared is None:
+            # Built off the audio thread, once, on first use.
+            prepared = prepare_output_test(self.fs)
+        with self.lock:
+            self._output_test_burst = prepared
+            self._output_test = (channel, 0)
 
     def set_vote_chime(self, samples=None):
         """Atomically install a prepared one-shot, or reset to the built-in tone."""
@@ -597,6 +618,14 @@ class SoundDevicePlayer(CommunalPlayer):
                     if position + frames < len(voice):
                         scheduled.append((degree, play_at))
                 self._scheduled_chimes = scheduled
+            output_test = None
+            testing = getattr(self, "_output_test", None)
+            if testing is not None:
+                channel, position = testing
+                burst, test_peak, test_loudness = self._output_test_burst
+                count = max(0, min(frames, len(burst) - position))
+                output_test = (channel, burst[position:position + count], test_peak, test_loudness)
+                self._output_test = (channel, position + count) if position + count < len(burst) else None
             chime_volume = self._vote_chime_volume
             chime_peak = self._vote_chime_peak
             chime_loudness_level = self._vote_chime_loudness
@@ -690,6 +719,16 @@ class SoundDevicePlayer(CommunalPlayer):
                 VOTE_CHIME_OUTPUT_CEILING * spread / chime_peak,
             )
             mix += chime[:, np.newaxis] * (chime_gain / spread)
+        if output_test is not None:
+            # Straight to the one channel, bypassing the room map and renderer:
+            # the point is to find where that physical output sits.
+            channel, samples, test_peak, test_loudness = output_test
+            if len(samples) and test_loudness > 0.0 and test_peak > 0.0:
+                test_gain = min(
+                    OUTPUT_TEST_RMS_RATIO * reference / test_loudness,
+                    OUTPUT_TEST_PEAK_CEILING / test_peak,
+                )
+                mix[:len(samples), channel] += samples * test_gain
         mix *= output_gain
         np.clip(mix, -1.0, 1.0, out=mix)
         outdata[:] = mix

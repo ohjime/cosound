@@ -138,3 +138,47 @@ class SpatialRoomTests(TestCase):
         viewer.user_permissions.add(Permission.objects.get(content_type__app_label="core", codename="view_player"))
         self.assertEqual(self.client.get(self.url).status_code, 200)
         self.assertEqual(self.save().status_code, 403)
+
+    def test_speaker_test_sounds_only_an_online_output_of_this_player(self):
+        url = reverse("admin:core_player_room_test", args=[self.player.pk])
+        self.register([0, 1])
+        self.register([0], instance=str(uuid4()), player=self.other)
+        foreign = self.client.get(reverse("admin:core_player_room_layout", args=[self.other.pk])).json()["speakers"][0]["id"]
+
+        def press(output_id):
+            return self.client.post(url, {"id": output_id}, content_type="application/json")
+
+        with patch("core.admin.publish_output_test", return_value=True) as published:
+            response = press(self.instance + ":1")
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertEqual(response.json(), {"id": self.instance + ":1"})
+            published.assert_called_once()
+            self.assertEqual(published.call_args.args[0], self.player.pk)
+            self.assertEqual((str(published.call_args.args[1]), published.call_args.args[2]), (self.instance, 1))
+            published.reset_mock()
+            for output_id in [foreign, self.instance + ":7", "not-a-uuid:0", self.instance + ":-1", self.instance]:
+                with self.subTest(output_id=output_id):
+                    self.assertEqual(press(output_id).status_code, 409)
+            self.assertEqual(self.client.post(url, {"id": 3}, content_type="application/json").status_code, 400)
+            self.assertEqual(self.client.post(url, "{", content_type="application/json").status_code, 400)
+            self.assertEqual(self.client.get(url).status_code, 405)
+            SpatialSpeaker.objects.filter(player=self.player).update(last_seen=timezone.now() - timedelta(seconds=95))
+            self.assertEqual(press(self.instance + ":1").status_code, 409)
+            published.assert_not_called()
+        self.register([0, 1])
+        with patch("core.admin.publish_output_test", return_value=False):
+            self.assertEqual(press(self.instance + ":1").status_code, 503)
+
+    def test_speaker_test_needs_change_permission_and_csrf(self):
+        url = reverse("admin:core_player_room_test", args=[self.player.pk])
+        self.register([0])
+        body = {"id": self.instance + ":0"}
+        csrf = Client(enforce_csrf_checks=True)
+        csrf.force_login(self.user)
+        self.assertEqual(csrf.post(url, body, content_type="application/json").status_code, 403)
+        viewer = User.objects.create_user(username="viewer", email="viewer@example.com", is_staff=True)
+        viewer.user_permissions.add(Permission.objects.get(content_type__app_label="core", codename="view_player"))
+        self.client.force_login(viewer)
+        with patch("core.admin.publish_output_test") as published:
+            self.assertEqual(self.client.post(url, body, content_type="application/json").status_code, 403)
+        published.assert_not_called()

@@ -184,6 +184,19 @@ class PlayerConsumer(AsyncJsonWebsocketConsumer):
                 message["play_at"] = play_at
             await self.send_json(message)
 
+    async def player_test_output(self, event):
+        instance_id = event.get("instance_id")
+        channel = event.get("channel")
+        if (
+            type(instance_id) is str and len(instance_id) == 36
+            and type(channel) is int and 0 <= channel <= 32767
+            and await self._authorized()
+        ):
+            await self.send_json({
+                "type": "player.test_output", "schema_version": 1,
+                "instance_id": instance_id, "channel": channel,
+            })
+
     async def close(self, code=None, reason=None):
         if not self.close_sent and not self.disconnected:
             self.close_sent = True

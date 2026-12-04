@@ -101,6 +101,23 @@ class PlayerSocketTests(TransactionTestCase):
             await layer.group_send(player_group_name(self.player.pk), event)
             self.assertEqual(await socket.receive_output(), {"type": "websocket.close", "code": 4401})
 
+    async def test_speaker_tests_are_allowlisted_and_reach_only_their_player(self):
+        instance = "0b8f7a52-5d0e-4c1e-9a8f-4a7c0f1e2d3b"
+        async with socket_connection(self.player.token) as socket:
+            await self.assert_ready(socket)
+            layer = get_channel_layer()
+            event = {"type": "player.test_output", "instance_id": instance, "channel": 3, "extra": "private"}
+            await layer.group_send(player_group_name(self.other.pk), event)
+            self.assertTrue(await socket.receive_nothing(timeout=0.03))
+            for invalid in [{"channel": -1}, {"channel": True}, {"instance_id": "short"}]:
+                await layer.group_send(player_group_name(self.player.pk), {**event, **invalid})
+            self.assertTrue(await socket.receive_nothing(timeout=0.03))
+            await layer.group_send(player_group_name(self.player.pk), event)
+            message = await socket.receive_output()
+            self.assertJSONEqual(message["text"], {
+                "type": "player.test_output", "schema_version": 1, "instance_id": instance, "channel": 3,
+            })
+
     async def test_vote_schedule_is_shared_and_invalid_timestamp_is_omitted(self):
         async with socket_connection(self.player.token) as first:
             await self.assert_ready(first)

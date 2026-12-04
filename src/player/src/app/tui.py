@@ -686,8 +686,22 @@ class CosoundPlayerApp(App):
         await watch_player_changes(
             self.api_key, self.refresh_cosound, self._show_live_status,
             on_vote=self.player.play_vote_chime,
+            on_test_output=self._test_output,
             **timing,
         )
+
+    def _test_output(self, instance_id: str, channel: int) -> None:
+        """Play the room map's Test burst if it names one of this player's outputs."""
+        if self.presence is None or instance_id != self.presence["instance_id"]:
+            return
+        if channel not in self.presence["channels"]:
+            return
+        try:
+            self.player.test_output(channel)
+        except ValueError as error:
+            self.log(f"Speaker test ignored: {error}")
+            return
+        self.notify(f"Testing output channel {channel + 1}", timeout=3)
 
     def _show_live_status(self, status: str) -> None:
         self._live_status = status

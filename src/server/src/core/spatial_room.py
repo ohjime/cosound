@@ -55,6 +55,11 @@ class LayoutEdit(BaseModel):
     tracks: list[TrackPlacement]
 
 
+class OutputTest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: Annotated[str, StringConstraints(max_length=48)]
+
+
 class LayoutConflict(Exception):
     pass
 
@@ -179,3 +184,18 @@ def apply_layout(player_id, edit):
         room.save(update_fields=["enabled", "revision", "track_positions"])
         notify_players_changed([player.pk])
     return room_snapshot(player, admin=True)
+
+
+def online_output(player_id, output_id):
+    """The linked, currently announced output with this map ID, if any."""
+    instance, _, channel = output_id.rpartition(":")
+    if not channel.isdigit():
+        return None
+    try:
+        instance = UUID(instance)
+    except ValueError:
+        return None
+    return SpatialSpeaker.objects.filter(
+        player_id=player_id, instance_id=instance, channel=int(channel), linked=True,
+        last_seen__gte=timezone.now() - PRESENCE_TTL,
+    ).first()

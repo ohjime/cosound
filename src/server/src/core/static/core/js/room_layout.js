@@ -88,13 +88,28 @@
         name.className = "room-layout__name";
         name.textContent = label;
         row.append(chip, name);
-        if (kind === "speakers" && !item.online) {
-            const offline = document.createElement("span");
-            offline.className = "room-layout__offline";
-            offline.textContent = "Offline";
-            row.append(offline);
+        let entry = row;
+        if (kind === "speakers") {
+            if (!item.online) {
+                const offline = document.createElement("span");
+                offline.className = "room-layout__offline";
+                offline.textContent = "Offline";
+                row.append(offline);
+            }
+            // A sibling of the row: a button cannot contain another button.
+            entry = document.createElement("div");
+            entry.className = "room-layout__entry";
+            const test = document.createElement("button");
+            test.type = "button";
+            test.className = "room-layout__test";
+            test.dataset.test = key;
+            test.textContent = "▶ Test";
+            test.disabled = !item.online;
+            test.setAttribute("aria-label", "Play a test sound from " + label);
+            test.title = item.online ? "Play a test sound from this speaker only" : "Offline: start its player to test it";
+            entry.append(row, test);
         }
-        list.append(row);
+        list.append(entry);
 
         const marker = document.createElement("button");
         marker.type = "button";
@@ -111,6 +126,7 @@
     function render(data) {
         const focused = document.activeElement;
         const focusKey = focused?.dataset.key;
+        const focusTest = focused?.dataset.test;
         const focusPart = plane.contains(focused) ? "marker" : "row";
         saved = data;
         conflicted = false;
@@ -134,6 +150,7 @@
         if (!nodes.has(selected)) selected = nodes.keys().next().value;
         select(selected);
         if (focusKey) nodes.get(focusKey)?.[focusPart].focus({ preventScroll: true });
+        else if (focusTest) root.querySelector('[data-test="' + CSS.escape(focusTest) + '"]')?.focus({ preventScroll: true });
         updateDraftStatus();
     }
 
@@ -211,7 +228,53 @@
         updateDraftStatus();
     });
 
+    // The burst in the player lasts two seconds; mark the speaker for as long.
+    const TEST_SECONDS = 2;
+    let testTimer = null;
+
+    function markTesting(key) {
+        for (const node of nodes.values()) {
+            node.marker.classList.remove("is-testing");
+            node.row.classList.remove("is-testing");
+        }
+        window.clearTimeout(testTimer);
+        const node = nodes.get(key);
+        if (!node) return;
+        node.marker.classList.add("is-testing");
+        node.row.classList.add("is-testing");
+        testTimer = window.setTimeout(() => markTesting(null), TEST_SECONDS * 1000);
+    }
+
+    async function testSpeaker(key) {
+        const node = nodes.get(key);
+        if (!node || !root.dataset.testUrl) return;
+        status.textContent = "Sending a test sound to " + node.label + "…";
+        try {
+            const res = await fetch(root.dataset.testUrl, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRFToken": root.querySelector("[name=csrfmiddlewaretoken]").value,
+                },
+                body: JSON.stringify({ id: node.item.id }),
+            });
+            const result = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(result.error || "Could not play the test sound. Try again.");
+            markTesting(key);
+            status.textContent = "Testing " + node.label + ": listen for four short bursts of noise.";
+        } catch (error) {
+            status.textContent = error.message || "Could not play the test sound. Try again.";
+        }
+    }
+
     root.addEventListener("click", (event) => {
+        const test = event.target.closest("[data-test]");
+        if (test) {
+            // Select it too, so the next click on the map places this speaker.
+            select(test.dataset.test);
+            testSpeaker(test.dataset.test);
+            return;
+        }
         const button = event.target.closest("[data-key]");
         if (button) select(button.dataset.key);
     });

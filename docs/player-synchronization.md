@@ -19,15 +19,21 @@ on the Player's admin page.
    device contributes two nodes. Dedicated subwoofer channels follow local
    bass routing. To give a computer a recognizable label, set
    `COSOUND_SPEAKER_NAME` before starting the player.
-2. Place the speaker nodes where their physical speakers sit. Active layers
+2. To find a speaker, press **Test** beside it in the list. Only that output
+   channel plays four short bursts of noise, and its node pulses on the map.
+   The burst sits about 10 dB above the soundscape's average channel level
+   and follows the player's volume and mute. Test also selects the node, so
+   the next click on the map places it. An interface can expose more channels
+   than have speakers attached; Test shows which channels are actually wired.
+3. Place the speaker nodes where their physical speakers sit. Active layers
    start in the centre. Select a layer by name when several notes overlap,
    then drag it, click a destination, or position it with the arrow keys.
-3. Turn on **Spatial mix** and click **Apply to players**. Each player ramps
+4. Turn on **Spatial mix** and click **Apply to players**. Each player ramps
    the layer's gain on its outputs while the loop keeps its shared phase.
    Placing a layer directly on a speaker sends its direct signal there.
    Equidistant speakers share it equally. The local reverb can still be heard
    on other channels of the same device.
-4. Apply further edits while listening. To return to the device's usual mix,
+5. Apply further edits while listening. To return to the device's usual mix,
    switch off **Spatial mix** and apply. The room remembers placements,
    including a sound that leaves the mix and later returns.
 

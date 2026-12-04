@@ -1,7 +1,7 @@
 {% load static %}
 {% if original and has_change_permission and not is_popup %}
     <link rel="stylesheet" href="{% static 'core/css/room_layout.css' %}">
-    <section class="room-layout" aria-labelledby="room-layout-heading" data-room-layout data-url="{% url 'admin:core_player_room_layout' original.pk %}">
+    <section class="room-layout" aria-labelledby="room-layout-heading" data-room-layout data-url="{% url 'admin:core_player_room_layout' original.pk %}" data-test-url="{% url 'admin:core_player_room_test' original.pk %}">
         {% csrf_token %}
         <header class="room-layout__header">
             <div>
@@ -25,7 +25,7 @@
                 <div class="room-layout__items" data-list="tracks"></div>
             </div>
         </div>
-        <p class="room-layout__help" id="room-layout-help">Drag a node, or select one from the list and click the map. Arrow keys move the selected node.</p>
+        <p class="room-layout__help" id="room-layout-help">Drag a node, or select one from the list and click the map. Arrow keys move the selected node. Test plays four short bursts of noise from that speaker alone.</p>
         <footer class="room-layout__footer">
             <span data-status role="status">Loading room…</span>
             <div>

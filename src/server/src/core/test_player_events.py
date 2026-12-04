@@ -7,7 +7,7 @@ from django.db.models.signals import post_save
 from django.test import SimpleTestCase, TestCase, override_settings
 
 from core.models import Artist, Manager, Player, Prediction, Sound, User
-from core.player_events import notify_players_changed, publish_player_changes, publish_player_vote
+from core.player_events import notify_players_changed, publish_output_test, publish_player_changes, publish_player_vote
 
 
 class PlayerPublisherTests(SimpleTestCase):
@@ -22,6 +22,17 @@ class PlayerPublisherTests(SimpleTestCase):
         get_layer.return_value.group_send.side_effect = ConnectionError("offline")
         with self.assertLogs("core.player_events", level="WARNING"):
             publish_player_vote(7, 22, 1)
+
+    @patch("core.player_events.get_channel_layer")
+    def test_speaker_test_names_one_output_and_reports_transport_failure(self, get_layer):
+        get_layer.return_value = SimpleNamespace(group_send=AsyncMock())
+        self.assertTrue(publish_output_test(7, "a-uuid", 4))
+        get_layer.return_value.group_send.assert_awaited_once_with(
+            "player.7", {"type": "player.test_output", "schema_version": 1, "instance_id": "a-uuid", "channel": 4},
+        )
+        get_layer.return_value.group_send.side_effect = ConnectionError("offline")
+        with self.assertLogs("core.player_events", level="WARNING"):
+            self.assertFalse(publish_output_test(7, "a-uuid", 4))
 
     @patch("core.player_events.get_channel_layer")
     def test_publishes_only_an_invalidation_to_each_player_group(self, get_layer):

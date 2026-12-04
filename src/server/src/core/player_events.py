@@ -78,3 +78,21 @@ def notify_player_vote(player_id, vote_id, pleasant, *, using=None):
     transaction.on_commit(
         partial(publish_player_vote, player_id, vote_id, pleasant), using=using
     )
+
+
+def publish_output_test(player_id, instance_id, channel):
+    """Ask the instance driving one output to sound it alone; report delivery.
+
+    Transient like a vote: a player that is offline right now simply misses
+    it. The administrator is waiting on the answer, so unlike the other
+    notifications a failure is returned rather than only logged.
+    """
+    try:
+        async_to_sync(_send_player_changes)((player_id,), {
+            "type": "player.test_output", "schema_version": 1,
+            "instance_id": str(instance_id), "channel": channel,
+        })
+    except Exception:
+        logger.warning("Could not publish speaker test", exc_info=True)
+        return False
+    return True

@@ -132,6 +132,38 @@ class RoomTests(unittest.TestCase):
         np.testing.assert_allclose(render(right_panner, right, 108), 1.0)
         np.testing.assert_allclose(render(left_panner, left, 108), 0.0)
 
+    def test_cyclic_paths_wrap_without_resetting_or_jumping(self):
+        room = snapshot([{"sound_id": 5, "x": 0, "y": .5}])
+        track = room["tracks"][0]
+        point = dict(x=0, y=.5)
+        track["behavior"] = {"start": point, "end": dict(x=1, y=.5), "mode": "pingpong",
+                             "start_at": 100, "seconds": 3}
+        plan = RoomGains.from_snapshot(room, "front", 2)
+        motion = plan.sweeps["5"]
+        np.testing.assert_allclose(motion.gains(103, 1, 1000), [[0, 1]])
+        np.testing.assert_allclose(motion.gains(106, 1, 1000), [[1, 0]])
+        np.testing.assert_allclose(motion.gains(100.5, 5, 1000), motion.gains(106.5, 5, 1000))
+        track["behavior"] = {"points": [point, dict(x=1, y=.5), dict(x=.5, y=1)],
+                             "mode": "loop", "start_at": 100, "seconds": 6}
+        loop = RoomGains.from_snapshot(room, "front", 2).sweeps["5"]
+        np.testing.assert_allclose(loop.gains(106, 1, 1000), [[1, 0]])
+        np.testing.assert_allclose(loop.gains(105.9999, 1, 1000), [[1, 0]], atol=.012)
+
+    def test_shuffle_routes_to_actual_group_and_matches_across_reattachment(self):
+        room = snapshot([{"sound_id": 5, "x": 0, "y": .5, "behavior": {
+            "mode": "shuffle", "start_at": 100, "seconds": 2, "seed": 45,
+        }}])
+        room["speakers"][0]["group"] = "pair"
+        room["speakers"][1]["group"] = "pair"
+        left = RoomGains.from_snapshot(room, "front", 2).sweeps["5"]
+        room["speakers"].reverse()
+        right = RoomGains.from_snapshot(room, "back", 1).sweeps["5"]
+        result = np.concatenate([left.gains(100, 4000, 1000), right.gains(100, 4000, 1000)], axis=1)
+        np.testing.assert_allclose(np.sum(result**2, axis=1), 1, atol=1e-6)
+        np.testing.assert_allclose(result[:, 0], result[:, 1])
+        self.assertNotEqual(float(result[0, 2]), float(result[2000, 2]))
+        np.testing.assert_allclose(right.gains(103.8, 1, 1000), right.gains(107.8, 1, 1000))
+
     def test_outputs_keep_identity_across_runs_and_exclude_lfe(self):
         layout = SpeakerLayout(6, "vbap", "high", positional=list(range(6)), lfe_channels=[3])
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_CONFIG_HOME": tmp}, clear=True):

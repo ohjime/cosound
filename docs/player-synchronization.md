@@ -63,12 +63,12 @@ The v1 room snapshot stores normalized 2D positions keyed by sound ID and
 output ID. The player converts positions to constant-power inverse-distance
 gains separately from its loop clock and mix envelopes.
 
-### Move a playing layer (pilot)
+### Set a playing layer’s spatial behavior
 
 Use `feature/spatial-layer-motion` on the server and native clients and run the
 Django migrations. In **Room map**, select a playing layer and place its marker
-at the start. In **Layer motion**, choose **Sweep once**, pick the end on the
-map (or enter its percentages), and set the duration. Press **Set motion**,
+at the start. In **Spatial behavior**, choose **Sweep once**, pick the end on the
+map (or enter its percentages), and set the duration. Press **Set behavior**,
 turn on **Spatial mix**, and **Apply to players**. The layer sweeps once and
 holds at the destination. Applying another sweep replays it.
 
@@ -88,8 +88,20 @@ older native client ignores the motion and uses the static room positions.
 A linked speaker group carrying a common feed does not test independent
 routing. No physical speaker or acoustic synchronization test is implied.
 
-A procedure can later supply the same timed path data as the room editor;
-the pilot ships one straight sweep, not a procedural editor or looping paths.
+Other options in the same editor:
+- **Back and forth** repeats a straight path in both directions. The duration is for one leg.
+- **Draw a loop** lets you click 3–24 waypoints on the map. It closes the route
+  from the last point to the first, traveling at constant speed. Set seconds per lap.
+- **Speaker shuffle** does not model a moving source. It gives each online,
+  enabled physical speaker group a turn in a seeded order, repeats that order,
+  and crossfades over the last quarter of each turn. The duration is seconds
+  per speaker. Grouped channels remain one speaker. Reapplying generates a new
+  order; adding or removing an active speaker changes the available sequence.
+
+The server sends behavior settings and a shared start time, not per-frame
+positions. Each native client precomputes panning data and evaluates the same
+phase from the output clock. Neither path loops nor the speaker pattern reset
+source playback. Old clients keep static positions for the new behaviors.
 
 ## Adjust the reverb
 

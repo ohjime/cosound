@@ -18,6 +18,13 @@
     const motionFields = ["x", "y", "seconds"].map((name) => root.querySelector("[data-motion-" + name + "]"));
     const motionPick = root.querySelector("[data-motion-pick]");
     const motionStage = root.querySelector("[data-motion-stage]");
+    const loopPanel = root.querySelector("[data-motion-loop]");
+    const draw = root.querySelector("[data-motion-draw]");
+    const undo = root.querySelector("[data-motion-undo]");
+    const duration = root.querySelector("[data-motion-duration]");
+    const units = root.querySelector("[data-motion-units]");
+    let vertices = [];
+    let drawing = false;
     let motionDraft = null;
     let pickingEnd = false;
     let pickedEndOnPointer = false;
@@ -56,6 +63,7 @@
     function updateMotionControls() {
         const node = nodes.get(selected);
         motion.hidden = node?.kind !== "tracks";
+        paintRoute(node);
         if (motion.hidden) return;
         const programOption = motionScope.querySelector('[value="program"]');
         if (programOption) programOption.disabled = !saved.has_program;
@@ -65,23 +73,63 @@
         if (inheritOption.disabled && motionMode.value === "inherit") motionMode.value = "stationary";
         const blocked = !editable() || !!drag;
         motion.disabled = blocked;
-        motionPath.hidden = motionMode.value !== "sweep";
+        const mode = motionMode.value;
+        motionPath.hidden = !["sweep", "pingpong"].includes(mode);
+        loopPanel.hidden = mode !== "loop";
+        duration.hidden = ["stationary", "inherit"].includes(mode);
+        units.textContent = { loop: "Seconds per lap", shuffle: "Seconds per speaker",
+            pingpong: "Seconds each way" }[mode] || "Seconds";
+        draw.textContent = drawing ? "Finish drawing (" + vertices.length + " points)" : "Draw on map";
+        undo.disabled = !vertices.length;
         const pending = motionDraft?.sound_id === node.item.sound_id;
-        const path = node.item.motion;
+        const path = node.item.behavior || node.item.motion;
         const state = path
-            ? "Sweep to " + Math.round(path.end.x * 100) + "% across, "
-                + Math.round(path.end.y * 100) + "% down in " + path.seconds + " s"
+            ? ({
+                loop: "Loop · " + path.seconds + " s per lap",
+                shuffle: "Speaker shuffle · " + path.seconds + " s per speaker",
+                pingpong: "Back and forth · " + path.seconds + " s each way",
+            }[path.mode] || "Sweep to " + Math.round(path.end.x * 100) + "% across, "
+                + Math.round(path.end.y * 100) + "% down in " + path.seconds + " s")
             : "Stationary";
-        const scope = node.item.motion_override ? "room override" : (node.item.motion ? "program default" : "");
+        const scope = node.item.motion_override ? "room override" : (path ? "program default" : "");
         motion.querySelector("[data-motion-status]").textContent = pending
             ? "Motion staged. Apply to players to save it."
             : state + (scope ? " · " + scope : "");
         motionPick.textContent = pickingEnd ? "Click the destination on the map" : "Pick end on map";
     }
 
+    function paintRoute(node) {
+        plane.querySelector("[data-route]")?.remove();
+        if (node?.kind !== "tracks") return;
+        const staged = motionDraft?.sound_id === node.item.sound_id ? motionDraft : null;
+        const points = vertices.length ? vertices : (staged ? staged.path?.points : node.item.behavior?.points);
+        if (!points?.length) return;
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("data-route", "");
+        svg.setAttribute("aria-hidden", "true");
+        svg.setAttribute("viewBox", "0 0 100 100");
+        svg.setAttribute("preserveAspectRatio", "none");
+        const line = document.createElementNS(svg.namespaceURI, "polyline");
+        const route = !drawing && points.length >= 3 ? [...points, points[0]] : points;
+        line.setAttribute("points", route.map(({ x, y }) => x * 100 + "," + y * 100).join(" "));
+        svg.append(line);
+        plane.prepend(svg);
+    }
+
     motionScope.addEventListener("change", updateMotionControls);
     motionMode.addEventListener("change", () => {
         pickingEnd = false;
+        drawing = false;
+        vertices = [];
+        updateMotionControls();
+    });
+    draw.addEventListener("click", () => {
+        if (!drawing) vertices = [];
+        drawing = !drawing;
+        updateMotionControls();
+    });
+    undo.addEventListener("click", () => {
+        vertices.pop();
         updateMotionControls();
     });
     motionPick.addEventListener("click", () => {
@@ -93,18 +141,29 @@
         if (!editable() || node?.kind !== "tracks") return;
         const mode = motionMode.value;
         const draft = { sound_id: node.item.sound_id, scope: motionScope.value, mode };
-        if (mode === "sweep") {
-            const invalid = motionFields.find((field) => field.value === "" || !field.checkValidity());
-            if (invalid) {
-                invalid.focus();
-                status.textContent = "Enter an end position from 0 to 100% and a duration from 1 to 60 seconds.";
+        const line = ["sweep", "pingpong"].includes(mode);
+        const timed = line || mode === "loop" || mode === "shuffle";
+        const fields = line ? motionFields : (timed ? motionFields.slice(2) : []);
+        const invalid = fields.find((field) => field.value === "" || !field.checkValidity());
+        if (invalid) {
+            invalid.focus();
+            status.textContent = "Check the position and duration. Duration must be 1 to 60 seconds.";
+            return;
+        }
+        const [x, y, seconds] = motionFields.map((field) => field.valueAsNumber);
+        if (line) draft.path = { end: { x: x / 100, y: y / 100 }, seconds };
+        if (mode === "loop") {
+            const points = vertices.length ? vertices : (node.item.behavior?.points || []);
+            if (new Set(points.map(({ x, y }) => x + "," + y)).size < 3) {
+                status.textContent = "Mark at least three different points on the map.";
                 return;
             }
-            const [x, y, seconds] = motionFields.map((field) => field.valueAsNumber);
-            draft.path = { end: { x: x / 100, y: y / 100 }, seconds };
+            draft.path = { points: [...points], seconds };
         }
+        if (mode === "shuffle") draft.path = { seconds };
         motionDraft = draft;
-        pickingEnd = false;
+        pickingEnd = drawing = false;
+        vertices = [];
         generation++;
         updateDraftStatus();
     });
@@ -155,7 +214,10 @@
     // With extend, add or remove a speaker from the set picked for grouping.
     function select(key, extend = false) {
         if (!nodes.has(key)) return;
-        if (key !== selected) pickingEnd = false;
+        if (key !== selected) {
+            pickingEnd = drawing = false;
+            vertices = [];
+        }
         const speaker = nodes.get(key).kind === "speakers";
         if (extend && speaker && pickedSpeakers().length) {
             picked = picked.filter((id) => nodes.get(id)?.kind === "speakers");
@@ -281,7 +343,8 @@
         const focusTest = focused?.dataset.test;
         const focusPart = plane.contains(focused) ? "marker" : "row";
         saved = data;
-        pickingEnd = false;
+        pickingEnd = drawing = false;
+        vertices = [];
         conflicted = false;
         toggle.checked = data.enabled;
         nodes.clear();
@@ -353,7 +416,7 @@
         }
         if (motionDraft) {
             patch.motion = { ...motionDraft };
-            if (motionDraft.path) {
+            if (motionDraft.path?.end) {
                 const node = nodes.get("tracks/" + motionDraft.sound_id);
                 if (!node) return;
                 patch.motion.path = { ...motionDraft.path, start: { x: node.x, y: node.y } };
@@ -537,6 +600,17 @@
     plane.addEventListener("pointerdown", (event) => {
         if (!editable() || drag || event.button !== 0 || !event.isPrimary) return;
         pickedEndOnPointer = false;
+        if (drawing && nodes.get(selected)?.kind === "tracks") {
+            pickedEndOnPointer = true;
+            const box = plane.getBoundingClientRect();
+            if (vertices.length < 24) vertices.push({
+                x: clamp((event.clientX - box.left) / box.width),
+                y: clamp((event.clientY - box.top) / box.height),
+            });
+            updateMotionControls();
+            event.preventDefault();
+            return;
+        }
         if (pickingEnd && nodes.get(selected)?.kind === "tracks") {
             pickedEndOnPointer = true;
             const box = plane.getBoundingClientRect();
@@ -589,6 +663,6 @@
     fetchRoom();
     window.setInterval(() => {
         if (!document.hidden && !dirty() && !drag && !conflicted
-            && !pickingEnd && !motion.contains(document.activeElement)) fetchRoom();
+            && !pickingEnd && !drawing && !vertices.length && !motion.contains(document.activeElement)) fetchRoom();
     }, 10000);
 })();

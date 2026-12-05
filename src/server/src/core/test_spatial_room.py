@@ -106,6 +106,30 @@ class SpatialRoomTests(TestCase):
         self.assertEqual(self.save(motion={**motion, "sound_id": self.sound.pk + 1}).status_code, 409)
         self.assertEqual(self.client.get(self.url).json()["revision"], 0)
 
+    def test_new_modes_are_independent_of_legacy_motion_field(self):
+        before = self.state()
+        point = {"x": 0, "y": .5}
+        end = {"x": 1, "y": .5}
+        default = {"sound_id": self.sound.pk, "scope": "room"}
+        cases = [
+            ("pingpong", {"start": point, "end": end, "seconds": 6}),
+            ("loop", {"points": [point, end, {"x": .5, "y": 1}], "seconds": 8}),
+            ("shuffle", {"seconds": 2}),
+        ]
+        for revision, (mode, path) in enumerate(cases):
+            response = self.save(revision, motion={**default, "mode": mode, "path": path})
+            self.assertEqual(response.status_code, 200, response.content)
+            state = self.state()
+            track = state["spatial_room"]["tracks"][0]
+            self.assertNotIn("motion", track)
+            self.assertEqual(track["behavior"]["mode"], mode)
+            self.assertEqual(track["behavior"]["seconds"], path["seconds"])
+            self.assertEqual(before["playback_sync"], state["playback_sync"])
+        seed = track["behavior"]["seed"]
+        self.assertEqual(self.state()["spatial_room"]["tracks"][0]["behavior"]["seed"], seed)
+        self.assertEqual(self.save(3, motion={**default, "mode": "loop",
+                             "path": {"points": [point] * 3}}).status_code, 400)
+
     def test_returning_layers_keep_their_position_through_a_prediction_change(self):
         moved = {"sound_id": self.sound.pk, "x": 0.2, "y": 0.3}
         self.assertEqual(self.save(tracks=[moved]).status_code, 200)

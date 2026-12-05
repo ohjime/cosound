@@ -35,7 +35,7 @@
                 <h3>Playing layers <span data-count="tracks"></span></h3>
                 <div class="room-layout__items" data-list="tracks"></div>
                 <fieldset data-motion hidden>
-                    <legend>Layer motion</legend>
+                    <legend>Spatial behavior</legend>
                     <p data-motion-status></p>
                     <label>Save to
                         <select data-motion-scope>
@@ -43,9 +43,16 @@
                             {% if perms.core.change_playerprogram %}<option value="program">Program default</option>{% endif %}
                         </select>
                     </label>
-                    <label>Motion
+                    <label>Behavior
                         <select data-motion-mode>
-                            <option value="sweep">Sweep once</option>
+                            <optgroup label="Motion paths">
+                                <option value="sweep">Sweep once</option>
+                                <option value="pingpong">Back and forth</option>
+                                <option value="loop">Draw a loop</option>
+                            </optgroup>
+                            <optgroup label="Speaker patterns">
+                                <option value="shuffle">Speaker shuffle</option>
+                            </optgroup>
                             <option value="stationary">Stationary</option>
                             <option value="inherit">Use program default</option>
                         </select>
@@ -58,12 +65,18 @@
                         <label>End down (%)
                             <input data-motion-y type="number" min="0" max="100" step="any" value="50">
                         </label>
-                        <label>Seconds
-                            <input data-motion-seconds type="number" min="1" max="60" step="any" value="6">
-                        </label>
                         <button type="button" data-motion-pick>Pick end on map</button>
                     </div>
-                    <button type="button" data-motion-stage>Set motion</button>
+                    <div data-motion-loop hidden>
+                        <button type="button" data-motion-draw>Draw on map</button>
+                        <button type="button" data-motion-undo>Undo point</button>
+                        <p>Click at least 3 points on the map. The last point connects back to the first.</p>
+                    </div>
+                    <label data-motion-duration>
+                        <span data-motion-units>Seconds</span>
+                        <input data-motion-seconds type="number" min="1" max="60" step="any" value="6">
+                    </label>
+                    <button type="button" data-motion-stage>Set behavior</button>
                 </fieldset>
             </div>
         </div>

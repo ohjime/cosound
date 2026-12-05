@@ -1,6 +1,7 @@
 """Registration, snapshots and manual placement of synchronized room outputs."""
 
 import math
+from secrets import randbits
 from datetime import timedelta
 from typing import Annotated, Literal
 from uuid import UUID
@@ -51,8 +52,9 @@ class TrackPlacement(Position):
 
 class Sweep(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    start: Position
-    end: Position
+    start: Position | None = None
+    end: Position | None = None
+    points: Annotated[list[Position], Field(min_length=3, max_length=24)] | None = None
     seconds: Annotated[float, Field(ge=1, le=60, allow_inf_nan=False)] = 6
 
 
@@ -60,13 +62,23 @@ class MotionEdit(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     sound_id: int
     scope: Literal["program", "room"]
-    mode: Literal["sweep", "stationary", "inherit"]
+    mode: Literal["sweep", "pingpong", "loop", "shuffle", "stationary", "inherit"]
     path: Sweep | None = None
 
     @model_validator(mode="after")
     def validate_mode(self):
-        if (self.mode == "sweep") != (self.path is not None):
-            raise ValueError("A sweep needs a path.")
+        path = self.path
+        if self.mode in ("sweep", "pingpong"):
+            valid = path and path.start and path.end and path.points is None
+        elif self.mode == "loop":
+            valid = (path and path.start is None and path.end is None and path.points
+                     and len({(point.x, point.y) for point in path.points}) >= 3)
+        elif self.mode == "shuffle":
+            valid = path and path.start is None and path.end is None and path.points is None
+        else:
+            valid = path is None
+        if not valid:
+            raise ValueError("Invalid settings for this spatial behavior.")
         if self.mode == "inherit" and self.scope != "room":
             raise ValueError("Only the room can inherit a path.")
         return self
@@ -231,7 +243,8 @@ def room_snapshot(player, *, admin=False):
         node = {"sound_id": sound_id, **positions.get(key, CENTER)}
         path = overrides.get(key, defaults.get(key))
         if path is not None and key in starts:
-            node["motion"] = {**path, "start_at": starts[key]}
+            field = "behavior" if "mode" in path else "motion"
+            node[field] = {**path, "start_at": starts[key]}
         if admin and key in overrides:
             node["motion_override"] = True
         if admin:
@@ -280,7 +293,11 @@ def apply_layout(player_id, edit):
             changed = True
     if motion is not None:
         key = str(motion.sound_id)
-        path = motion.path.model_dump() if motion.path is not None else None
+        path = motion.path.model_dump(exclude_none=True) if motion.path is not None else None
+        if path is not None and motion.mode != "sweep":
+            path["mode"] = motion.mode
+            if motion.mode == "shuffle":
+                path["seed"] = randbits(32)
         if motion.scope == "program":
             program = player.program
             if path is None:

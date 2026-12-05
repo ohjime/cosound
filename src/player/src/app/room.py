@@ -1,6 +1,7 @@
 """Room coordinates to local output gains. All geometry runs off the audio thread."""
 
 from dataclasses import dataclass, field
+from hashlib import sha256
 from math import dist, hypot, isfinite, sqrt
 
 import numpy as np
@@ -43,21 +44,48 @@ class RoomSweep:
     seconds: float
     power: np.ndarray
 
+    cyclic: bool = False
+
     @classmethod
-    def from_snapshot(cls, node, weights):
-        start, end = np.array(_point(node["start"])), np.array(_point(node["end"]))
+    def from_snapshot(cls, node, weights, group_weights):
         at, seconds = node["start_at"], node["seconds"]
         if not all(type(v) in (float, int) and isfinite(v) for v in (at, seconds)) or not 1 <= seconds <= 60:
             raise ValueError("Invalid room motion timing")
-        # Precompute room-wide gains off the audio thread, then keep local powers.
-        segments = round(seconds * 60)
-        points = start + np.linspace(0, 1, segments + 1)[:, None] * (end - start)
-        return cls(at, seconds, np.square([weights(point) for point in points]))
+        mode = node.get("mode", "sweep")
+        if mode == "shuffle":
+            seed = node["seed"]
+            if type(seed) is not int or not 0 <= seed < 2**32:
+                raise ValueError("Invalid speaker shuffle seed")
+            # Everybody orders the same physical groups, even if they own different channels.
+            groups = sorted(group_weights, key=lambda key: (sha256(f"{seed}:{key}".encode()).digest(), key))
+            if not groups:
+                return cls(at, seconds, np.square([weights((.5, .5))] * 2), True)
+            gains = [group_weights[key] for key in groups]
+            # Hold each speaker for 3/4 of its turn, then crossfade to the next.
+            return cls(at, seconds * len(gains), np.square([g for gain in gains for g in [gain] * 4] + gains[:1]), True)
+        if mode == "loop":
+            points = node["points"]
+            if not isinstance(points, list) or not 3 <= len(points) <= 24:
+                raise ValueError("Invalid loop points")
+            vertices = np.array([_point(p) for p in points])
+            vertices = np.vstack([vertices, vertices[0]])
+        elif mode in ("sweep", "pingpong"):
+            start, end = _point(node["start"]), _point(node["end"])
+            vertices = np.array([start, end] if mode == "sweep" else [start, end, start])
+            if mode == "pingpong":
+                seconds *= 2
+        else:
+            raise ValueError("Unknown spatial behavior")
+        # Sample at constant distance along the route, not at one speed per segment.
+        distance = np.r_[0, np.cumsum(np.linalg.norm(np.diff(vertices, axis=0), axis=1))]
+        steps = np.linspace(0, distance[-1], round(seconds * 60) + 1)
+        points = np.column_stack([np.interp(steps, distance, vertices[:, axis]) for axis in (0, 1)])
+        return cls(at, seconds, np.square([weights(point) for point in points]), mode != "sweep")
 
     def gains(self, server_time, frames, fs):
         steps = len(self.power) - 1
         phase = (server_time - self.start_at + np.arange(frames) / fs) * (steps / self.seconds)
-        phase = np.clip(phase, 0, steps)
+        phase = np.maximum(phase, 0) % steps if self.cyclic else np.clip(phase, 0, steps)
         ix = np.minimum(phase.astype(int), steps - 1)
         frac = (phase - ix).astype(np.float32)[:, None]
         # Interpolating power, not gain, preserves total power across devices.
@@ -105,10 +133,16 @@ class RoomGains:
             return np.array([gains.get(key, 0.0) for key in local_ids], dtype=np.float32)
 
         tracks = {str(track["sound_id"]): weights(_point(track)) for track in room["tracks"]}
-        sweeps = {
-            str(track["sound_id"]): RoomSweep.from_snapshot(track["motion"], weights)
-            for track in room["tracks"] if track.get("motion") is not None
+        group_weights = {
+            key: np.array([1 / sqrt(len(members)) if output in members else 0 for output in local_ids],
+                          dtype=np.float32)
+            for key, members in outputs.items()
         }
+        sweeps = {}
+        for track in room["tracks"]:
+            behavior = track.get("behavior") or track.get("motion")
+            if behavior is not None:
+                sweeps[str(track["sound_id"])] = RoomSweep.from_snapshot(behavior, weights, group_weights)
         return cls(weights((0.5, 0.5)), tracks, sweeps)
 
 

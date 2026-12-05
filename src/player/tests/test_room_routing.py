@@ -149,7 +149,7 @@ class RoomTests(unittest.TestCase):
         np.testing.assert_allclose(loop.gains(106, 1, 1000), [[1, 0]])
         np.testing.assert_allclose(loop.gains(105.9999, 1, 1000), [[1, 0]], atol=.012)
 
-    def test_shuffle_routes_to_actual_group_and_matches_across_reattachment(self):
+    def test_speaker_drift_keeps_all_groups_audible_and_matches_across_clients(self):
         room = snapshot([{"sound_id": 5, "x": 0, "y": .5, "behavior": {
             "mode": "shuffle", "start_at": 100, "seconds": 2, "seed": 45,
         }}])
@@ -161,8 +161,11 @@ class RoomTests(unittest.TestCase):
         result = np.concatenate([left.gains(100, 4000, 1000), right.gains(100, 4000, 1000)], axis=1)
         np.testing.assert_allclose(np.sum(result**2, axis=1), 1, atol=1e-6)
         np.testing.assert_allclose(result[:, 0], result[:, 1])
-        self.assertNotEqual(float(result[0, 2]), float(result[2000, 2]))
-        np.testing.assert_allclose(right.gains(103.8, 1, 1000), right.gains(107.8, 1, 1000))
+        self.assertTrue(np.all(result > 0))
+        self.assertGreater(np.ptp(result[:, 2]), .01)
+        self.assertGreater(np.ptp(result[:, 0]), .01)
+        np.testing.assert_allclose(right.gains(103.8, 1, 1000), result[3800:3801, 2:])
+        np.testing.assert_allclose(right.gains(103.8, 1, 1000), right.gains(103.8 + 257*2, 1, 1000))
 
     def test_outputs_keep_identity_across_runs_and_exclude_lfe(self):
         layout = SpeakerLayout(6, "vbap", "high", positional=list(range(6)), lfe_channels=[3])

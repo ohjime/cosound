@@ -77,7 +77,7 @@
         motionPath.hidden = !["sweep", "pingpong"].includes(mode);
         loopPanel.hidden = mode !== "loop";
         duration.hidden = ["stationary", "inherit"].includes(mode);
-        units.textContent = { loop: "Seconds per lap", shuffle: "Seconds per speaker",
+        units.textContent = { loop: "Seconds per lap", shuffle: "Seconds between targets",
             pingpong: "Seconds each way" }[mode] || "Seconds";
         draw.textContent = drawing ? "Finish drawing (" + vertices.length + " points)" : "Draw on map";
         undo.disabled = !vertices.length;
@@ -86,7 +86,7 @@
         const state = path
             ? ({
                 loop: "Loop · " + path.seconds + " s per lap",
-                shuffle: "Speaker shuffle · " + path.seconds + " s per speaker",
+                shuffle: "Speaker drift · " + path.seconds + " s between targets",
                 pingpong: "Back and forth · " + path.seconds + " s each way",
             }[path.mode] || "Sweep to " + Math.round(path.end.x * 100) + "% across, "
                 + Math.round(path.end.y * 100) + "% down in " + path.seconds + " s")

@@ -92,11 +92,12 @@ Other options in the same editor:
 - **Back and forth** repeats a straight path in both directions. The duration is for one leg.
 - **Draw a loop** lets you click 3–24 waypoints on the map. It closes the route
   from the last point to the first, traveling at constant speed. Set seconds per lap.
-- **Speaker shuffle** does not model a moving source. It gives each online,
-  enabled physical speaker group a turn in a seeded order, repeats that order,
-  and crossfades over the last quarter of each turn. The duration is seconds
-  per speaker. Grouped channels remain one speaker. Reapplying generates a new
-  order; adding or removing an active speaker changes the available sequence.
+- **Speaker drift** is not a moving point. Every online, enabled physical speaker
+  group plays the layer at once. Each group's level glides between its own seeded
+  targets. **Seconds between targets** sets the pace. The renderer keeps the
+  total electrical power constant across the room; channels that feed one speaker
+  share that speaker's level. Older saved “Speaker shuffle” settings now use this
+  behavior automatically, with the same seed and interval.
 
 The server sends behavior settings and a shared start time, not per-frame
 positions. Each native client precomputes panning data and evaluates the same

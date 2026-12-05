@@ -45,6 +45,7 @@ class RoomSweep:
     power: np.ndarray
 
     cyclic: bool = False
+    ease: bool = False
 
     @classmethod
     def from_snapshot(cls, node, weights, group_weights):
@@ -55,14 +56,23 @@ class RoomSweep:
         if mode == "shuffle":
             seed = node["seed"]
             if type(seed) is not int or not 0 <= seed < 2**32:
-                raise ValueError("Invalid speaker shuffle seed")
-            # Everybody orders the same physical groups, even if they own different channels.
-            groups = sorted(group_weights, key=lambda key: (sha256(f"{seed}:{key}".encode()).digest(), key))
+                raise ValueError("Invalid speaker pattern seed")
+            groups = sorted(group_weights)
             if not groups:
-                return cls(at, seconds, np.square([weights((.5, .5))] * 2), True)
-            gains = [group_weights[key] for key in groups]
-            # Hold each speaker for 3/4 of its turn, then crossfade to the next.
-            return cls(at, seconds * len(gains), np.square([g for gain in gains for g in [gain] * 4] + gains[:1]), True)
+                return cls(at, seconds, np.square([weights((.5, .5))] * 2))
+            # Each physical group has its own repeatable levels at every shared time knot.
+            # Keep every group audible, and normalize across the whole room, not per client.
+            knots = 257
+            levels = np.array([
+                [.2 + .8 * int.from_bytes(sha256(f"{seed}:{key}:{i}".encode()).digest()[:4], "big") / 2**32
+                 for key in groups]
+                for i in range(knots)
+            ])
+            power = np.square(levels)
+            power /= power.sum(axis=1, keepdims=True)
+            outputs = np.square([group_weights[key] for key in groups])
+            local_power = (power @ outputs).astype(np.float32)
+            return cls(at, seconds * knots, np.vstack([local_power, local_power[0]]), cyclic=True, ease=True)
         if mode == "loop":
             points = node["points"]
             if not isinstance(points, list) or not 3 <= len(points) <= 24:
@@ -88,6 +98,8 @@ class RoomSweep:
         phase = np.maximum(phase, 0) % steps if self.cyclic else np.clip(phase, 0, steps)
         ix = np.minimum(phase.astype(int), steps - 1)
         frac = (phase - ix).astype(np.float32)[:, None]
+        if self.ease:
+            frac = frac * frac * (3 - 2 * frac)
         # Interpolating power, not gain, preserves total power across devices.
         return np.sqrt((1 - frac) * self.power[ix] + frac * self.power[ix + 1])
 

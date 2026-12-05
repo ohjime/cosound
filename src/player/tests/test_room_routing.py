@@ -102,6 +102,36 @@ class RoomTests(unittest.TestCase):
         np.testing.assert_equal(fade_out[-1], [0, 0])
         self.assertIsNone(panner.previous)
 
+    def test_sweep_is_constant_power_and_late_join_uses_shared_phase(self):
+        room = {
+            "version": 1, "enabled": True,
+            "speakers": [{"id": "left:0", "x": 0, "y": .5},
+                         {"id": "right:0", "x": 1, "y": .5}],
+            "tracks": [{"sound_id": 5, "x": 0, "y": .5, "motion": {
+                "start": {"x": 0, "y": .5}, "end": {"x": 1, "y": .5},
+                "start_at": 101., "seconds": 6.,
+            }}],
+        }
+        left, right = (RoomGains.from_snapshot(room, key, 1) for key in ("left", "right"))
+        local = Mock()
+        local.render.side_effect = lambda _, n: (np.zeros((n, 1)), np.zeros(n))
+
+        def render(panner, plan, at, n=100):
+            sources = [{"sound_id": "5", "signal": np.ones((n, 1), np.float32)}]
+            return panner.render(sources, n, plan, local, server_time=at)[0][:, 0]
+
+        left_panner = RoomPanner(1000, SpeakerLayout(1, "mono", "high"))
+        right_panner = RoomPanner(1000, SpeakerLayout(1, "mono", "high"))
+        self.assertAlmostEqual(render(left_panner, left, 100)[-1], 1.0)
+        # Bring the second device in halfway through the motion.
+        right_panner.blend = 1.0  # Test routing after the normal entry fade.
+        a, b = render(left_panner, left, 104), render(right_panner, right, 104)
+        np.testing.assert_allclose([a[0], b[0]], [2**-.5, 2**-.5], atol=1e-6)
+        np.testing.assert_allclose(a*a + b*b, 1.0, atol=1e-6)
+        self.assertGreater(b[-1], b[0])
+        np.testing.assert_allclose(render(right_panner, right, 108), 1.0)
+        np.testing.assert_allclose(render(left_panner, left, 108), 0.0)
+
     def test_outputs_keep_identity_across_runs_and_exclude_lfe(self):
         layout = SpeakerLayout(6, "vbap", "high", positional=list(range(6)), lfe_channels=[3])
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_CONFIG_HOME": tmp}, clear=True):

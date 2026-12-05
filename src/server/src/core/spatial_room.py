@@ -2,7 +2,7 @@
 
 import math
 from datetime import timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from django.db import transaction
@@ -49,12 +49,36 @@ class TrackPlacement(Position):
     sound_id: int
 
 
+class Sweep(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    start: Position
+    end: Position
+    seconds: Annotated[float, Field(ge=1, le=60, allow_inf_nan=False)] = 6
+
+
+class MotionEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    sound_id: int
+    scope: Literal["program", "room"]
+    mode: Literal["sweep", "stationary", "inherit"]
+    path: Sweep | None = None
+
+    @model_validator(mode="after")
+    def validate_mode(self):
+        if (self.mode == "sweep") != (self.path is not None):
+            raise ValueError("A sweep needs a path.")
+        if self.mode == "inherit" and self.scope != "room":
+            raise ValueError("Only the room can inherit a path.")
+        return self
+
+
 class LayoutEdit(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     revision: Annotated[int, Field(ge=0)]
     enabled: bool
     speakers: list[SpeakerPlacement]
     tracks: list[TrackPlacement]
+    motion: MotionEdit | None = None
 
 
 class OutputTest(BaseModel):
@@ -197,8 +221,19 @@ def room_snapshot(player, *, admin=False):
         # A removed layer may still be audible during its synchronized fade.
         ids.extend(layer["sound_id"] for layer in player.playback_sync.get("previous_layers", []))
     positions = room.track_positions if room else {}
+    defaults = player.program.track_motion_defaults if player.program_id else {}
+    overrides = room.track_motion_overrides if room else {}
+    starts = room.track_motion_starts if room else {}
+    if admin:
+        snapshot["has_program"] = bool(player.program_id)
     for sound_id in dict.fromkeys(ids):
-        node = {"sound_id": sound_id, **positions.get(str(sound_id), CENTER)}
+        key = str(sound_id)
+        node = {"sound_id": sound_id, **positions.get(key, CENTER)}
+        path = overrides.get(key, defaults.get(key))
+        if path is not None and key in starts:
+            node["motion"] = {**path, "start_at": starts[key]}
+        if admin and key in overrides:
+            node["motion_override"] = True
         if admin:
             node["title"] = titles.get(sound_id) or f"Sound {sound_id}"
         snapshot["tracks"].append(node)
@@ -221,6 +256,13 @@ def apply_layout(player_id, edit):
             or len({node.sound_id for node in edit.tracks}) != len(edit.tracks)):
         raise ValueError("Each speaker or track may be placed only once per edit.")
 
+    motion = edit.motion
+    if motion is not None:
+        if motion.sound_id not in playing:
+            raise LayoutConflict("The playing track changed. Reload the map.")
+        if motion.scope == "program" and not player.program_id:
+            raise ValueError("This player has no program.")
+
     moved = []
     for node in edit.speakers:
         speaker = outputs[node.id]
@@ -236,10 +278,30 @@ def apply_layout(player_id, edit):
         if room.track_positions.get(key, CENTER) != position:
             room.track_positions[key] = position
             changed = True
+    if motion is not None:
+        key = str(motion.sound_id)
+        path = motion.path.model_dump() if motion.path is not None else None
+        if motion.scope == "program":
+            program = player.program
+            if path is None:
+                program.track_motion_defaults.pop(key, None)
+            else:
+                program.track_motion_defaults[key] = path
+            program.save(update_fields=["track_motion_defaults"])
+        elif motion.mode == "inherit":
+            room.track_motion_overrides.pop(key, None)
+        else:
+            room.track_motion_overrides[key] = path
+        # Let both replicas receive the edit before the same timed sweep starts.
+        if motion.scope == "room" or key not in room.track_motion_overrides:
+            room.track_motion_starts[key] = timezone.now().timestamp() + 2
+        changed = True
     if changed:
         room.enabled = edit.enabled
         room.revision += 1
-        room.save(update_fields=["enabled", "revision", "track_positions"])
+        room.save(update_fields=[
+            "enabled", "revision", "track_positions", "track_motion_overrides", "track_motion_starts",
+        ])
         notify_players_changed([player.pk])
     return room_snapshot(player, admin=True)
 

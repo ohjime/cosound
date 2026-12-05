@@ -34,6 +34,37 @@
                 </details>
                 <h3>Playing layers <span data-count="tracks"></span></h3>
                 <div class="room-layout__items" data-list="tracks"></div>
+                <fieldset data-motion hidden>
+                    <legend>Layer motion</legend>
+                    <p data-motion-status></p>
+                    <label>Save to
+                        <select data-motion-scope>
+                            <option value="room">This room</option>
+                            {% if perms.core.change_playerprogram %}<option value="program">Program default</option>{% endif %}
+                        </select>
+                    </label>
+                    <label>Motion
+                        <select data-motion-mode>
+                            <option value="sweep">Sweep once</option>
+                            <option value="stationary">Stationary</option>
+                            <option value="inherit">Use program default</option>
+                        </select>
+                    </label>
+                    <div data-motion-path>
+                        <p>The path starts at the selected layer marker.</p>
+                        <label>End across (%)
+                            <input data-motion-x type="number" min="0" max="100" step="any" value="90">
+                        </label>
+                        <label>End down (%)
+                            <input data-motion-y type="number" min="0" max="100" step="any" value="50">
+                        </label>
+                        <label>Seconds
+                            <input data-motion-seconds type="number" min="1" max="60" step="any" value="6">
+                        </label>
+                        <button type="button" data-motion-pick>Pick end on map</button>
+                    </div>
+                    <button type="button" data-motion-stage>Set motion</button>
+                </fieldset>
             </div>
         </div>
         <p class="room-layout__help" id="room-layout-help">Drag a node, or select one from the list and click the map. Arrow keys move the selected node. Test plays four short bursts of noise from that speaker alone. Off silences a channel with nothing attached.</p>

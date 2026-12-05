@@ -11,6 +11,16 @@
     const groupHint = root.querySelector("[data-group-hint]");
     const unusedBox = root.querySelector("[data-unused]");
     const unusedList = root.querySelector('[data-list="unused"]');
+    const motion = root.querySelector("[data-motion]");
+    const motionScope = root.querySelector("[data-motion-scope]");
+    const motionMode = root.querySelector("[data-motion-mode]");
+    const motionPath = root.querySelector("[data-motion-path]");
+    const motionFields = ["x", "y", "seconds"].map((name) => root.querySelector("[data-motion-" + name + "]"));
+    const motionPick = root.querySelector("[data-motion-pick]");
+    const motionStage = root.querySelector("[data-motion-stage]");
+    let motionDraft = null;
+    let pickingEnd = false;
+    let pickedEndOnPointer = false;
     const kinds = ["speakers", "tracks"];
     const idField = { speakers: "id", tracks: "sound_id" };
     const nodes = new Map();
@@ -28,7 +38,7 @@
 
     const keyOf = (kind, item) => kind + "/" + item[idField[kind]];
     const changed = (node) => node.x !== node.item.x || node.y !== node.item.y;
-    const dirty = () => saved && (toggle.checked !== saved.enabled || [...nodes.values()].some(changed));
+    const dirty = () => saved && (motionDraft || toggle.checked !== saved.enabled || [...nodes.values()].some(changed));
     const editable = () => saved && !saving && !conflicted;
     const clamp = (n) => Math.max(0, Math.min(1, Math.round(n * 1000) / 1000));
 
@@ -40,7 +50,64 @@
         reload.textContent = conflicted || !saved ? "Reload room" : "Discard edits";
         for (const button of root.querySelectorAll("[data-switch]")) button.disabled = !editable() || !!drag;
         updateGrouping();
+        updateMotionControls();
     }
+
+    function updateMotionControls() {
+        const node = nodes.get(selected);
+        motion.hidden = node?.kind !== "tracks";
+        if (motion.hidden) return;
+        const programOption = motionScope.querySelector('[value="program"]');
+        if (programOption) programOption.disabled = !saved.has_program;
+        if (!saved.has_program) motionScope.value = "room";
+        const inheritOption = motionMode.querySelector('[value="inherit"]');
+        inheritOption.disabled = motionScope.value === "program";
+        if (inheritOption.disabled && motionMode.value === "inherit") motionMode.value = "stationary";
+        const blocked = !editable() || !!drag;
+        motion.disabled = blocked;
+        motionPath.hidden = motionMode.value !== "sweep";
+        const pending = motionDraft?.sound_id === node.item.sound_id;
+        const path = node.item.motion;
+        const state = path
+            ? "Sweep to " + Math.round(path.end.x * 100) + "% across, "
+                + Math.round(path.end.y * 100) + "% down in " + path.seconds + " s"
+            : "Stationary";
+        const scope = node.item.motion_override ? "room override" : (node.item.motion ? "program default" : "");
+        motion.querySelector("[data-motion-status]").textContent = pending
+            ? "Motion staged. Apply to players to save it."
+            : state + (scope ? " · " + scope : "");
+        motionPick.textContent = pickingEnd ? "Click the destination on the map" : "Pick end on map";
+    }
+
+    motionScope.addEventListener("change", updateMotionControls);
+    motionMode.addEventListener("change", () => {
+        pickingEnd = false;
+        updateMotionControls();
+    });
+    motionPick.addEventListener("click", () => {
+        pickingEnd = !pickingEnd;
+        updateMotionControls();
+    });
+    motionStage.addEventListener("click", () => {
+        const node = nodes.get(selected);
+        if (!editable() || node?.kind !== "tracks") return;
+        const mode = motionMode.value;
+        const draft = { sound_id: node.item.sound_id, scope: motionScope.value, mode };
+        if (mode === "sweep") {
+            const invalid = motionFields.find((field) => field.value === "" || !field.checkValidity());
+            if (invalid) {
+                invalid.focus();
+                status.textContent = "Enter an end position from 0 to 100% and a duration from 1 to 60 seconds.";
+                return;
+            }
+            const [x, y, seconds] = motionFields.map((field) => field.valueAsNumber);
+            draft.path = { end: { x: x / 100, y: y / 100 }, seconds };
+        }
+        motionDraft = draft;
+        pickingEnd = false;
+        generation++;
+        updateDraftStatus();
+    });
 
     const deviceOf = (node) => node.item.id.slice(0, node.item.id.lastIndexOf(":"));
     const pickedSpeakers = () => picked.map((key) => nodes.get(key)).filter((node) => node?.kind === "speakers");
@@ -82,11 +149,13 @@
             node.marker.setAttribute("aria-pressed", String(on));
         }
         updateGrouping();
+        updateMotionControls();
     }
 
     // With extend, add or remove a speaker from the set picked for grouping.
     function select(key, extend = false) {
         if (!nodes.has(key)) return;
+        if (key !== selected) pickingEnd = false;
         const speaker = nodes.get(key).kind === "speakers";
         if (extend && speaker && pickedSpeakers().length) {
             picked = picked.filter((id) => nodes.get(id)?.kind === "speakers");
@@ -212,6 +281,7 @@
         const focusTest = focused?.dataset.test;
         const focusPart = plane.contains(focused) ? "marker" : "row";
         saved = data;
+        pickingEnd = false;
         conflicted = false;
         toggle.checked = data.enabled;
         nodes.clear();
@@ -281,6 +351,14 @@
             const id = idField[node.kind];
             patch[node.kind].push({ [id]: node.item[id], x: node.x, y: node.y });
         }
+        if (motionDraft) {
+            patch.motion = { ...motionDraft };
+            if (motionDraft.path) {
+                const node = nodes.get("tracks/" + motionDraft.sound_id);
+                if (!node) return;
+                patch.motion.path = { ...motionDraft.path, start: { x: node.x, y: node.y } };
+            }
+        }
         saving = true;
         generation++;
         status.textContent = "Applying layout…";
@@ -303,7 +381,9 @@
                 const result = await res.json().catch(() => ({}));
                 throw new Error(result.error || "Could not apply the layout. Retry or reload the page.");
             }
-            render(await res.json());
+            const data = await res.json();
+            motionDraft = null;
+            render(data);
             status.textContent = "Layout applied to players";
         } catch (error) {
             status.textContent = error.message || "Could not apply the layout. Retry or reload the page.";
@@ -316,6 +396,7 @@
     reload.addEventListener("click", () => {
         if (saving || loading) return;
         generation++;
+        motionDraft = null;
         if (saved && !conflicted) render(saved);
         fetchRoom(true);
     });
@@ -379,6 +460,10 @@
             // Select it too, so the next click on the map places this speaker.
             select(test.dataset.test);
             testSpeaker(test.dataset.test);
+            return;
+        }
+        if (pickedEndOnPointer && plane.contains(event.target)) {
+            pickedEndOnPointer = false;
             return;
         }
         const button = event.target.closest("[data-key]");
@@ -451,6 +536,18 @@
 
     plane.addEventListener("pointerdown", (event) => {
         if (!editable() || drag || event.button !== 0 || !event.isPrimary) return;
+        pickedEndOnPointer = false;
+        if (pickingEnd && nodes.get(selected)?.kind === "tracks") {
+            pickedEndOnPointer = true;
+            const box = plane.getBoundingClientRect();
+            motionFields[0].value = Number((100 * clamp((event.clientX - box.left) / box.width)).toFixed(1));
+            motionFields[1].value = Number((100 * clamp((event.clientY - box.top) / box.height)).toFixed(1));
+            pickingEnd = false;
+            updateMotionControls();
+            event.preventDefault();
+            motionStage.focus();
+            return;
+        }
         const marker = event.target.closest("[data-key]");
         if (marker) select(marker.dataset.key);
         const node = nodes.get(selected);
@@ -491,6 +588,7 @@
 
     fetchRoom();
     window.setInterval(() => {
-        if (!document.hidden && !dirty() && !drag && !conflicted) fetchRoom();
+        if (!document.hidden && !dirty() && !drag && !conflicted
+            && !pickingEnd && !motion.contains(document.activeElement)) fetchRoom();
     }, 10000);
 })();

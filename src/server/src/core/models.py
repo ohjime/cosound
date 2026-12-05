@@ -736,6 +736,8 @@ class SpatialRoom(DjangoDB.Model):
     enabled = DjangoDB.BooleanField(default=False)
     revision = DjangoDB.PositiveBigIntegerField(default=0)
     track_positions = DjangoDB.JSONField(default=dict)
+    track_motion_overrides = DjangoDB.JSONField(default=dict, blank=True)
+    track_motion_starts = DjangoDB.JSONField(default=dict, blank=True)
 
 
 class SpatialSpeaker(DjangoDB.Model):
@@ -948,6 +950,7 @@ class PlayerProgram(DjangoDB.Model):
         related_name="player_programs",
     )
     collection = DjangoDB.ManyToManyField(Sound, blank=True)
+    track_motion_defaults = DjangoDB.JSONField(default=dict, blank=True)
     algorithm_refresh_interval_seconds = DjangoDB.PositiveIntegerField(
         default=settings.COSOUND_REFRESH_INTERVAL_SECONDS,
         validators=[MinValueValidator(MIN_ALGORITHM_REFRESH_SECONDS)],

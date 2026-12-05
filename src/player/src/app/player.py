@@ -699,7 +699,9 @@ class SoundDevicePlayer(CommunalPlayer):
             self.renderer._angle = (
                 (server_time - self._sync_plans[-1].epoch) * self.renderer.rotation_deg_per_s
             ) % 360.0
-        dry, send = self._room_panner.render(sources, frames, room_plan, self.renderer)
+        dry, send = self._room_panner.render(
+            sources, frames, room_plan, self.renderer, server_time=server_time,
+        )
         wet = self.reverb.process(send, enabled=effects_enabled)
         mix = dry + wet
         if off:

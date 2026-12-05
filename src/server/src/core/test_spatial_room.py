@@ -76,6 +76,36 @@ class SpatialRoomTests(TestCase):
         self.assertEqual(self.save(enabled=False).status_code, 409)
         self.assertTrue(self.state()["spatial_room"]["enabled"])
 
+    def test_motion_default_and_local_override_preserve_the_live_prediction(self):
+        before = self.state()
+        path = {"start": {"x": 0, "y": .5}, "end": {"x": 1, "y": .5}, "seconds": 6}
+        sweep = {"sound_id": self.sound.pk, "scope": "program", "mode": "sweep", "path": path}
+        now = timezone.now()
+        with patch("core.spatial_room.timezone.now", return_value=now):
+            response = self.save(motion=sweep)
+        self.assertEqual(response.status_code, 200, response.content)
+        state = self.state()
+        self.assertEqual(state["layers"], before["layers"])
+        self.assertEqual(state["playback_sync"], before["playback_sync"])
+        self.assertEqual(state["spatial_room"]["tracks"][0]["motion"],
+                         {**path, "start_at": now.timestamp() + 2})
+        self.player.program.refresh_from_db()
+        self.assertEqual(self.player.program.track_motion_defaults, {str(self.sound.pk): path})
+        self.assertEqual(self.state(self.other)["spatial_room"]["tracks"], [])
+        stop = {"sound_id": self.sound.pk, "scope": "room", "mode": "stationary"}
+        self.assertEqual(self.save(1, motion=stop).status_code, 200)
+        self.assertNotIn("motion", self.state()["spatial_room"]["tracks"][0])
+        self.assertEqual(self.save(1, motion=stop).status_code, 409)
+        self.assertEqual(self.save(2, motion={**stop, "mode": "inherit"}).status_code, 200)
+        self.assertIn("motion", self.state()["spatial_room"]["tracks"][0])
+
+    def test_motion_rejects_invalid_input_and_unrelated_tracks(self):
+        path = {"start": {"x": 0, "y": .5}, "end": {"x": 1, "y": .5}, "seconds": 6}
+        motion = {"sound_id": self.sound.pk, "scope": "room", "mode": "sweep", "path": path}
+        self.assertEqual(self.save(motion={**motion, "path": {**path, "seconds": 100}}).status_code, 400)
+        self.assertEqual(self.save(motion={**motion, "sound_id": self.sound.pk + 1}).status_code, 409)
+        self.assertEqual(self.client.get(self.url).json()["revision"], 0)
+
     def test_returning_layers_keep_their_position_through_a_prediction_change(self):
         moved = {"sound_id": self.sound.pk, "x": 0.2, "y": 0.3}
         self.assertEqual(self.save(tracks=[moved]).status_code, 200)

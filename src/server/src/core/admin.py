@@ -517,6 +517,8 @@ class PlayerAdmin(ModelAdmin):
             raise PermissionDenied
         try:
             edit = LayoutEdit.model_validate_json(request.body)
+            if edit.motion and edit.motion.scope == "program" and not request.user.has_perm("core.change_playerprogram"):
+                return JsonResponse({"error": "You can edit room motion, but not the program default."}, status=403)
             return JsonResponse(apply_layout(player.pk, edit))
         except LayoutConflict as exc:
             return JsonResponse({"error": str(exc)}, status=409)

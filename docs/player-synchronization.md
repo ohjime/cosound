@@ -61,9 +61,35 @@ when an output needs to retain its identity across device name changes.
 
 The v1 room snapshot stores normalized 2D positions keyed by sound ID and
 output ID. The player converts positions to constant-power inverse-distance
-gains separately from its loop clock and mix envelopes. A future path editor
-can supply time-varying positions to the same gain calculation. This
-milestone supports manually applied positions.
+gains separately from its loop clock and mix envelopes.
+
+### Move a playing layer (pilot)
+
+Use `feature/spatial-layer-motion` on the server and native clients and run the
+Django migrations. In **Room map**, select a playing layer and place its marker
+at the start. In **Layer motion**, choose **Sweep once**, pick the end on the
+map (or enter its percentages), and set the duration. Press **Set motion**,
+turn on **Spatial mix**, and **Apply to players**. The layer sweeps once and
+holds at the destination. Applying another sweep replays it.
+
+Save to **Program default** for a reusable path in normalized room coordinates,
+or **This room** for a local override. **Stationary** on the room disables any
+program sweep for that layer; **Use program default** removes the override and
+replays the inherited sweep if there is one. The map marker stays at the
+authored start, not the current audible position. The Player–Program
+relationship has not changed.
+
+To audition, use **Test** to locate two independently addressable outputs,
+place them at opposite sides of the map, and sweep one mono layer between
+them over six seconds. Turn off program effects to hear just the direct path.
+The native renderer uses a shared output timestamp, including for late joins;
+the movement does not restart the source loop or alter the prediction. An
+older native client ignores the motion and uses the static room positions.
+A linked speaker group carrying a common feed does not test independent
+routing. No physical speaker or acoustic synchronization test is implied.
+
+A procedure can later supply the same timed path data as the room editor;
+the pilot ships one straight sweep, not a procedural editor or looping paths.
 
 ## Adjust the reverb
 

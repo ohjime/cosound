@@ -1,6 +1,6 @@
 """Room coordinates to local output gains. All geometry runs off the audio thread."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import dist, hypot, isfinite, sqrt
 
 import numpy as np
@@ -38,9 +38,37 @@ def off_channels(room, instance_id):
 
 
 @dataclass(frozen=True)
+class RoomSweep:
+    start_at: float
+    seconds: float
+    power: np.ndarray
+
+    @classmethod
+    def from_snapshot(cls, node, weights):
+        start, end = np.array(_point(node["start"])), np.array(_point(node["end"]))
+        at, seconds = node["start_at"], node["seconds"]
+        if not all(type(v) in (float, int) and isfinite(v) for v in (at, seconds)) or not 1 <= seconds <= 60:
+            raise ValueError("Invalid room motion timing")
+        # Precompute room-wide gains off the audio thread, then keep local powers.
+        segments = round(seconds * 60)
+        points = start + np.linspace(0, 1, segments + 1)[:, None] * (end - start)
+        return cls(at, seconds, np.square([weights(point) for point in points]))
+
+    def gains(self, server_time, frames, fs):
+        steps = len(self.power) - 1
+        phase = (server_time - self.start_at + np.arange(frames) / fs) * (steps / self.seconds)
+        phase = np.clip(phase, 0, steps)
+        ix = np.minimum(phase.astype(int), steps - 1)
+        frac = (phase - ix).astype(np.float32)[:, None]
+        # Interpolating power, not gain, preserves total power across devices.
+        return np.sqrt((1 - frac) * self.power[ix] + frac * self.power[ix + 1])
+
+
+@dataclass(frozen=True)
 class RoomGains:
     centre: np.ndarray
     tracks: dict[str, np.ndarray]
+    sweeps: dict[str, RoomSweep] = field(default_factory=dict)
 
     @classmethod
     def from_snapshot(cls, room, instance_id, channels):
@@ -76,15 +104,19 @@ class RoomGains:
             }
             return np.array([gains.get(key, 0.0) for key in local_ids], dtype=np.float32)
 
-        return cls(weights((0.5, 0.5)), {
-            str(track["sound_id"]): weights(_point(track)) for track in room["tracks"]
-        })
+        tracks = {str(track["sound_id"]): weights(_point(track)) for track in room["tracks"]}
+        sweeps = {
+            str(track["sound_id"]): RoomSweep.from_snapshot(track["motion"], weights)
+            for track in room["tracks"] if track.get("motion") is not None
+        }
+        return cls(weights((0.5, 0.5)), tracks, sweeps)
 
 
 class RoomPanner:
     """Audio-thread state for smooth room edits and switches to/from local routing."""
 
     def __init__(self, fs, layout):
+        self.fs = fs
         self.channels = layout.channels
         self.fade_samples = max(1, round(fs * 0.08))
         self.blend = 0.0
@@ -93,7 +125,7 @@ class RoomPanner:
         self.subs = layout.lfe_channels
         self.sub_filter = StreamFIR(make_lowpass_fir(110, fs)) if self.subs else None
 
-    def render(self, sources, frames, plan, renderer):
+    def render(self, sources, frames, plan, renderer, *, server_time=None):
         if plan is None and self.blend == 0.0:
             return renderer.render(sources, frames)
 
@@ -110,7 +142,13 @@ class RoomPanner:
             sound_id = source.get("sound_id")
             target = routing.tracks.get(sound_id, routing.centre)
             current = self.last_gains.get(sound_id, target)
-            if np.array_equal(current, target) or frames == 0:
+            sweep = routing.sweeps.get(sound_id)
+            if sweep is not None and frames and server_time is not None:
+                gains = sweep.gains(server_time, frames, self.fs)
+                next_gains[sound_id] = gains[-1].copy()
+            elif sweep is not None and server_time is None:
+                gains = next_gains[sound_id] = current
+            elif np.array_equal(current, target) or frames == 0:
                 gains = target
                 next_gains[sound_id] = target
             else:

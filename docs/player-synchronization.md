@@ -127,7 +127,7 @@ No new port, multicast service, or administrator timing configuration is needed.
 For a playback comparison, update every participating instance: an old client
 cannot participate in the new timing behavior.
 
-The existing REST quota (`PLAYER_API_RATE`, default `120/m`) is shared by all
+The existing REST quota (`PLAYER_API_RATE`, default `200/m`) is shared by all
 receivers using one Player token. Clock probes use WebSocket and do not consume
 it. Size that quota for large installations and fallback polling frequency:
 11 receivers polling every five seconds already make 132 REST requests/minute,

@@ -138,7 +138,7 @@ object with the fallback state-poll interval, and a `chime` descriptor with
 a download URL, stable version, and volume. Metadata
 changes refresh the interface without reloading unchanged audio. Changes to
 the desired audio still require downloading, preparing, and crossfading sounds.
-`PLAYER_API_RATE` defaults to `120/m` across the player API endpoints to allow
+`PLAYER_API_RATE` defaults to `200/m` across the player API endpoints to allow
 event-triggered refreshes; rate limits are keyed by the stable player ID.
 The prediction scheduler uses the algorithm refresh interval on each player's
 assigned Local Post. A vote does not create a new prediction immediately just

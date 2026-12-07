@@ -49,6 +49,7 @@ class PlayerProgramAdminTests(TestCase):
             "location": self.player.location,
             "sleeping": "on",
             "state_refresh_interval_seconds": 30,
+            "mix_transition_seconds": self.player.mix_transition_seconds,
             **overrides,
         }
 
@@ -149,6 +150,7 @@ class PlayerProgramAdminTests(TestCase):
             reverse("admin:core_player_change", args=[self.player.pk])
         )
 
+        self.assertContains(response, 'id="id_mix_transition_seconds"')
         self.assertContains(response, 'id="id_program"')
         self.assertContains(
             response,
@@ -156,6 +158,20 @@ class PlayerProgramAdminTests(TestCase):
         )
         self.assertContains(response, "writing and sound collection")
         self.assertNotContains(response, 'id="id_sounds"')
+
+    def test_player_editor_sets_fade_for_next_mix_and_validates_range(self):
+        url = reverse("admin:core_player_change", args=[self.player.pk])
+        data = self.player_fields(program=self.player.program_id, mix_transition_seconds="12.5")
+        timeline = self.player.playback_sync
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.player.refresh_from_db()
+        self.assertEqual(self.player.mix_transition_seconds, 12.5)
+        self.assertEqual(self.player.playback_sync, timeline)
+        for invalid in ("-1", "61"):
+            response = self.client.post(url, {**data, "mix_transition_seconds": invalid})
+            self.assertIn("mix_transition_seconds", response.context["adminform"].form.errors)
+        self.player.refresh_from_db()
+        self.assertEqual(self.player.mix_transition_seconds, 12.5)
 
     def test_player_add_can_omit_the_post_and_receive_an_editable_program(self):
         response = self.client.post(

@@ -369,6 +369,7 @@ class PlayerAdminAwakenTests(TestCase):
                 "name": self.player.name,
                 "manager": self.manager.pk,
                 "post": self.player.program_id,
+                "mix_transition_seconds": self.player.mix_transition_seconds,
                 "state_refresh_interval_seconds": (
                     self.player.state_refresh_interval_seconds
                 ),

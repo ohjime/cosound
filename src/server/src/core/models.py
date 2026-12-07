@@ -38,7 +38,7 @@ MIN_ALGORITHM_REFRESH_SECONDS = 5
 MIN_PLAYER_STATE_REFRESH_SECONDS = 5
 MAX_ALGORITHM_LAYERS = 5
 PLAYBACK_SYNC_LEAD_SECONDS = 2.0
-PLAYBACK_SYNC_FADE_SECONDS = 8.0
+DEFAULT_MIX_TRANSITION_SECONDS = 8.0
 
 
 def chime_upload_path(instance, filename):
@@ -547,6 +547,13 @@ class Player(DjangoDB.Model):
     )
     playing: Prediction = SchemaField(default=Prediction)
     playback_sync = DjangoDB.JSONField(default=dict, editable=False)
+    mix_transition_seconds = DjangoDB.FloatField(
+        default=DEFAULT_MIX_TRANSITION_SECONDS,
+        db_default=DEFAULT_MIX_TRANSITION_SECONDS,
+        validators=[MinValueValidator(0), MaxValueValidator(60)],
+        verbose_name="mix transition duration (seconds)",
+        help_text="How long this room fades to its next mix. Set 0 for an instant change, or up to 60 seconds.",
+    )
     sleeping = DjangoDB.BooleanField(default=True)
     activated_at = DjangoDB.DateTimeField(blank=True, null=True)
     manager = DjangoDB.ForeignKey(Manager, on_delete=DjangoDB.CASCADE)
@@ -580,6 +587,10 @@ class Player(DjangoDB.Model):
                 condition=DjangoDB.Q(state_refresh_interval_seconds__gte=5),
                 name="player_state_refresh_at_least_5",
             ),
+            DjangoDB.CheckConstraint(
+                condition=DjangoDB.Q(mix_transition_seconds__gte=0, mix_transition_seconds__lte=60),
+                name="player_mix_transition_0_to_60",
+            ),
         ]
 
     def __str__(self):
@@ -605,7 +616,7 @@ class Player(DjangoDB.Model):
         with transaction.atomic(using=using):
             previous = (
                 type(self).objects.using(using).select_for_update()
-                .only("playing", "program_id", "playback_sync")
+                .only("playing", "program_id", "playback_sync", "mix_transition_seconds")
                 .filter(pk=self.pk).first()
                 if self.pk else None
             )
@@ -640,9 +651,9 @@ class Player(DjangoDB.Model):
                 layer["sound_id"]: layer["gain"]
                 for layer in prior.get("previous_layers", [])
             }
-            fraction = min(1.0, max(0.0, (
-                effective_at - prior["effective_at"]
-            ) / prior["fade_seconds"]))
+            elapsed = effective_at - prior["effective_at"]
+            duration = prior["fade_seconds"]
+            fraction = min(1.0, max(0.0, elapsed / duration)) if duration else float(elapsed >= 0)
             for sound_id in sorted(starts.keys() | before.keys()):
                 start = starts.get(sound_id, 0.0)
                 gain = start + (before.get(sound_id, 0.0) - start) * fraction
@@ -653,7 +664,11 @@ class Player(DjangoDB.Model):
             "revision": str(uuid.uuid4()),
             "epoch": prior.get("epoch", effective_at),
             "effective_at": effective_at,
-            "fade_seconds": PLAYBACK_SYNC_FADE_SECONDS,
+            "fade_seconds": (
+                previous.mix_transition_seconds
+                if previous is not None and update_fields is not None and "mix_transition_seconds" not in update_fields
+                else self.mix_transition_seconds
+            ),
             "previous_layers": previous_layers,
         }
         return True

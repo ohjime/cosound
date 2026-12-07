@@ -400,6 +400,7 @@ class PlayerAdmin(ModelAdmin):
                     "program",
                     "program_edit_link",
                     "program_effects_enabled",
+                    "mix_transition_seconds",
                     "playing_display",
                 ],
             },

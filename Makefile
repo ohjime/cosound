@@ -167,3 +167,8 @@ docker-deploy:
 	$(DC) build web
 	$(DC) up -d
 	docker image prune -f
+
+.PHONY: sync-stress
+# Isolated loopback benchmark; never starts or restarts the live player or web stack.
+sync-stress:
+	@bash test/sync_stress/run.sh $(BENCH_ARGS)

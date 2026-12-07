@@ -1,0 +1,286 @@
+"""Drive real loopback CoSound APIs, without downloading or rendering media."""
+import argparse
+import asyncio
+from collections import Counter, defaultdict
+from statistics import mean
+import json
+import math
+from pathlib import Path
+import random
+import time
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+from uuid import UUID
+
+import django
+from websockets.asyncio.client import connect
+
+now = time.monotonic
+
+
+def pct(values, fraction=0.95):
+    return round(sorted(values)[math.ceil(len(values)*fraction)-1], 3) if values else None
+
+
+class Metrics:
+    def __init__(self, cgroups):
+        self.live = False
+        self.status = defaultdict(Counter)
+        self.latency = defaultdict(list)
+        self.sizes = defaultdict(list)
+        self.resources = defaultdict(list)
+        self.cgroups = dict(zip(("web", "db", "redis"), (Path("/sys/fs/cgroup") / p.lstrip("/") for p in cgroups)))
+        self.pushes = []
+        self.connected = set()
+        self.revisions = defaultdict(dict)
+
+    def event(self, category, status, started, size=0):
+        if self.live:
+            self.status[category][str(status)] += 1
+            if status in (200, "ok"):
+                self.latency[category].append((now() - started)*1000)
+                if size:
+                    self.sizes[category].append(size)
+
+    def sample(self):
+        for name, path in self.cgroups.items():
+            cpu = dict(s.split() for s in (path/"cpu.stat").read_text().splitlines())
+            self.resources[name].append((now(), int(cpu["usage_usec"]), int((path/"memory.current").read_text()),
+                                         int(cpu.get("nr_throttled", 0))))
+
+    def report(self):
+        units = {}
+        for name, points in self.resources.items():
+            a, b = points[0], points[-1]
+            intervals = [(y[1]-x[1])/(y[0]-x[0])/10000 for x, y in zip(points, points[1:])]
+            units[name] = {
+                "avg_cpu_pct_one_core": round((b[1]-a[1])/(b[0]-a[0])/10000, 2),
+                "p95_cpu_pct_one_core": pct(intervals),
+                "peak_sampled_mib": round(max(p[2] for p in points)/2**20, 2),
+                "cpu_throttled_periods": b[3]-a[3],
+            }
+        return {"counts": dict(self.status), "p95_ms": {k:pct(v) for k,v in self.latency.items()},
+                "mean_response_bytes": {k:round(mean(v)) for k,v in self.sizes.items()},
+                "resources": units, "updates": self.pushes,
+                "connected_at_end": len(self.connected)}
+
+
+def http(port, token, endpoint, body=None):
+    headers = {"X-API-Key": token}
+    data = None
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(body).encode()
+    req = Request(f"http://127.0.0.1:{port}/api/{endpoint}", data=data, headers=headers)
+    try:
+        with urlopen(req, timeout=6) as res:
+            raw = res.read()
+            return res.status, raw
+    except HTTPError as exc:
+        exc.close()
+        return exc.code, b""
+    except (OSError, TimeoutError):
+        return "transport_error", b""
+
+
+async def receiver(args, room, i, metrics, initial_delay, has_spatial, mode):
+    await asyncio.sleep(initial_delay)
+    pk, token = room
+    refresh = asyncio.Event()
+    presence = {"instance_id": str(UUID(int=i+1)), "name": f"Receiver {i+1}", "channels": [0, 1]}
+
+    async def request(category, endpoint, payload=None):
+        start = now()
+        status, data = await asyncio.to_thread(http, args.port, token, endpoint, payload)
+        metrics.event(category, status, start, len(data))
+        return status, data
+
+    async def states():
+        while True:
+            await refresh.wait()
+            refresh.clear()
+            status, data = await request("state", "player")
+            if status == 200:
+                rev = json.loads(data)["playback_sync"]["revision"]
+                metrics.revisions[rev].setdefault(i, time.time())
+
+    async def poll():
+        while True:
+            await asyncio.sleep(5 if mode == "poll5" else 30)
+            refresh.set()
+
+    async def announce():
+        if not has_spatial:
+            return
+        while True:
+            await request("presence", "spatial/presence", presence)
+            await asyncio.sleep(25)
+
+    async def socket_loop():
+        if mode in ("poll5", "poll30"):
+            return
+        while True:
+            try:
+                started = now()
+                async with connect(f"ws://127.0.0.1:{args.port}/ws/player/",
+                                   additional_headers={"X-API-Key":token},
+                                   ping_interval=20, open_timeout=10, close_timeout=1) as ws:
+                    ready = json.loads(await asyncio.wait_for(ws.recv(), 10))
+                    if ready["type"] != "player.ready":
+                        raise RuntimeError("player.ready missing")
+                    metrics.event("socket_ready", "ok", started)
+                    metrics.connected.add(i)
+                    refresh.set()
+                    seq = 0
+                    good = 0
+                    next_ping = now()
+                    pending = {}
+                    while True:
+                        if now() >= next_ping:
+                            sent = now()
+                            pending = {k:t for k,t in pending.items() if sent-t < 5}
+                            seq += 1
+                            pending[seq] = sent
+                            await ws.send(json.dumps({"type":"player.time_ping", "schema_version":1,
+                                                      "id":seq, "client_send":sent}))
+                            next_ping = sent + (0.15 if seq < 8 else 2)
+                        try:
+                            packet = json.loads(await asyncio.wait_for(ws.recv(), max(0, next_ping-now())))
+                        except TimeoutError:
+                            continue
+                        if packet["type"] == "player.time_pong" and packet["id"] in pending:
+                            sent = pending.pop(packet["id"])
+                            metrics.event("clock_rtt", "ok", sent, len(json.dumps(packet)))
+                            metrics.event("clock_server_processing", "ok",
+                                          now()-(packet["server_send"]-packet["server_receive"]))
+                            good += 1
+                            if good == 3:
+                                refresh.set()
+                        elif packet["type"] == "player.changed":
+                            refresh.set()
+            except Exception as error:
+                if type(error).__name__ not in {"ConnectionClosedOK"}:
+                    metrics.event("socket", type(error).__name__, started)
+                metrics.connected.discard(i)
+                await asyncio.sleep(1)
+
+    # Startup manifest and initial state; periodic fetches use the cached manifest.
+    await request("manifest", "manifest")
+    refresh.set()
+    tasks = [asyncio.create_task(f()) for f in (states, poll, announce, socket_loop)]
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        metrics.connected.discard(i)
+
+
+async def stages(args):
+    from fixtures import seed, configure, change_mix, HAS_SPATIAL
+    rooms, sounds = await asyncio.to_thread(seed)
+    # players, tracks, rooms, scenario, measured seconds. Model the real 30 s / 25 s cadence.
+    sweep = [(0,4,1,"live"), *[(n,4,1,"live") for n in (1,2,3,4,5,6,7,10,20,40,60,80,100)],
+             *[(n,t,r,"live") for n in (2,3,4) for r in (1,2) for t in (8,16)],
+             (40,8,2,"live"), (100,4,2,"live"), (100,4,4,"live"), (100,16,1,"live"), (100,16,4,"live"),
+             (20,4,1,"poll5"), (60,4,1,"poll5"), (100,4,1,"poll5"), (100,4,4,"poll5")]
+    if args.quick:
+        sweep = [(0,4,1,"live"), (2,4,1,"live"), (4,8,2,"live"), (20,4,1,"poll5")]
+    if args.case:
+        sweep = [(int(n), int(t), int(r), mode) for n,t,r,mode in (c.split(",") for c in args.case)]
+    rng = random.Random(20261207)
+    for n, tracks, room_count, mode in sweep:
+        selected = rooms[:room_count]
+        await asyncio.to_thread(configure, selected, sounds, tracks, HAS_SPATIAL)
+        # Pre-register the already deployed outputs. Cold registration is measured separately.
+        for i in range(n):
+            if HAS_SPATIAL:
+                _, token = selected[i % room_count]
+                status, _ = await asyncio.to_thread(http, args.port, token, "spatial/presence",
+                                    {"instance_id": str(UUID(int=i+1)), "name": f"Receiver {i+1}",
+                                     "channels": [0,1]})
+                if status != 200:
+                    raise RuntimeError(f"fixture presence failed: HTTP {status}")
+        from fixtures import cache
+        await asyncio.to_thread(cache.clear)
+        data = Metrics(args.cgroups)
+        startup = Metrics(args.cgroups)
+        # Record startup separately by sharing the counters until the steady window.
+        data.live = True
+        spread = args.spread if args.spread is not None else min(10, args.warmup/2)
+        offsets = [rng.uniform(0, spread) for _ in range(n)]
+        tasks = [asyncio.create_task(receiver(args, selected[i % room_count], i, data, offsets[i], HAS_SPATIAL, mode))
+                 for i in range(n)]
+        try:
+            await asyncio.sleep(args.warmup)
+            startup.status, startup.latency = data.status, data.latency
+            data.status, data.latency, data.sizes = defaultdict(Counter), defaultdict(list), defaultdict(list)
+            duration = (args.seconds or (70 if n==100 else 34)) if not args.quick else 8
+            print(f"Measuring {n} receivers / {tracks} tracks / {room_count} room(s) / {mode} ({duration}s)", flush=True)
+            deadline = now()+duration
+            next_change = now()+duration*0.45
+            changed = n == 0
+            revisions = {}
+            published = 0
+            data.sample()
+            while now() < deadline:
+                if not changed and now() >= next_change:
+                    # Publish a real timeline change; no prediction or voting computation.
+                    published, revisions = await asyncio.to_thread(change_mix, selected, 0.5)
+                    changed = True
+                await asyncio.sleep(min(1, max(0, deadline-now())))
+                data.sample()
+            seen = [(stamp-published)*1000 for rev in revisions.values()
+                    for stamp in data.revisions[rev].values()]
+            data.pushes.append({"received":len(seen), "expected":n, "p95_refresh_ms":pct(seen),
+                                "before_2s_lead":sum(0 <= v < 2000 for v in seen)})
+            row = {"receivers":n, "tracks":tracks, "rooms":room_count, "mode":mode,
+                   "spatial_payload":HAS_SPATIAL, "duration_s":duration,
+                   "startup_counts":dict(startup.status), **data.report()}
+            with (Path(args.out)/"results.jsonl").open("a") as file:
+                file.write(json.dumps(row)+"\n")
+            print(json.dumps(row), flush=True)
+        except FileNotFoundError as error:
+            failure = {"receivers": n, "tracks": tracks, "rooms": room_count, "mode": mode,
+                       "started_seconds": args.warmup, "error": str(error),
+                       "measured_counts": dict(data.status)}
+            with (Path(args.out)/"failure.json").open("w") as file:
+                json.dump(failure,file,indent=2)
+            raise RuntimeError("A measured service exited; see failure.json and service logs") from error
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        await asyncio.sleep(1)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--port", type=int, required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--cgroups", nargs=3, required=True)
+    p.add_argument("--quick", action="store_true")
+    p.add_argument("--case", action="append", help="receivers,tracks,rooms,live|poll5|poll30, repeatable")
+    p.add_argument("--seconds", type=int)
+    p.add_argument("--warmup", type=int, default=14)
+    p.add_argument("--spread", type=float, help="stagger receiver starts across this many seconds")
+    args = p.parse_args()
+    if not 1 <= args.port <= 65535 or not 2 <= args.warmup <= 120 or args.seconds is not None and not 4 <= args.seconds <= 300:
+        p.error("port, warmup or measurement duration outside allowed bound")
+    if args.spread is not None and not 0 <= args.spread < args.warmup:
+        p.error("spread must be >= 0 and shorter than warmup")
+    for case in args.case or []:
+        try:
+            n,t,r,mode = case.split(",")
+            assert 0 <= int(n) <= 100 and 1 <= int(t) <= 32 and 1 <= int(r) <= 4 and mode in ("live","poll5","poll30")
+        except (ValueError, AssertionError):
+            p.error(f"invalid --case: {case}")
+    from django.conf import settings
+    from urllib.parse import urlsplit
+    import os
+    database = settings.DATABASES["default"]
+    assert database["HOST"] == "127.0.0.1" and database["NAME"] == database["USER"] == "sync_bench"
+    assert settings.ALLOWED_HOSTS == ["127.0.0.1"] and urlsplit(os.environ["REDIS_URL"]).hostname == "127.0.0.1"
+    django.setup()
+    asyncio.run(stages(args))

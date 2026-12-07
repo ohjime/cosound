@@ -419,6 +419,8 @@ if __name__ == "__main__":
     p.add_argument("--port", type=int, required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--cgroups", nargs=3, required=True)
+    p.add_argument("--initial-http-only", action="store_true",
+                   help="Measure one manifest request per receiver, with no timeout, retry or later traffic")
     p.add_argument("--quick", action="store_true")
     p.add_argument("--case", action="append", help="receivers,tracks,rooms,live|poll5|poll30, repeatable")
     p.add_argument("--seconds", type=int)
@@ -451,4 +453,13 @@ if __name__ == "__main__":
     assert database["HOST"] == "127.0.0.1" and database["NAME"] == database["USER"] == "sync_bench"
     assert settings.ALLOWED_HOSTS == ["127.0.0.1"] and urlsplit(os.environ["REDIS_URL"]).hostname == "127.0.0.1"
     django.setup()
-    asyncio.run(stages(args))
+    if args.initial_http_only:
+        if not args.case or len(args.case) != 1 or args.join_spacing_ms or args.quick:
+            p.error("--initial-http-only requires a single --case without timed admission or --quick")
+        receiver_count, _, room_count, _ = args.case[0].split(",")
+        if not int(receiver_count):
+            p.error("--initial-http-only needs at least one receiver")
+        from initial_requests import run
+        run(args, int(receiver_count), int(room_count))
+    else:
+        asyncio.run(stages(args))

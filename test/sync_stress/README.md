@@ -81,6 +81,15 @@ client timeout) before starting the next. A failed receiver exits startup.
 Results include one interval per completed request and success counts per room.
 This measures client-side admission; a timed-out server handler may still be running.
 
+To isolate the first HTTP call, run one case with `--initial-http-only`,
+for example `--case 100,4,10,live --initial-http-only --serial-startup`.
+Each receiver issues exactly one manifest GET. The client waits for the full
+response with no deadline and makes no retries. A server error or closed
+connection ends that attempt. The run waits for every attempt to finish.
+`initial-requests.csv` records each receiver's player, send time, elapsed
+milliseconds, HTTP status and error. Queue wait is excluded. Omitting
+`--serial-startup` permits concurrent initial requests.
+
 The earlier rate-paced experiment is available separately.
 Set `--join-spacing-ms 250` to have Redis assign room-specific startup slots
 250 ms apart, in the order Redis processes arrivals. The harness waits for

@@ -100,3 +100,15 @@ within two seconds. With 250 ms between startup slots, the final slot was
 9.748 seconds out and all 40 post-change state requests received HTTP 429.
 The synthetic clients continued connecting even after a manifest HTTP error.
 This single pair of runs measures this pacing policy on the local stack.
+
+A local 300-receiver run used 90 seconds of warm-up and 60 seconds of
+measurement with the same four-track room, seed and jitter. Simultaneous
+startup exhausted the 640 MiB web limit in 25 seconds, before publication.
+With 250 ms startup slots, all 300 WebSockets were connected at publication
+and remained connected at the end. The last slot waited 74.7 seconds. Of 300
+receivers, 152 fetched the new revision before the window ended and zero
+fetched it within two seconds. During startup 61 manifest requests succeeded
+and 239 were throttled. Simulated clients continue after manifest errors.
+The first queued attempt exhausted the generator's Redis connection pool and
+was discarded. The completed run used eight pooled connections, with other
+arrivals waiting to reserve their slots.

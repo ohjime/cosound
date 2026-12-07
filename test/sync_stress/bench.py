@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 
 import django
 from django.conf import settings
-from redis.asyncio import Redis
+from redis.asyncio import BlockingConnectionPool, Redis
 from websockets.asyncio.client import connect
 
 now = time.monotonic
@@ -234,7 +234,10 @@ async def stages(args):
         data.live = True
         spread = args.spread if args.spread is not None else min(10, args.warmup/2)
         offsets = [rng.uniform(0, spread) for _ in range(n)]
-        queue = Redis.from_url(settings.REDIS_URL) if args.join_spacing_ms else None
+        queue = None
+        if args.join_spacing_ms:
+            pool = BlockingConnectionPool.from_url(settings.REDIS_URL, max_connections=8, timeout=10)
+            queue = Redis.from_pool(pool)
         case_id = uuid4().hex
         tasks = [asyncio.create_task(receiver(args, selected[i % room_count], i, data, offsets[i],
                                               HAS_SPATIAL, mode, queue, case_id))
@@ -243,16 +246,23 @@ async def stages(args):
             await asyncio.sleep(args.warmup)
             startup.status, startup.latency = data.status, data.latency
             data.status, data.latency, data.sizes = defaultdict(Counter), defaultdict(list), defaultdict(list)
+            if args.join_spacing_ms or args.notification_jitter_ms:
+                (Path(args.out) / "startup.json").write_text(json.dumps({
+                    "connected_after_warmup": len(data.connected), "startup_counts": dict(startup.status),
+                    "receivers_with_slots": len(data.join_waits) if queue is not None else None,
+                }) + "\n")
             duration = (args.seconds or (70 if n==100 else 34)) if not args.quick else 8
             print(f"Measuring {n} receivers / {tracks} tracks / {room_count} room(s) / {mode} ({duration}s)", flush=True)
             deadline = now()+duration
             next_change = now()+duration*0.45
+            connected_before_change = 0
             changed = n == 0
             revisions = {}
             published = 0
             data.sample()
             while now() < deadline:
                 if not changed and now() >= next_change:
+                    connected_before_change = len(data.connected)
                     # Publish a real timeline change; no prediction or voting computation.
                     published, revisions = await asyncio.to_thread(change_mix, selected, 0.5)
                     changed = True
@@ -271,6 +281,7 @@ async def stages(args):
             if args.join_spacing_ms or args.notification_jitter_ms:
                 row["experiment"] = {
                     "join_spacing_ms": args.join_spacing_ms,
+                    "connected_before_change": connected_before_change,
                     "admitted": len(data.join_waits) if queue is not None else None,
                     "max_assigned_wait_ms": max(data.join_waits, default=0),
                     "notification_jitter_ms": args.notification_jitter_ms,
@@ -280,7 +291,8 @@ async def stages(args):
                 file.write(json.dumps(row)+"\n")
             print(json.dumps(row), flush=True)
         except FileNotFoundError as error:
-            failure = {"receivers": n, "tracks": tracks, "rooms": room_count, "mode": mode,
+            failure = {"startup_counts": dict(startup.status), "admissions_completed": len(data.join_waits),
+                       "receivers": n, "tracks": tracks, "rooms": room_count, "mode": mode,
                        "started_seconds": args.warmup, "error": str(error),
                        "measured_counts": dict(data.status)}
             with (Path(args.out)/"failure.json").open("w") as file:
@@ -318,7 +330,7 @@ if __name__ == "__main__":
     for case in args.case or []:
         try:
             n,t,r,mode = case.split(",")
-            assert 0 <= int(n) <= 100 and 1 <= int(t) <= 32 and 1 <= int(r) <= 4 and mode in ("live","poll5","poll30")
+            assert 0 <= int(n) <= 300 and 1 <= int(t) <= 32 and 1 <= int(r) <= 4 and mode in ("live","poll5","poll30")
         except (ValueError, AssertionError):
             p.error(f"invalid --case: {case}")
     from urllib.parse import urlsplit

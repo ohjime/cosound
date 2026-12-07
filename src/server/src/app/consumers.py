@@ -15,7 +15,7 @@ from django.http.request import split_domain_port, validate_host
 from redis.exceptions import RedisError
 
 from core.models import Player
-from core.player_events import player_group_name
+from core.player_events import mix_credential_tag, player_group_name
 
 logger = logging.getLogger(__name__)
 SUBSCRIPTION_REFRESH_SECONDS = 60
@@ -87,6 +87,7 @@ class PlayerConsumer(AsyncJsonWebsocketConsumer):
         if self.player_id is None:
             await self.close(code=4401)
             return
+        self.credential_tag = mix_credential_tag(self.player_id, self.token)
         self.group_name = player_group_name(self.player_id)
         try:
             await self._subscribe()
@@ -125,7 +126,19 @@ class PlayerConsumer(AsyncJsonWebsocketConsumer):
             await self.close(code=1013)
 
     async def player_changed(self, event):
-        if not await self._authorized():
+        if self.close_sent or self.disconnected:
+            return
+        tag = event.get("credential_tag")
+        if tag is not None:
+            if event.get("player_id") != self.player_id:
+                return
+            if tag != self.credential_tag:
+                # This may be a stale event on a newly authorized socket. Only
+                # close if the socket's own credential is actually obsolete.
+                await self._authorized()
+                return
+        elif not await self._authorized():
+            # Invalidations (including token rotation/deletion) and older publishers.
             return
         if self.accepts_mix and event.get("player_id") == self.player_id and "mix_wire" in event:
             # Built once by the trusted room publisher from public playback fields.
@@ -134,8 +147,9 @@ class PlayerConsumer(AsyncJsonWebsocketConsumer):
             await self.send_json({"type": "player.changed", "schema_version": 1})
 
     async def receive(self, text_data=None, bytes_data=None, **kwargs):
-        # Capture receipt before parsing/authentication. The client subtracts
-        # this processing interval from its round trip, including any DB wait.
+        # Timestamp before parsing so clock samples exclude server processing.
+        if self.close_sent or self.disconnected:
+            return
         received_at = time.time()
         if bytes_data is not None or not text_data or len(text_data) > 512:
             await self.close(code=1008)
@@ -165,12 +179,11 @@ class PlayerConsumer(AsyncJsonWebsocketConsumer):
             await self.close(code=1008)
             return
         self.clock_probes.append(now)
-        if await self._authorized():
-            await self.send_json({
-                "type": "player.time_pong", "schema_version": 1,
-                "id": probe["id"], "client_send": probe["client_send"],
-                "server_receive": received_at, "server_send": time.time(),
-            })
+        await self.send_json({
+            "type": "player.time_pong", "schema_version": 1,
+            "id": probe["id"], "client_send": probe["client_send"],
+            "server_receive": received_at, "server_send": time.time(),
+        })
 
     async def player_vote_received(self, event):
         vote_id = event.get("vote_id")

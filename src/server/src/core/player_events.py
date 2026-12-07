@@ -17,6 +17,7 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.conf import settings
 from django.db import transaction
+from django.utils.crypto import salted_hmac
 
 logger = logging.getLogger(__name__)
 VOTE_SYNC_LEAD_SECONDS = 0.5
@@ -24,6 +25,11 @@ VOTE_SYNC_LEAD_SECONDS = 0.5
 
 def player_group_name(player_id):
     return f"player.{player_id}"
+
+
+def mix_credential_tag(player_id, token):
+    """Bind an internal mix event to the credential that owned this snapshot."""
+    return salted_hmac("cosound.player.mix", f"{player_id}:{token}", algorithm="sha256").hexdigest()
 
 
 async def _send_player_changes(player_ids, event=None):
@@ -74,6 +80,7 @@ def publish_current_mix(player_id, using, refresh_metadata=False):
             return publish_player_changes([player_id])
         async_to_sync(_send_player_changes)([player_id], {
             "type": "player.changed", "schema_version": 1, "player_id": player_id, "mix_wire": wire,
+            "credential_tag": mix_credential_tag(player_id, player.token),
         })
     except Exception:
         logger.warning("Could not publish room mix; sending invalidation", exc_info=True)

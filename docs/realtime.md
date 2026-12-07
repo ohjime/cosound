@@ -110,9 +110,11 @@ and WhiteNoise static files.
 Connect to `/ws/player/` with the existing player token in the `X-API-Key`
 request header. Do not put the token in a URL. The server selects the player
 group from the authenticated token; clients cannot subscribe to another
-player's ID. Authentication is checked at connection time, before delivering a
-change notification, and during 60-second connection maintenance so revoked
-tokens and deleted players lose access even while idle.
+player's ID. The server authenticates once on connection and replies to clock probes on
+that socket. Each full mix carries an internal credential tag derived from the
+committed player snapshot. A socket checks the tag in memory before delivery.
+Token rotation, deletion, untagged notifications and periodic 60-second
+maintenance still trigger credential checks. The tag stays inside the server.
 
 After subscription, the server sends:
 

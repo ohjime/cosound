@@ -8,7 +8,7 @@ from django.db.models.signals import post_save
 from django.test import SimpleTestCase, TestCase, override_settings
 
 from core.models import Artist, Manager, Player, Prediction, Sound, User
-from core.player_events import notify_players_changed, publish_player_changes, publish_player_vote
+from core.player_events import mix_credential_tag, notify_players_changed, publish_player_changes, publish_player_vote
 
 
 class PlayerPublisherTests(SimpleTestCase):
@@ -181,6 +181,9 @@ class PlayerChangeSignalTests(TestCase):
         send.assert_awaited_once()
         group, event = send.await_args.args
         self.assertEqual(group, f"player.{self.playing_player.pk}")
+        tag = mix_credential_tag(self.playing_player.pk, self.playing_player.token)
+        self.assertEqual(event["credential_tag"], tag)
+        self.assertNotIn(tag, event["mix_wire"])
         mix = json.loads(event["mix_wire"])["mix"]
         self.assertEqual(mix["layers"][0]["gain"], 0.4)
         self.assertEqual(mix["playback_sync"], self.playing_player.playback_sync)

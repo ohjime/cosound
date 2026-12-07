@@ -200,30 +200,27 @@ class ManifestRefreshTests(unittest.TestCase):
 
     def test_state_refresh_interval_defaults_to_thirty_seconds(self):
         app = tui.CosoundPlayerApp("player-key", {}, FakePlayer())
-        meter_timer = Mock()
-        state_refresh_timer = Mock()
-
         self.assertEqual(app._state_refresh_interval_seconds, 30)
         self.assertIsNone(app._state_refresh_timer)
 
         with (
             patch.object(app, "_show_volume"),
-            patch.object(
-                app,
-                "set_interval",
-                side_effect=[meter_timer, state_refresh_timer],
-            ) as set_interval,
+            patch.object(app, "set_interval") as repeating,
+            patch.object(app, "set_timer") as first,
+            patch.object(tui.random, "uniform", return_value=21) as choose_delay,
             patch.object(app, "refresh_cosound") as refresh,
             patch.object(app, "_watch_live_updates"),
         ):
             app.on_mount()
-
-        self.assertEqual(set_interval.call_args_list[0].args[0], tui.METER_INTERVAL)
-        self.assertEqual(
-            set_interval.call_args_list[1],
-            call(tui.REFRESH_INTERVAL, refresh),
-        )
-        self.assertIs(app._state_refresh_timer, state_refresh_timer)
+            refresh.assert_called_once_with()
+            choose_delay.assert_called_once_with(15, 45)
+            self.assertEqual(first.call_args.args[0], 21)
+            self.assertIs(app._state_refresh_timer, first.return_value)
+            repeating.assert_called_once_with(tui.METER_INTERVAL, app._update_meters)
+            first.call_args.args[1]()
+            repeating.assert_called_with(30, refresh)
+            self.assertIs(app._state_refresh_timer, repeating.return_value)
+            self.assertEqual(refresh.call_count, 2)
 
     def test_missing_or_malformed_state_refresh_interval_preserves_current_timer(self):
         app = tui.CosoundPlayerApp("player-key", {}, FakePlayer())
@@ -241,7 +238,7 @@ class ManifestRefreshTests(unittest.TestCase):
             {"runtime": {"state_refresh_interval_seconds": "30"}},
         )
 
-        with patch.object(app, "set_interval") as set_interval:
+        with patch.object(app, "set_timer") as set_timer:
             for info in malformed_snapshots:
                 with self.subTest(info=info):
                     app._sync_state_refresh_interval(info)
@@ -249,21 +246,21 @@ class ManifestRefreshTests(unittest.TestCase):
         self.assertEqual(app._state_refresh_interval_seconds, 45)
         self.assertIs(app._state_refresh_timer, current_timer)
         current_timer.stop.assert_not_called()
-        set_interval.assert_not_called()
+        set_timer.assert_not_called()
 
     def test_unchanged_state_refresh_interval_keeps_existing_timer(self):
         app = tui.CosoundPlayerApp("player-key", {}, FakePlayer())
         current_timer = Mock()
         app._state_refresh_timer = current_timer
 
-        with patch.object(app, "set_interval") as set_interval:
+        with patch.object(app, "set_timer") as set_timer:
             app._sync_state_refresh_interval(
                 {"runtime": {"state_refresh_interval_seconds": 30}}
             )
 
         self.assertIs(app._state_refresh_timer, current_timer)
         current_timer.stop.assert_not_called()
-        set_interval.assert_not_called()
+        set_timer.assert_not_called()
 
     def test_valid_runtime_interval_replaces_the_existing_timer(self):
         app = tui.CosoundPlayerApp("player-key", {}, FakePlayer())
@@ -277,15 +274,34 @@ class ManifestRefreshTests(unittest.TestCase):
             "runtime": {"state_refresh_interval_seconds": 15},
         }
 
-        with patch.object(
-            app, "set_interval", return_value=new_timer
-        ) as set_interval:
+        with (
+            patch.object(app, "set_timer", return_value=new_timer),
+            patch.object(tui.random, "uniform", return_value=12) as choose_delay,
+        ):
             app._sync_state_refresh_interval(info)
+            choose_delay.assert_called_once_with(7.5, 22.5)
 
         self.assertEqual(app._state_refresh_interval_seconds, 15)
         old_timer.stop.assert_called_once_with()
-        set_interval.assert_called_once_with(15, app.refresh_cosound)
         self.assertIs(app._state_refresh_timer, new_timer)
+
+    def test_replaced_first_poll_cannot_override_updated_schedule(self):
+        app = tui.CosoundPlayerApp("player-key", {}, FakePlayer())
+        with (
+            patch.object(app, "set_timer", side_effect=[Mock(), Mock()]) as timer,
+            patch.object(app, "set_interval") as repeating,
+            patch.object(app, "refresh_cosound") as refresh,
+            patch.object(tui.random, "uniform", return_value=5) as choose_delay,
+        ):
+            app._schedule_state_poll(30)
+            stale_callback = timer.call_args.args[1]
+            app._sync_state_refresh_interval({"runtime": {"state_refresh_interval_seconds": 5}})
+            choose_delay.assert_called_with(5, 7.5)
+            stale_callback()
+            refresh.assert_not_called()
+            repeating.assert_not_called()
+            timer.call_args.args[1]()
+            repeating.assert_called_once_with(5, refresh)
 
     def test_runtime_interval_updates_even_when_layer_preparation_fails(self):
         app = tui.CosoundPlayerApp("player-key", {}, FakePlayer())
@@ -302,7 +318,7 @@ class ManifestRefreshTests(unittest.TestCase):
             patch.object(
                 tui, "get_latest_manifest", side_effect=OSError("offline")
             ),
-            patch.object(app, "set_interval", return_value=new_timer),
+            patch.object(app, "set_timer", return_value=new_timer),
             patch.object(
                 app,
                 "call_from_thread",

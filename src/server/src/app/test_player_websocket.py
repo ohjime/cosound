@@ -1,5 +1,6 @@
 import asyncio
 import json
+import json
 from contextlib import asynccontextmanager
 from unittest.mock import patch
 
@@ -12,7 +13,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from app.api import PlayerRateThrottle, get_player
 from config.asgi import application
 from core.models import Manager, Player, Prediction, Sound, User
-from core.player_events import player_group_name
+from core.player_events import mix_credential_tag, player_group_name
 
 
 @asynccontextmanager
@@ -79,6 +80,47 @@ class PlayerSocketTests(TransactionTestCase):
             message = await socket.receive_output()
             self.assertJSONEqual(message["text"], {"type": "player.changed", "schema_version": 1})
         self.assertFalse(layer.groups.get(player_group_name(self.player.pk)))
+
+    async def test_mix_capable_and_legacy_receivers_share_the_room(self):
+        group = player_group_name(self.player.pk)
+        wire = json.dumps({"type": "player.changed", "schema_version": 1, "mix": {"layers": []}})
+        event = {"type": "player.changed", "player_id": self.player.pk, "mix_wire": wire}
+        capability = [(b"x-cosound-mix-version", b"1")]
+        async with (socket_connection(self.player.token, extra_headers=capability) as direct,
+                    socket_connection(self.player.token) as legacy):
+            await self.assert_ready(direct)
+            await self.assert_ready(legacy)
+            await get_channel_layer().group_send(group, event)
+            self.assertEqual((await direct.receive_output())["text"], wire)
+            self.assertJSONEqual((await legacy.receive_output())["text"],
+                                 {"type": "player.changed", "schema_version": 1})
+            await database_sync_to_async(Player.objects.filter(pk=self.player.pk).update)(token="rotated")
+            await get_channel_layer().group_send(group, event)
+            self.assertEqual(await direct.receive_output(), {"type": "websocket.close", "code": 4401})
+
+    async def test_bound_mix_reuses_socket_auth_and_rejects_rotated_credential(self):
+        group = player_group_name(self.player.pk)
+        wire = json.dumps({"type": "player.changed", "mix": {"layers": []}})
+        event = {"type": "player.changed", "player_id": self.player.pk, "mix_wire": wire,
+                 "credential_tag": mix_credential_tag(self.player.pk, self.player.token)}
+        headers = [(b"x-cosound-mix-version", b"1")]
+        async with socket_connection(self.player.token, extra_headers=headers) as socket:
+            await self.assert_ready(socket)
+            with patch("app.consumers.authenticated_player_id") as lookup:
+                for _ in range(3):
+                    await get_channel_layer().group_send(group, event)
+                    self.assertEqual((await socket.receive_output())["text"], wire)
+                lookup.assert_not_called()
+            await database_sync_to_async(Player.objects.filter(pk=self.player.pk).update)(token="new-key")
+            new_event = {**event, "credential_tag": mix_credential_tag(self.player.pk, "new-key")}
+            await get_channel_layer().group_send(group, new_event)
+            self.assertEqual(await socket.receive_output(), {"type": "websocket.close", "code": 4401})
+        async with socket_connection("new-key", extra_headers=headers) as socket:
+            await self.assert_ready(socket)
+            await get_channel_layer().group_send(group, event)
+            self.assertTrue(await socket.receive_nothing(timeout=0.03))
+            await get_channel_layer().group_send(group, new_event)
+            self.assertEqual((await socket.receive_output())["text"], wire)
 
     async def test_rotation_revokes_existing_subscription(self):
         async with socket_connection(self.player.token) as socket:
@@ -176,13 +218,11 @@ class PlayerSocketTests(TransactionTestCase):
                 "id": 7, "client_send": 12.5,
                 "server_receive": 1000.125, "server_send": 1000.375,
             })
-            await database_sync_to_async(Player.objects.filter(pk=self.player.pk).update)(token="rotated")
-            await socket.send_input({
-                "type": "websocket.receive", "text": json.dumps(probe),
-            })
-            self.assertEqual(await socket.receive_output(), {
-                "type": "websocket.close", "code": 4401,
-            })
+            # Polls on the already authenticated connection carry no private data.
+            with patch("app.consumers.authenticated_player_id") as lookup:
+                await socket.send_input({"type": "websocket.receive", "text": json.dumps(probe)})
+                self.assertEqual(json.loads((await socket.receive_output())["text"])["id"], 7)
+                lookup.assert_not_called()
 
     async def test_malformed_or_unbounded_clock_probes_are_rejected(self):
         base = {

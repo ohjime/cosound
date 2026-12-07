@@ -41,6 +41,26 @@ class LiveClockTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await task
 
+    async def test_push_uses_mix_callback_and_invalid_payload_reconciles(self):
+        socket = QueueSocket(event("player.ready"))
+        refresh, accept = Mock(), Mock()
+        mix = {"layers": [{"sound_id": 1, "gain": 0.5}], "program_id": 7,
+               "spatial_room": {"version": 1, "enabled": True},
+               "track_reverb": {"default": 0.3, "sounds": {}}, "program_effects_enabled": True,
+               "playback_sync": {"version": 1, "revision": "new", "epoch": 1,
+                                 "effective_at": 2, "fade_seconds": 1}}
+        socket.incoming.put_nowait(event("player.changed", mix={**mix, "secret": "drop"}))
+        socket.incoming.put_nowait(event("player.changed", mix={"layers": []}))
+        runner = asyncio.create_task(live._receive_changes(socket, refresh, Mock(), on_mix=accept))
+        try:
+            async with asyncio.timeout(1):
+                while refresh.call_count < 2:
+                    await asyncio.sleep(0)
+            accept.assert_called_once_with(mix)
+            self.assertEqual(refresh.call_count, 2)  # Initial ready and invalid push.
+        finally:
+            await self.cancel(runner)
+
     async def test_capability_is_required_and_old_vote_callback_stays_unchanged(self):
         for capability in (None, 2, True):
             with self.subTest(capability=capability):

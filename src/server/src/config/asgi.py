@@ -2,6 +2,7 @@ import os
 from channels.routing import ProtocolTypeRouter, URLRouter
 from django.core.asgi import get_asgi_application
 from django.urls import path
+from config.manifest_queue import ManifestQueue
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 django_application = get_asgi_application()
@@ -10,7 +11,7 @@ django_application = get_asgi_application()
 from app.consumers import PlayerConsumer
 
 application = ProtocolTypeRouter({
-    "http": django_application,
+    "http": ManifestQueue(django_application),
     "websocket": URLRouter([
         path("ws/player/", PlayerConsumer.as_asgi()),
     ]),

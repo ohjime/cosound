@@ -15,7 +15,7 @@ from django.db.models.signals import (
 from django.dispatch import receiver
 
 from core.models import Artist, Manager, Player, PlayerProgram, ProgramTrackReverb, Sound
-from core.player_events import notify_players_changed
+from core.player_events import notify_players_changed, publish_current_mix
 
 
 logger = logging.getLogger(__name__)
@@ -56,8 +56,14 @@ def _player_ids_for_sounds(sound_ids, using):
 
 
 @receiver(post_save, sender=Player, dispatch_uid="player_events.player_saved")
-def player_saved(sender, instance, using, raw=False, **kwargs):
-    if not raw:
+def player_saved(sender, instance, using, raw=False, update_fields=None, created=False, **kwargs):
+    if raw:
+        return
+    mix_fields = {"playing", "playback_sync", "current_exposure", "sleeping", "activated_at"}
+    if not created and (update_fields is None or "playing" in update_fields):
+        refresh_metadata = update_fields is None or not update_fields <= mix_fields
+        transaction.on_commit(partial(publish_current_mix, instance.pk, using, refresh_metadata), using=using)
+    else:
         notify_players_changed([instance.pk], using=using)
 
 

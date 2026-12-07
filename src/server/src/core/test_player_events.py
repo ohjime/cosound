@@ -1,4 +1,5 @@
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -7,7 +8,7 @@ from django.db.models.signals import post_save
 from django.test import SimpleTestCase, TestCase, override_settings
 
 from core.models import Artist, Manager, Player, Prediction, Sound, User
-from core.player_events import notify_players_changed, publish_output_test, publish_player_changes, publish_player_vote
+from core.player_events import mix_credential_tag, notify_players_changed, publish_output_test, publish_player_changes, publish_player_vote
 
 
 class PlayerPublisherTests(SimpleTestCase):
@@ -179,13 +180,47 @@ class PlayerChangeSignalTests(TestCase):
             )
         publish.assert_not_called()
 
-    @patch("core.player_events.publish_player_changes")
-    def test_prediction_update_notifies_its_player(self, publish):
+    @patch("core.player_events.get_channel_layer")
+    def test_prediction_update_publishes_committed_mix_once(self, get_layer):
+        send = AsyncMock()
+        get_layer.return_value = SimpleNamespace(group_send=send)
         prediction = Prediction()
         prediction.add_layer(self.other_sound.pk, 0.4)
         with self.captureOnCommitCallbacks(execute=True):
             self.playing_player.update(prediction)
-        publish.assert_called_once_with((self.playing_player.pk,))
+            send.assert_not_awaited()
+        send.assert_awaited_once()
+        group, event = send.await_args.args
+        self.assertEqual(group, f"player.{self.playing_player.pk}")
+        tag = mix_credential_tag(self.playing_player.pk, self.playing_player.token)
+        self.assertEqual(event["credential_tag"], tag)
+        self.assertNotIn(tag, event["mix_wire"])
+        mix = json.loads(event["mix_wire"])["mix"]
+        self.assertEqual(mix["layers"][0]["gain"], 0.4)
+        self.assertEqual(mix["spatial_room"]["version"], 1)
+        self.assertEqual(mix["program_effects_enabled"], self.playing_player.program_effects_enabled)
+        self.assertIn("sounds", mix["track_reverb"])
+        self.assertEqual(mix["playback_sync"], self.playing_player.playback_sync)
+        self.assertNotIn(self.playing_player.token, event["mix_wire"])
+
+    @patch("core.player_events.get_channel_layer")
+    def test_rollback_discards_mix_push(self, get_layer):
+        with self.captureOnCommitCallbacks(execute=True):
+            with self.assertRaises(RuntimeError), transaction.atomic():
+                self.playing_player.update(Prediction())
+                raise RuntimeError("rollback")
+        get_layer.assert_not_called()
+
+    @patch("core.player_events.get_channel_layer")
+    def test_full_save_reconciles_metadata_alongside_mix(self, get_layer):
+        send = AsyncMock()
+        get_layer.return_value = SimpleNamespace(group_send=send)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.playing_player.name = "Updated room"
+            self.playing_player.save()
+        frame = json.loads(send.await_args.args[1]["mix_wire"])
+        self.assertTrue(frame["refresh_metadata"])
+        self.assertEqual(frame["mix"]["layers"][0]["sound_id"], self.sound.pk)
 
     @patch("core.player_events.publish_player_changes")
     def test_collection_add_remove_and_clear_notify_the_owner(self, publish):

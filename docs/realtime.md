@@ -2,7 +2,8 @@
 
 The server uses Django Channels and Redis to notify the Python player after its
 state changes. The player keeps one authenticated WebSocket open and uses its
-existing REST refresh worker to fetch the latest state and update playback.
+refresh worker to apply incoming mixes. It also fetches state over HTTP at startup,
+on reconnect, and for periodic reconciliation.
 
 Updated players also use this connection to estimate server time and follow a
 persisted playback timeline. Multiple computers using the same Player token
@@ -15,13 +16,17 @@ flowchart LR
     save[Database commit] --> redis[Redis notification]
     redis --> socket[Django WebSocket]
     socket --> player[Player refresh worker]
-    player --> api[GET player state]
+    player --> audio[Schedule the mix locally]
+    player -->|Startup or recovery| api[GET player state]
 ```
 
 PostgreSQL remains authoritative. Redis contains transient notifications and
 connection groups; it needs no backups or durable volume. Missed messages are
 recovered by a refresh after connection establishment and each player's
-admin-managed fallback reconciliation interval (30 seconds by default). A Redis
+admin-managed fallback reconciliation interval (30 seconds by default). Each receiver fetches its initial state immediately.
+It schedules its first periodic check at a random time between half and one and
+a half intervals, with a five-second minimum. It then repeats at the configured
+interval. Changing the interval starts a new staggered schedule. A Redis
 outage can delay updates until the next REST refresh, but notification failures
 do not roll back saved state.
 
@@ -110,9 +115,11 @@ and WhiteNoise static files.
 Connect to `/ws/player/` with the existing player token in the `X-API-Key`
 request header. Do not put the token in a URL. The server selects the player
 group from the authenticated token; clients cannot subscribe to another
-player's ID. Authentication is checked at connection time, before delivering a
-change notification, and during 60-second connection maintenance so revoked
-tokens and deleted players lose access even while idle.
+player's ID. The server authenticates once on connection and replies to clock probes on
+that socket. Each full mix carries an internal credential tag derived from the
+committed player snapshot. A socket checks the tag in memory before delivery.
+Token rotation, deletion, untagged notifications and periodic 60-second
+maintenance still trigger credential checks. The tag stays inside the server.
 
 After subscription, the server sends:
 
@@ -126,10 +133,12 @@ After a relevant transaction commits, it sends:
 {"type": "player.changed", "schema_version": 1}
 ```
 
-Both messages trigger the existing player refresh path. Events contain no
-state snapshot or credentials. Multiple events may be coalesced into a refresh
-of the latest state. They are notifications, not a durable event log, and do
-not guarantee one delivery per database write. The client reconnects with
+Receivers that send `X-CoSound-Mix-Version: 1` also receive a `mix` field on
+playback changes. It includes the revision, transition time, layers, spatial
+routing, and track effects. The player can schedule it immediately using cached
+audio. A bare change message triggers an HTTP refresh for older receivers,
+metadata changes, or mixes exceeding 64 KiB. The startup sound-list request
+allows 60 seconds. Subsequent HTTP reads use 15 seconds. The client reconnects with
 backoff and refreshes when the subscription is ready again. Playback work
 remains serialized by the existing refresh worker.
 
@@ -138,7 +147,7 @@ object with the fallback state-poll interval, and a `chime` descriptor with
 a download URL, stable version, and volume. Metadata
 changes refresh the interface without reloading unchanged audio. Changes to
 the desired audio still require downloading, preparing, and crossfading sounds.
-`PLAYER_API_RATE` defaults to `120/m` across the player API endpoints to allow
+`PLAYER_API_RATE` defaults to `200/m` across the player API endpoints to allow
 event-triggered refreshes; rate limits are keyed by the stable player ID.
 The prediction scheduler uses the algorithm refresh interval on each player's
 assigned Local Post. A vote does not create a new prediction immediately just

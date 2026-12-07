@@ -3,6 +3,7 @@ from ninja import NinjaAPI
 from ninja.security import APIKeyHeader
 from ninja.throttling import AuthRateThrottle
 
+from app.sound_links import manifest_sound_url
 from core.models import Player
 from core.player_mix import player_mix
 
@@ -35,7 +36,7 @@ def get_manifest(request) -> dict[str, str]:
     """Return the player's sound library as {sound_id: remote_url}."""
     player: Player = request.auth
     return {
-        str(sound.pk): request.build_absolute_uri(sound.file.url)
+        str(sound.pk): request.build_absolute_uri(manifest_sound_url(sound.file))
         for sound in player.program.collection.published()
         if sound.file
     }

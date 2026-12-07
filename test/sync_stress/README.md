@@ -87,8 +87,13 @@ Each receiver issues exactly one manifest GET. The client waits for the full
 response with no deadline and makes no retries. A server error or closed
 connection ends that attempt. The run waits for every attempt to finish.
 `initial-requests.csv` records each receiver's player, send time, elapsed
-milliseconds, HTTP status and error. Queue wait is excluded. Omitting
+milliseconds, HTTP status and error. Time in a client-side queue is excluded. Omitting
 `--serial-startup` releases all receivers together once every request worker is ready.
+
+To measure the server-side queue, use `--case 100,4,10,live --initial-http-only`
+without client-side pacing. All rooms share one FIFO on the ASGI worker.
+Requests wait before Django starts the manifest handler, and client timings
+include that wait. A deployment with multiple web workers has one queue per worker.
 
 The earlier rate-paced experiment is available separately.
 Set `--join-spacing-ms 250` to have Redis assign room-specific startup slots

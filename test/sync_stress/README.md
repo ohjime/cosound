@@ -88,7 +88,7 @@ response with no deadline and makes no retries. A server error or closed
 connection ends that attempt. The run waits for every attempt to finish.
 `initial-requests.csv` records each receiver's player, send time, elapsed
 milliseconds, HTTP status and error. Queue wait is excluded. Omitting
-`--serial-startup` permits concurrent initial requests.
+`--serial-startup` releases all receivers together once every request worker is ready.
 
 The earlier rate-paced experiment is available separately.
 Set `--join-spacing-ms 250` to have Redis assign room-specific startup slots

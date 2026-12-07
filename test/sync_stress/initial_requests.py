@@ -5,13 +5,16 @@ from datetime import datetime, timezone
 from http.client import HTTPConnection, HTTPException
 import json
 from pathlib import Path
+from threading import Barrier
 from time import monotonic_ns
 
 
-def fetch(port, token, expected_ids):
+def fetch(port, token, expected_ids, start_gate=None):
     connection = HTTPConnection("127.0.0.1", port, timeout=None)
     status = None
     error = ""
+    if start_gate is not None:
+        start_gate.wait()
     sent_at = datetime.now(timezone.utc).isoformat()
     started = monotonic_ns()
     try:
@@ -38,6 +41,7 @@ def run(args, receiver_count, room_count):
     expected = {str(pk) for pk in sound_ids}
     # Each receiver makes a single request. Queue wait is outside the measured interval.
     workers = 1 if args.serial_startup else receiver_count
+    start_gate = None if args.serial_startup else Barrier(receiver_count)
     directory = Path(args.out)
     with (directory / "initial-requests.csv").open("x", newline="") as report:
         writer = csv.writer(report)
@@ -47,7 +51,7 @@ def run(args, receiver_count, room_count):
             pending = {}
             for i in range(receiver_count):
                 player = i % room_count
-                job = pool.submit(fetch, args.port, rooms[player][1], expected)
+                job = pool.submit(fetch, args.port, rooms[player][1], expected, start_gate)
                 pending[job] = (player + 1, i // room_count + 1)
             for job in as_completed(pending):
                 writer.writerow([*pending[job], *job.result()])

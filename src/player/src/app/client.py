@@ -21,20 +21,21 @@ API_BASE_URL = (
     os.environ.get("COSOUND_API_URL", "http://localhost:8000/api").strip().rstrip("/")
 )
 HTTP_TIMEOUT = 15  # Bound a failed request so later refreshes can still run.
+STARTUP_MANIFEST_TIMEOUT = 60  # A simultaneous start can put this GET behind other receivers.
 
 
-def _api_get(path: str, api_key: str) -> dict:
+def _api_get(path: str, api_key: str, *, timeout: float = HTTP_TIMEOUT) -> dict:
     request = urllib.request.Request(
         f"{API_BASE_URL}{path}",
         headers={"X-API-Key": api_key},
     )
-    with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT) as response:
+    with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.loads(response.read().decode("utf-8"))
 
 
-def get_latest_manifest(api_key: str) -> dict:
+def get_latest_manifest(api_key: str, *, startup: bool = False) -> dict:
     """Fetch the player's sound library: {sound_id: remote_url}."""
-    return _api_get("/manifest", api_key)
+    return _api_get("/manifest", api_key, timeout=STARTUP_MANIFEST_TIMEOUT if startup else HTTP_TIMEOUT)
 
 
 def get_latest_cosound(api_key: str) -> dict:

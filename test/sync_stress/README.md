@@ -62,6 +62,22 @@ waiting for a worker to start the handler. Timestamps can be compared with the
 mix publication time on the same host. The normal receiver schedule staggers
 the first periodic check. Pass `--fixed-poll-phase` for a comparison run.
 
+## Simultaneous receiver startup
+
+Run three rooms of 50 receivers with one common start signal:
+
+```sh
+make sync-stress BENCH_ARGS="--case 150,4,3,live --simultaneous-player-python $PWD/src/player/.venv/bin/python"
+```
+
+The test uses the receiver's HTTP functions, WebSocket client, reconnect logic,
+and clock filter. Each receiver starts its first state read and socket as soon as
+its own sound list arrives. It models cached audio and skips device setup,
+conditioning, and rendering. The harness issues mix changes 15, 46, and 77
+seconds after launch, including when some receivers are still joining. The
+`simultaneous-start.json` output records launch, HTTP outcomes, connection
+status, mix revisions, and clock readiness per receiver.
+
 ## Playback hardware follow-up
 
 A loopback server test cannot measure wireless airtime, electrical/acoustic

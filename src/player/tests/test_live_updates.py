@@ -64,6 +64,16 @@ class WebSocketURLTests(unittest.TestCase):
         self.assertEqual(fetch.call_args.kwargs["timeout"], client.HTTP_TIMEOUT)
 
 
+class ManifestTimeoutTests(unittest.TestCase):
+    def test_only_startup_manifest_uses_longer_timeout(self):
+        with patch("urllib.request.urlopen") as fetch:
+            fetch.return_value.__enter__.return_value.read.return_value = b"{}"
+            client.get_latest_manifest("room", startup=True)
+            client.get_latest_manifest("room")
+            client.get_player_info("room")
+        self.assertEqual([call.kwargs["timeout"] for call in fetch.call_args_list], [60, 15, 15])
+
+
 class SocketTests(unittest.IsolatedAsyncioTestCase):
     async def test_ready_and_changes_refresh_on_event_loop_and_cancel_closes_socket(self):
         connected = asyncio.Event()

@@ -29,8 +29,7 @@ def list_output_devices() -> None:
 
 def setup(api_key: str, target_fs: int):
 
-    # Get Latest Manifest from Server (DUMMY)
-    manifest = get_latest_manifest(api_key)
+    manifest = get_latest_manifest(api_key, startup=True)
 
     # Ensure the assets directory exists before reading from it
     os.makedirs(ASSETS_DIR, exist_ok=True)

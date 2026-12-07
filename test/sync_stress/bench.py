@@ -440,6 +440,7 @@ if __name__ == "__main__":
     p.add_argument("--notification-jitter-ms", type=int, default=0, help="Maximum added delay before acting on a notification")
     p.add_argument("--latency-seed", type=int, default=1)
     p.add_argument("--push-mix", action="store_true", help="Accept mix state on the WebSocket")
+    p.add_argument("--simultaneous-player-python", help="Run the native receiver network startup from one shared barrier")
     p.add_argument("--cached-player-python", help="Player interpreter for native cached plan readiness measurements")
     args = p.parse_args()
     if min(args.join_spacing_ms, args.notification_jitter_ms) < 0:
@@ -460,7 +461,16 @@ if __name__ == "__main__":
     assert database["HOST"] == "127.0.0.1" and database["NAME"] == database["USER"] == "sync_bench"
     assert settings.ALLOWED_HOSTS == ["127.0.0.1"] and urlsplit(os.environ["REDIS_URL"]).hostname == "127.0.0.1"
     django.setup()
-    if args.initial_http_only:
+    if args.simultaneous_player_python:
+        if (not args.case or len(args.case) != 1 or args.initial_http_only or args.quick
+                or args.join_spacing_ms or args.serial_startup or args.spread):
+            p.error("Simultaneous startup requires one live case without paced admission")
+        count, tracks, rooms, mode = args.case[0].split(",")
+        if mode != "live" or int(count) < 1:
+            p.error("Simultaneous startup needs at least one live receiver")
+        from simultaneous_case import run
+        run(args, int(count), int(tracks), int(rooms))
+    elif args.initial_http_only:
         if not args.case or len(args.case) != 1 or args.join_spacing_ms or args.quick:
             p.error("--initial-http-only requires a single --case without timed admission or --quick")
         receiver_count, _, room_count, _ = args.case[0].split(",")

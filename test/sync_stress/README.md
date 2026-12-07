@@ -150,3 +150,15 @@ The repeat used the final, backwards-compatible internal Redis event name.
 Both push runs reached 95% of receivers in about 3.5–3.6 seconds. Only 62
 initial manifest requests succeeded in each push run, so the warm-cache
 readiness counts should be interpreted separately from fresh player startup.
+
+### Receiver rate-limit decision (2026-12-07)
+
+Keep the current limits for now. Receivers sharing a room player also share
+its default allowance of 120 HTTP reads per minute across the sound manifest,
+current mix, and player state endpoints. Receiving a pushed mix uses none of
+that allowance. Voting has its own default of one vote per listener per minute.
+
+Revisit the receiver allowance if larger rooms become a deployment target.
+At a 30-second polling interval, 300 receivers make about 600 fallback reads
+per minute in one room, before startup traffic. Measure successful manifest
+reads and server load under that workload before choosing a new limit.

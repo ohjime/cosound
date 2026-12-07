@@ -75,6 +75,13 @@ one-room, four-track trend graph.
 ## Receiver startup queue experiment
 
 With `--spread 0`, all simulated receivers request entry together.
+Use `--serial-startup` for a single FIFO queue across all rooms in the generator.
+The worker finishes each initial manifest HTTP request (response, failure, or
+client timeout) before starting the next. A failed receiver exits startup.
+Results include one interval per completed request and success counts per room.
+This measures client-side admission; a timed-out server handler may still be running.
+
+The earlier rate-paced experiment is available separately.
 Set `--join-spacing-ms 250` to have Redis assign room-specific startup slots
 250 ms apart, in the order Redis processes arrivals. The harness waits for
 its slot before requesting the manifest. A cancelled receiver can leave an

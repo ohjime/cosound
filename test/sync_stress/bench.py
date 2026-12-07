@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from statistics import mean
 import json
 import math
@@ -95,6 +96,31 @@ def http(port, token, endpoint, body=None):
         return "transport_error", b""
 
 
+class ManifestQueue:
+    """One FIFO worker handles all rooms' initial HTTP requests in this generator."""
+
+    def __init__(self):
+        self.worker = ThreadPoolExecutor(max_workers=1)
+        self.attempts = []
+
+    def _fetch(self, receiver_id, room_id, port, token):
+        started = now()
+        status, body = http(port, token, "manifest")
+        self.attempts.append({
+            "receiver": receiver_id, "room": room_id, "status": status,
+            "started": started, "finished": now(),
+        })
+        return status, body, started
+
+    async def fetch(self, receiver_id, room_id, port, token):
+        return await asyncio.get_running_loop().run_in_executor(
+            self.worker, self._fetch, receiver_id, room_id, port, token
+        )
+
+    def close(self):
+        self.worker.shutdown(wait=True, cancel_futures=True)
+
+
 # One atomic reservation per arriving receiver. Redis time keeps concurrent
 # reservations in order even when the harness uses more than one client.
 RESERVE_JOIN = """
@@ -107,7 +133,7 @@ return slot - now
 """
 
 
-async def receiver(args, room, i, metrics, initial_delay, has_spatial, mode, queue, case_id):
+async def receiver(args, room, i, metrics, initial_delay, has_spatial, mode, queue, case_id, manifest_queue=None):
     await asyncio.sleep(initial_delay)
     pk, token = room
     if args.join_spacing_ms:
@@ -215,7 +241,13 @@ async def receiver(args, room, i, metrics, initial_delay, has_spatial, mode, que
                 await asyncio.sleep(1)
 
     # Startup manifest and initial state; periodic fetches use the cached manifest.
-    manifest_status, _ = await request("manifest", "manifest")
+    if manifest_queue is None:
+        manifest_status, _ = await request("manifest", "manifest")
+    else:
+        manifest_status, body, started = await manifest_queue.fetch(i, pk, args.port, token)
+        metrics.event("manifest", manifest_status, started, len(body))
+        if manifest_status != 200:
+            return  # The player exits setup if its initial manifest request fails.
     if manifest_status == 200:
         metrics.manifest_ok.add(i)
     refresh.set()
@@ -278,9 +310,10 @@ async def stages(args):
                 await probe.wait()
                 raise RuntimeError("The native playback probe failed to initialize")
             data.playback_probe = probe
+        manifest_queue = ManifestQueue() if args.serial_startup else None
         case_id = uuid4().hex
         tasks = [asyncio.create_task(receiver(args, selected[i % room_count], i, data, offsets[i],
-                                              HAS_SPATIAL, mode, queue, case_id))
+                                              HAS_SPATIAL, mode, queue, case_id, manifest_queue))
                  for i in range(n)]
         try:
             await asyncio.sleep(args.warmup)
@@ -347,6 +380,15 @@ async def stages(args):
                     "notification_jitter_ms": args.notification_jitter_ms,
                     "latency_seed": args.latency_seed,
                 }
+            if manifest_queue is not None:
+                attempts = list(manifest_queue.attempts)
+                row["serial_startup"] = {
+                    "attempts": attempts,
+                    "manifest_success_by_room": {
+                        str(pk): sum(a["room"] == pk and a["status"] == 200 for a in attempts)
+                        for pk, _ in selected
+                    },
+                }
             with (Path(args.out)/"results.jsonl").open("a") as file:
                 file.write(json.dumps(row)+"\n")
             print(json.dumps(row), flush=True)
@@ -365,6 +407,8 @@ async def stages(args):
             if args.cached_player_python and probe.returncode is None:
                 probe.kill()
                 await probe.wait()
+            if manifest_queue is not None:
+                manifest_queue.close()
             if queue is not None:
                 await queue.aclose()
         await asyncio.sleep(1)
@@ -380,7 +424,10 @@ if __name__ == "__main__":
     p.add_argument("--seconds", type=int)
     p.add_argument("--warmup", type=int, default=14)
     p.add_argument("--spread", type=float, help="stagger receiver starts across this many seconds")
-    p.add_argument("--join-spacing-ms", type=int, default=0, help="Minimum spacing of reserved startup slots per room")
+    admission = p.add_mutually_exclusive_group()
+    admission.add_argument("--serial-startup", action="store_true",
+                           help="Run one initial manifest request at a time across all rooms")
+    admission.add_argument("--join-spacing-ms", type=int, default=0, help="Minimum spacing of reserved startup slots per room")
     p.add_argument("--notification-jitter-ms", type=int, default=0, help="Maximum added delay before acting on a notification")
     p.add_argument("--latency-seed", type=int, default=1)
     p.add_argument("--push-mix", action="store_true", help="Accept mix state on the WebSocket")

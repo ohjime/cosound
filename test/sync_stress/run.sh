@@ -46,8 +46,12 @@ runenv=(env -i "HOME=$HOME" "PATH=$PATH" PYTHON_DOTENV_DISABLED=1 DEBUG=False PR
   "${runenv[@]}" "$python" src/main.py migrate --noinput
   "${runenv[@]}" "$python" src/main.py createcachetable
 ) >"$out/setup.log" 2>&1
+entrypoint=config.asgi:application
+if [[ ${SYNC_BENCH_TRACE_STATE:-0} == 1 ]]; then
+  entrypoint=player_state_trace:application
+fi
 systemd-run --user --scope --unit="$tag" -p CPUQuota=100% -p MemoryMax=640M -p MemorySwapMax=0 \
-  "${runenv[@]}" "$python" -m gunicorn config.asgi:application -k uvicorn_worker.UvicornWorker \
+  "${runenv[@]}" "$python" -m gunicorn "$entrypoint" --pythonpath "$root/test/sync_stress" -k uvicorn_worker.UvicornWorker \
   --bind "127.0.0.1:$port" --workers 1 --chdir "$root/src/server/src" \
   --access-logfile - --log-level warning >"$out/web.log" 2>&1 &
 wait_for curl -sS --max-time 2 -o /dev/null "http://127.0.0.1:$port/api/player"

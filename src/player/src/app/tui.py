@@ -9,6 +9,7 @@ Layout (matches design mock):
 """
 
 import os
+import random
 from datetime import datetime
 from threading import Lock
 
@@ -644,9 +645,7 @@ class CosoundPlayerApp(App):
     def on_mount(self) -> None:
         self._show_volume(self.player.master_gain)
         self.set_interval(METER_INTERVAL, self._update_meters)
-        self._state_refresh_timer = self.set_interval(
-            self._state_refresh_interval_seconds, self.refresh_cosound
-        )
+        self._schedule_state_poll(self._state_refresh_interval_seconds)
         self.refresh_cosound()
         self._watch_live_updates()
 
@@ -667,6 +666,18 @@ class CosoundPlayerApp(App):
         self._live_status = status
         self.query_one("#live-status", Static).update(form_row("LIVE UPDATES", status))
 
+    def _schedule_state_poll(self, interval: int) -> None:
+        # Spread the first fallback check across receivers, then keep the configured cadence.
+        delay = random.uniform(max(MIN_REFRESH_INTERVAL, interval / 2), interval * 1.5)
+
+        def first_poll():
+            if self._state_refresh_timer is timer:
+                self._state_refresh_timer = self.set_interval(interval, self.refresh_cosound)
+                self.refresh_cosound()
+
+        timer = self.set_timer(delay, first_poll)
+        self._state_refresh_timer = timer
+
     def _sync_state_refresh_interval(self, info: dict) -> None:
         """Apply a valid server-managed fallback poll interval, when present."""
         runtime = info.get("runtime")
@@ -682,11 +693,8 @@ class CosoundPlayerApp(App):
         if previous_timer is None:
             self._state_refresh_interval_seconds = interval
             return
-        replacement_timer = self.set_interval(
-            interval, self.refresh_cosound
-        )
+        self._schedule_state_poll(interval)
         previous_timer.stop()
-        self._state_refresh_timer = replacement_timer
         self._state_refresh_interval_seconds = interval
 
     # --- Periodic refresh (network + audio transition, off the UI thread) ---

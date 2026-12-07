@@ -162,9 +162,15 @@ async def receiver(args, room, i, metrics, initial_delay, has_spatial, mode, que
                 metrics.revisions[rev].setdefault(i, time.time())
 
     async def poll():
+        interval = 5 if mode == "poll5" else 30
+        delay = interval
+        if not getattr(args, "fixed_poll_phase", False):
+            phase = random.Random(f"poll:{args.latency_seed}:{i}")
+            delay = phase.uniform(max(5, interval / 2), interval * 1.5)
         while True:
-            await asyncio.sleep(5 if mode == "poll5" else 30)
+            await asyncio.sleep(delay)
             refresh.set()
+            delay = interval
 
     async def announce():
         if not has_spatial:
@@ -422,6 +428,7 @@ if __name__ == "__main__":
     p.add_argument("--initial-http-only", action="store_true",
                    help="Measure one manifest request per receiver, with no timeout, retry or later traffic")
     p.add_argument("--quick", action="store_true")
+    p.add_argument("--fixed-poll-phase", action="store_true", help="Compare with the old fixed first fallback interval")
     p.add_argument("--case", action="append", help="receivers,tracks,rooms,live|poll5|poll30, repeatable")
     p.add_argument("--seconds", type=int)
     p.add_argument("--warmup", type=int, default=14)

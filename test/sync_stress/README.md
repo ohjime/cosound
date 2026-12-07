@@ -54,6 +54,14 @@ python3 test/sync_stress/summarize.py /path/to/results.jsonl > results.csv
 python3 test/sync_stress/summarize.py /path/to/results.jsonl --markdown
 ```
 
+To profile player state reads in the isolated server, set `SYNC_BENCH_TRACE_STATE=1`.
+Each `STATE_TIMING` line in `web.log` records ASGI arrival, API and view timing,
+SQL execution count and cumulative seconds, and response status and timing.
+SQL timing is included in the handler time. It excludes connection setup and
+waiting for a worker to start the handler. Timestamps can be compared with the
+mix publication time on the same host. The normal receiver schedule staggers
+the first periodic check. Pass `--fixed-poll-phase` for a comparison run.
+
 ## Playback hardware follow-up
 
 A loopback server test cannot measure wireless airtime, electrical/acoustic

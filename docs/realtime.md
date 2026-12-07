@@ -21,7 +21,10 @@ flowchart LR
 PostgreSQL remains authoritative. Redis contains transient notifications and
 connection groups; it needs no backups or durable volume. Missed messages are
 recovered by a refresh after connection establishment and each player's
-admin-managed fallback reconciliation interval (30 seconds by default). A Redis
+admin-managed fallback reconciliation interval (30 seconds by default). Each receiver fetches its initial state immediately.
+It schedules its first periodic check at a random time between half and one and
+a half intervals, with a five-second minimum. It then repeats at the configured
+interval. Changing the interval starts a new staggered schedule. A Redis
 outage can delay updates until the next REST refresh, but notification failures
 do not roll back saved state.
 

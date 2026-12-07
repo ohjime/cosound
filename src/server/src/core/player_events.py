@@ -1,4 +1,4 @@
-"""Best-effort invalidations for the authoritative player HTTP endpoints.
+"""Publish committed room mixes, invalidations, and transient player events.
 
 Normal model saves and collection operations are wired up in player_signals.
 QuerySet.update(), bulk_create(), bulk_update(), and direct SQL bypass Django
@@ -8,6 +8,7 @@ periodically so a Redis outage never prevents a database write.
 """
 
 import asyncio
+import json
 import logging
 import time
 from functools import partial
@@ -30,7 +31,7 @@ async def _send_player_changes(player_ids, event=None):
     if channel_layer is None:
         raise RuntimeError("No channel layer configured for player notifications")
 
-    # Bound the whole batch, including connection establishment. A unavailable
+    # Bound the whole batch, including connection establishment. An unavailable
     # Redis service must not hold up admin or prediction writes indefinitely.
     timeout = getattr(settings, "PLAYER_EVENT_PUBLISH_TIMEOUT", 2.0)
     async with asyncio.timeout(timeout):
@@ -51,6 +52,32 @@ def publish_player_changes(player_ids):
         async_to_sync(_send_player_changes)(player_ids)
     except Exception:
         logger.warning("Could not publish player change notifications", exc_info=True)
+
+
+def publish_current_mix(player_id, using, refresh_metadata=False):
+    """Read one committed snapshot and share it with the room."""
+    from core.models import Player
+    from core.player_mix import player_mix
+
+    try:
+        player = Player.objects.using(using).get(pk=player_id)
+        mix = player_mix(player)
+        # Older sockets have a 4 KiB frame limit. Only capable clients get the
+        # larger frame; an oversized or legacy timeline reconciles over HTTP.
+        if mix["playback_sync"].get("version") != 1:
+            return publish_player_changes([player_id])
+        message = {"type": "player.changed", "schema_version": 1, "mix": mix}
+        if refresh_metadata:
+            message["refresh_metadata"] = True
+        wire = json.dumps(message, separators=(",", ":"), allow_nan=False)
+        if len(wire.encode()) > 65536:
+            return publish_player_changes([player_id])
+        async_to_sync(_send_player_changes)([player_id], {
+            "type": "player.changed", "schema_version": 1, "player_id": player_id, "mix_wire": wire,
+        })
+    except Exception:
+        logger.warning("Could not publish room mix; sending invalidation", exc_info=True)
+        publish_player_changes([player_id])
 
 
 def notify_players_changed(player_ids, *, using=None):

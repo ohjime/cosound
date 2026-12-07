@@ -31,7 +31,7 @@ wait_for() {
   for _ in {1..60}; do if "$@" >/dev/null 2>&1; then return; fi; sleep 0.5; done
   echo "Test service failed to start: $*" >&2; exit 1
 }
-wait_for docker exec "$tag-db" pg_isready -U sync_bench -d sync_bench
+wait_for docker exec "$tag-db" pg_isready -h 127.0.0.1 -U sync_bench -d sync_bench
 wait_for docker exec "$tag-redis" redis-cli ping
 # Empty environment prevents inheriting production database, media, or service keys.
 runenv=(env -i "HOME=$HOME" "PATH=$PATH" PYTHON_DOTENV_DISABLED=1 DEBUG=False PROD_HOSTS=127.0.0.1

@@ -112,3 +112,41 @@ and 239 were throttled. Simulated clients continue after manifest errors.
 The first queued attempt exhausted the generator's Redis connection pool and
 was discarded. The completed run used eight pooled connections, with other
 arrivals waiting to reserve their slots.
+
+## Direct mix delivery with cached sound
+
+Add `--push-mix` to advertise the new receiver capability. Omit it for the
+legacy HTTP comparison against the same server. Supply `--cached-player-python`
+with a Python interpreter from the player environment to measure preparation.
+For example, use the following arguments in a fresh isolated stack for each run.
+
+```sh
+make sync-stress BENCH_ARGS="--case 300,4,1,live --spread 0 --warmup 90 --seconds 60 --join-spacing-ms 250 --notification-jitter-ms 100 --latency-seed 1 --cached-player-python $PWD/src/player/.venv/bin/python --push-mix"
+```
+
+Each simulated receiver has its own native player and clock estimate. A headless
+process loads cached synthetic WAVs and runs the production mix scheduler. The
+clock consumes timestamps from each receiver's real WebSocket probes. Readiness
+requires installation of the published revision with all required target sounds
+and an initialized clock before the server's actual `effective_at` timestamp.
+The probe runs outside the server resource quota and uses a null audio device.
+It measures software readiness under a warm-cache assumption. The
+`before_effective_at_with_manifest` count also requires a successful initial
+manifest fetch. Public Wi-Fi, DAC output and audible alignment require separate
+measurements. Periodic HTTP reconciliation and startup state requests are active
+in both benchmark modes.
+
+With all 300 sockets connected before the change, the local comparison gave
+the following counts. The two push runs used the same client-facing message.
+The repeat used the final, backwards-compatible internal Redis event name.
+
+| Receivers out of 300 | HTTP after notification | Direct push | Direct push repeat |
+| --- | ---: | ---: | ---: |
+| Received the new mix by the end of observation | 155 | 300 | 300 |
+| Installed it and had a ready clock by the end | 114 | 252 | 249 |
+| Ready before the scheduled transition | 0 | 38 | 47 |
+| Ready on time and also fetched the initial manifest | 0 | 6 | 5 |
+
+Both push runs reached 95% of receivers in about 3.5–3.6 seconds. Only 62
+initial manifest requests succeeded in each push run, so the warm-cache
+readiness counts should be interpreted separately from fresh player startup.

@@ -56,8 +56,9 @@ measurement of CoSound or a guarantee for arbitrary computers and speakers.
 The existing authenticated WebSocket carries small clock exchanges alongside
 state notifications. The client maintains a monotonic local clock and selects
 the lowest-RTT offset from a six-second measurement window, refreshed every two
-seconds after a faster startup sequence. Notifications continue to trigger the
-existing REST refresh and local asset preparation.
+seconds after a faster startup sequence. A capable receiver can prepare a
+pushed mix directly from its cached sounds.
+It also reconciles through the REST endpoint on join, reconnect, and periodic polls.
 
 The server persists `Player.playback_sync`, containing a common playback epoch
 and the gain-transition timeline. Changed mixes receive a shared transition
@@ -161,6 +162,15 @@ heartbeat. Three valid observations establish the initial estimate.
 `effective_at`, `fade_seconds`, and `previous_layers` (`sound_id`/`gain` pairs).
 The existing `layers` array contains the target gains. Timestamps use Unix
 seconds; the epoch stays fixed while revisions identify new gain envelopes.
+A receiver sends the optional `X-CoSound-Mix-Version: 1` WebSocket handshake
+header to accept `player.changed` frames containing a `mix` object. The object
+contains the HTTP snapshot's playback timeline, target layers and program ID,
+plus sleeping and activation state. The publisher reads the committed state
+once per room. Receivers validate the timeline, retain newer installed
+revisions, and use the same asset preparation and scheduling as HTTP updates.
+Other room edits, unsupported or oversized payloads, and older clients use
+the existing HTTP refresh. A save that includes both mix and metadata changes
+also requests a metadata refresh. Audio files still use the manifest and cache.
 Vote notifications additionally carry `play_at` in Unix seconds.
 
 Run the player checks from `src/player`:

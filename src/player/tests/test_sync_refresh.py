@@ -98,6 +98,17 @@ class SyncRefreshTests(unittest.TestCase):
         self.get_info.return_value = info
         self.app._run_refresh()
 
+    def test_pushed_mix_schedules_from_cache_and_ignores_reordered_message(self):
+        self.app.player_info = {**self.initial, "manager": "Venue"}
+        with patch.object(self.app, "_show_refreshing"), patch.object(self.app, "_refresh_cosound_worker"):
+            self.app.refresh_cosound(snapshot("second"))
+            self.app.refresh_cosound(self.initial)
+            self.app._run_refresh_loop()
+        self.get_info.assert_not_called()
+        self.get_manifest.assert_not_called()
+        self.assertEqual(self.player.current_plan.revision, "second")
+        self.assertEqual(self.apply_state.call_args.args[0]["manager"], "Venue")
+
     def test_unchanged_revision_refreshes_metadata_without_reloading_audio(self):
         info = deepcopy(self.initial)
         info["name"] = "Renamed room"

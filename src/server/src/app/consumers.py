@@ -81,6 +81,7 @@ class PlayerConsumer(AsyncJsonWebsocketConsumer):
             return
         # No cookie or query-string authentication: the Python player supplies
         # its existing API key in the upgrade request's header.
+        self.accepts_mix = (b"x-cosound-mix-version", b"1") in headers
         self.token = tokens[0].decode("latin1")
         self.player_id = await authenticated_player_id(self.token)
         if self.player_id is None:
@@ -124,8 +125,12 @@ class PlayerConsumer(AsyncJsonWebsocketConsumer):
             await self.close(code=1013)
 
     async def player_changed(self, event):
-        if await self._authorized():
-            # Never forward arbitrary event fields or a model/credential dump.
+        if not await self._authorized():
+            return
+        if self.accepts_mix and event.get("player_id") == self.player_id and "mix_wire" in event:
+            # Built once by the trusted room publisher from public playback fields.
+            await self.send(text_data=event["mix_wire"])
+        else:
             await self.send_json({"type": "player.changed", "schema_version": 1})
 
     async def receive(self, text_data=None, bytes_data=None, **kwargs):

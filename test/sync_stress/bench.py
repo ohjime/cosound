@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from statistics import mean
 import json
 import math
+import os
 from pathlib import Path
 import random
 import time
@@ -34,8 +35,16 @@ class Metrics:
         self.cgroups = dict(zip(("web", "db", "redis"), (Path("/sys/fs/cgroup") / p.lstrip("/") for p in cgroups)))
         self.pushes = []
         self.join_waits = []
+        self.playback_probe = None
+        self.manifest_ok = set()
+        self.direct_receipts = defaultdict(dict)
         self.connected = set()
         self.revisions = defaultdict(dict)
+
+    def probe(self, receiver, kind, **fields):
+        if self.playback_probe is not None:
+            packet = {"receiver": receiver, "kind": kind, **fields}
+            self.playback_probe.stdin.write((json.dumps(packet) + "\n").encode())
 
     def event(self, category, status, started, size=0):
         if self.live:
@@ -121,7 +130,9 @@ async def receiver(args, room, i, metrics, initial_delay, has_spatial, mode, que
             refresh.clear()
             status, data = await request("state", "player")
             if status == 200:
-                rev = json.loads(data)["playback_sync"]["revision"]
+                info = json.loads(data)
+                metrics.probe(i, "http", info=info)
+                rev = info["playback_sync"]["revision"]
                 metrics.revisions[rev].setdefault(i, time.time())
 
     async def poll():
@@ -136,14 +147,23 @@ async def receiver(args, room, i, metrics, initial_delay, has_spatial, mode, que
             await request("presence", "spatial/presence", presence)
             await asyncio.sleep(25)
 
+    def accept_push(mix):
+        rev = mix["playback_sync"]["revision"]
+        metrics.direct_receipts[rev].setdefault(i, time.time())
+        metrics.revisions[rev].setdefault(i, time.time())
+        metrics.probe(i, "push", info=mix)
+
     async def socket_loop():
         if mode in ("poll5", "poll30"):
             return
+        headers = {"X-API-Key": token}
+        if args.push_mix:
+            headers["X-CoSound-Mix-Version"] = "1"
         while True:
             try:
                 started = now()
                 async with connect(f"ws://127.0.0.1:{args.port}/ws/player/",
-                                   additional_headers={"X-API-Key":token},
+                                   additional_headers=headers,
                                    ping_interval=20, open_timeout=10, close_timeout=1) as ws:
                     ready = json.loads(await asyncio.wait_for(ws.recv(), 10))
                     if ready["type"] != "player.ready":
@@ -151,6 +171,7 @@ async def receiver(args, room, i, metrics, initial_delay, has_spatial, mode, que
                     metrics.event("socket_ready", "ok", started)
                     metrics.connected.add(i)
                     refresh.set()
+                    metrics.probe(i, "reset")
                     seq = 0
                     good = 0
                     next_ping = now()
@@ -173,15 +194,20 @@ async def receiver(args, room, i, metrics, initial_delay, has_spatial, mode, que
                             metrics.event("clock_rtt", "ok", sent, len(json.dumps(packet)))
                             metrics.event("clock_server_processing", "ok",
                                           now()-(packet["server_send"]-packet["server_receive"]))
+                            received = now()
+                            if received - sent <= 5:
+                                metrics.probe(i, "clock", sample=[sent, packet["server_receive"],
+                                                                  packet["server_send"], received])
                             good += 1
                             if good == 3:
                                 refresh.set()
                         elif packet["type"] == "player.changed":
-                            if args.notification_jitter_ms:
-                                delay = jitter.uniform(0, args.notification_jitter_ms) / 1000
+                            mix = packet.get("mix") if args.push_mix else None
+                            delay = jitter.uniform(0, args.notification_jitter_ms) / 1000
+                            if mix is None:
                                 asyncio.get_running_loop().call_later(delay, refresh.set)
                             else:
-                                refresh.set()
+                                asyncio.get_running_loop().call_later(delay, accept_push, mix)
             except Exception as error:
                 if type(error).__name__ not in {"ConnectionClosedOK"}:
                     metrics.event("socket", type(error).__name__, started)
@@ -189,7 +215,9 @@ async def receiver(args, room, i, metrics, initial_delay, has_spatial, mode, que
                 await asyncio.sleep(1)
 
     # Startup manifest and initial state; periodic fetches use the cached manifest.
-    await request("manifest", "manifest")
+    manifest_status, _ = await request("manifest", "manifest")
+    if manifest_status == 200:
+        metrics.manifest_ok.add(i)
     refresh.set()
     tasks = [asyncio.create_task(f()) for f in (states, poll, announce, socket_loop)]
     try:
@@ -238,6 +266,18 @@ async def stages(args):
         if args.join_spacing_ms:
             pool = BlockingConnectionPool.from_url(settings.REDIS_URL, max_connections=8, timeout=10)
             queue = Redis.from_pool(pool)
+        if args.cached_player_python:
+            root = Path(__file__).resolve().parents[2]
+            probe = await asyncio.create_subprocess_exec(
+                args.cached_player_python, str(root / "test/sync_stress/receiver/cached_mix.py"),
+                env={**os.environ, "PYTHONPATH": str(root / "src/player/src")},
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            )
+            probe.stdin.write((json.dumps({"count": n, "sounds": sounds[:tracks]}) + "\n").encode())
+            if (await probe.stdout.readline()).strip() != b"ready":
+                await probe.wait()
+                raise RuntimeError("The native playback probe failed to initialize")
+            data.playback_probe = probe
         case_id = uuid4().hex
         tasks = [asyncio.create_task(receiver(args, selected[i % room_count], i, data, offsets[i],
                                               HAS_SPATIAL, mode, queue, case_id))
@@ -278,6 +318,26 @@ async def stages(args):
             row = {"receivers":n, "tracks":tracks, "rooms":room_count, "mode":mode,
                    "spatial_payload":HAS_SPATIAL, "duration_s":duration,
                    "startup_counts":dict(startup.status), **data.report()}
+            if data.playback_probe is not None:
+                observed_until = time.time()
+                data.playback_probe = None
+                output, _ = await probe.communicate()
+                if probe.returncode:
+                    raise RuntimeError("Native playback probe failed")
+                receipts = json.loads(output)
+                prepared = [(int(i), stamp, effective, source)
+                            for rev in revisions.values()
+                            for i, (stamp, effective, source) in receipts.get(rev, {}).items()
+                            if published <= stamp <= observed_until]
+                on_time = [i for i, stamp, effective, _ in prepared if stamp < effective]
+                row["cached_playback"] = {
+                    "direct_push": args.push_mix,
+                    "push_received": sum(len(data.direct_receipts[rev]) for rev in revisions.values()),
+                    "manifest_ok": len(data.manifest_ok), "clock_ready_and_installed": len(prepared),
+                    "before_effective_at": len(on_time),
+                    "before_effective_at_with_manifest": len(set(on_time) & data.manifest_ok),
+                    "first_install_source": dict(Counter(source for _, _, _, source in prepared)),
+                }
             if args.join_spacing_ms or args.notification_jitter_ms:
                 row["experiment"] = {
                     "join_spacing_ms": args.join_spacing_ms,
@@ -302,6 +362,9 @@ async def stages(args):
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            if args.cached_player_python and probe.returncode is None:
+                probe.kill()
+                await probe.wait()
             if queue is not None:
                 await queue.aclose()
         await asyncio.sleep(1)
@@ -320,6 +383,8 @@ if __name__ == "__main__":
     p.add_argument("--join-spacing-ms", type=int, default=0, help="Minimum spacing of reserved startup slots per room")
     p.add_argument("--notification-jitter-ms", type=int, default=0, help="Maximum added delay before acting on a notification")
     p.add_argument("--latency-seed", type=int, default=1)
+    p.add_argument("--push-mix", action="store_true", help="Accept mix state on the WebSocket")
+    p.add_argument("--cached-player-python", help="Player interpreter for native cached plan readiness measurements")
     args = p.parse_args()
     if min(args.join_spacing_ms, args.notification_jitter_ms) < 0:
         p.error("Timing options must be nonnegative")

@@ -116,6 +116,45 @@ class SocketTests(unittest.IsolatedAsyncioTestCase):
                     await task
             await asyncio.wait_for(closed.wait(), 2)
 
+    async def test_cached_socket_mix_reaches_scheduler_without_fetch(self):
+        send_mix = asyncio.Event()
+        connected = asyncio.Event()
+        player = Mock(master_gain=0.7, fs=48000, channels=1, device_info={"name": "Test"})
+        player.get_levels.return_value = {}
+        player.schedule_cosound.return_value = ()
+        app = tui.CosoundPlayerApp("key", {"1": "/cached/one.wav"}, player)
+        timeline = {"version": 1, "epoch": 1000, "effective_at": 1001,
+                    "revision": "new", "fade_seconds": 1, "previous_layers": []}
+        mix = {"program_id": 7, "layers": [{"sound_id": 1, "title": "Loop", "gain": 0.5}],
+               "playback_sync": timeline}
+
+        async def handler(ws):
+            self.assertEqual(ws.request.headers["X-CoSound-Mix-Version"], "1")
+            await ws.send(READY)
+            connected.set()
+            await send_mix.wait()
+            await ws.send(json.dumps({"type": "player.changed", "schema_version": 1, "mix": mix}))
+            await ws.wait_closed()
+
+        async with serve(handler, "127.0.0.1", 0) as server:
+            url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/ws/player/"
+            with (patch.dict(live.os.environ, {"COSOUND_WS_URL": url}),
+                  patch.object(tui, "get_player_info", return_value={"name": "Hall", "layers": []}) as get,
+                  patch.object(tui, "get_latest_manifest") as manifest):
+                async with app.run_test():
+                    async with asyncio.timeout(3):
+                        await connected.wait()
+                        while app._refresh_worker_running or app._live_status != "Connected":
+                            await asyncio.sleep(.01)
+                        calls_before_push = get.call_count
+                        send_mix.set()
+                        while app.player_info.get("playback_sync") != timeline:
+                            await asyncio.sleep(.01)
+                    self.assertEqual(get.call_count, calls_before_push)
+                    manifest.assert_not_called()
+                    player.schedule_cosound.assert_called_once_with(app.manifest, mix["layers"], timeline)
+                    self.assertEqual(app.player_info["name"], "Hall")
+
     async def test_clean_and_abrupt_disconnects_back_off_and_resync(self):
         refresh = Mock()
         status = Mock()
@@ -273,7 +312,7 @@ class PlayerUIUpdateTests(unittest.IsolatedAsyncioTestCase):
         listening = asyncio.Event()
         cancelled = asyncio.Event()
 
-        async def listen(api_key, refresh, status, *, on_vote):
+        async def listen(api_key, refresh, status, *, on_vote, on_mix):
             self.assertEqual(api_key, "key")
             status("Connected")
             on_vote()

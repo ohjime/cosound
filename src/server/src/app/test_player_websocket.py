@@ -1,5 +1,6 @@
 import asyncio
 import json
+import json
 from contextlib import asynccontextmanager
 from unittest.mock import patch
 
@@ -79,6 +80,23 @@ class PlayerSocketTests(TransactionTestCase):
             message = await socket.receive_output()
             self.assertJSONEqual(message["text"], {"type": "player.changed", "schema_version": 1})
         self.assertFalse(layer.groups.get(player_group_name(self.player.pk)))
+
+    async def test_mix_capable_and_legacy_receivers_share_the_room(self):
+        group = player_group_name(self.player.pk)
+        wire = json.dumps({"type": "player.changed", "schema_version": 1, "mix": {"layers": []}})
+        event = {"type": "player.changed", "player_id": self.player.pk, "mix_wire": wire}
+        capability = [(b"x-cosound-mix-version", b"1")]
+        async with (socket_connection(self.player.token, extra_headers=capability) as direct,
+                    socket_connection(self.player.token) as legacy):
+            await self.assert_ready(direct)
+            await self.assert_ready(legacy)
+            await get_channel_layer().group_send(group, event)
+            self.assertEqual((await direct.receive_output())["text"], wire)
+            self.assertJSONEqual((await legacy.receive_output())["text"],
+                                 {"type": "player.changed", "schema_version": 1})
+            await database_sync_to_async(Player.objects.filter(pk=self.player.pk).update)(token="rotated")
+            await get_channel_layer().group_send(group, event)
+            self.assertEqual(await direct.receive_output(), {"type": "websocket.close", "code": 4401})
 
     async def test_rotation_revokes_existing_subscription(self):
         async with socket_connection(self.player.token) as socket:

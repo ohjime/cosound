@@ -1,4 +1,4 @@
-"""Authenticated change notifications; HTTP remains the source of player state."""
+"""Authenticated room updates, clock probes, and HTTP recovery on reconnect."""
 
 import asyncio
 import json
@@ -13,6 +13,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, ConnectionClosedOK, InvalidStatus, WebSocketException
 
 from app.client import API_BASE_URL
+from app.playback import PlaybackPlan
 from app.sync import ServerClock, finite_number
 
 READY_TIMEOUT = 15
@@ -118,7 +119,7 @@ async def _clock_messages(websocket, clock: ServerClock, refresh):
 
 
 async def _receive_changes(websocket, refresh: Callable[[], None], status,
-                           on_vote=None, seen_votes=None, clock=None) -> None:
+                           on_vote=None, seen_votes=None, clock=None, on_mix=None) -> None:
     if seen_votes is None:
         seen_votes = deque(maxlen=512)
     # A successful handshake isn't sufficient: the server must have joined the
@@ -137,7 +138,21 @@ async def _receive_changes(websocket, refresh: Callable[[], None], status,
         event = _event(message)
         if event is None:
             continue
-        if event.get("type") in ("player.changed", "player.ready"):
+        if event.get("type") == "player.changed" and on_mix is not None and "mix" in event:
+            mix = event["mix"]
+            try:
+                PlaybackPlan.parse(mix["playback_sync"], mix["layers"])
+                if type(mix["program_id"]) is not int:
+                    raise ValueError("Invalid mix program")
+            except (AttributeError, KeyError, TypeError, ValueError):
+                refresh()
+            else:
+                on_mix({key: mix[key] for key in
+                        ("playback_sync", "layers", "program_id", "sleeping", "activated_at")
+                        if key in mix})
+                if event.get("refresh_metadata") is True:
+                    refresh()
+        elif event.get("type") in ("player.changed", "player.ready"):
             refresh()
         elif event.get("type") == "player.vote_received" and on_vote is not None:
             vote_id = event.get("vote_id")
@@ -162,6 +177,7 @@ async def watch_player_changes(
     url: str | None = None,
     on_vote: Callable[..., None] | None = None,
     clock: ServerClock | None = None,
+    on_mix: Callable[[dict], None] | None = None,
 ) -> None:
     """Listen until cancelled, reconnecting with bounded, jittered backoff.
 
@@ -176,6 +192,10 @@ async def watch_player_changes(
         status("Check connection URL (polling active)")
         return
 
+    headers = {"X-API-Key": api_key}
+    if on_mix is not None:
+        headers["X-CoSound-Mix-Version"] = "1"
+
     status("Connecting…")
     retry_delay = 1.0
     seen_votes = deque(maxlen=512)
@@ -185,15 +205,15 @@ async def watch_player_changes(
         try:
             async with _PlayerConnection(
                 socket_url,
-                additional_headers={"X-API-Key": api_key},
+                additional_headers=headers,
                 open_timeout=10,
                 ping_interval=20,
                 ping_timeout=20,
                 close_timeout=5,
-                max_size=4096,
+                max_size=65536 if on_mix is not None else 4096,
                 max_queue=16,
             ) as websocket:
-                await _receive_changes(websocket, refresh, status, on_vote, seen_votes, clock)
+                await _receive_changes(websocket, refresh, status, on_vote, seen_votes, clock, on_mix)
         except asyncio.CancelledError:
             raise
         except InvalidStatus as error:

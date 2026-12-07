@@ -34,7 +34,7 @@ from app.client import (
 from app.conditioning import CONDITION_SAMPLE_RATE, condition_manifest
 from app.live import watch_player_changes
 from app.playback import PlaybackPlan
-from app.sync import ServerClock
+from app.sync import ServerClock, finite_number
 from app.utils import the_love_life_you_wish_you_had
 
 ROOT_DIR = os.path.join(os.path.dirname(__file__), "..", "..")
@@ -607,6 +607,8 @@ class CosoundPlayerApp(App):
         self._refresh_generation = 0
         self._refresh_worker_running = False
         self._refresh_lock = Lock()
+        self._pending_mix = None
+        self._http_refresh_pending = False
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="header"):
@@ -657,6 +659,7 @@ class CosoundPlayerApp(App):
         await watch_player_changes(
             self.api_key, self.refresh_cosound, self._show_live_status,
             on_vote=self.player.play_vote_chime,
+            on_mix=self.refresh_cosound,
             **timing,
         )
 
@@ -700,9 +703,16 @@ class CosoundPlayerApp(App):
         revision = timing.get("revision") if isinstance(timing, dict) else None
         return (info.get("program_id"), layers, revision)
 
-    def refresh_cosound(self) -> None:
+    def refresh_cosound(self, mix=None) -> None:
         """Request a refresh, coalescing requests that arrive during one."""
         with self._refresh_lock:
+            if mix is None:
+                self._http_refresh_pending = True
+            else:
+                newest = self._pending_mix or self.player_info
+                if self._older_mix(mix, newest):
+                    return
+                self._pending_mix = mix
             self._refresh_generation += 1
             start_worker = not self._refresh_worker_running
             if start_worker:
@@ -723,16 +733,23 @@ class CosoundPlayerApp(App):
             while True:
                 with self._refresh_lock:
                     generation = self._refresh_generation
+                    mix = self._pending_mix
+                    self._pending_mix = None
+                    if mix is None:
+                        self._http_refresh_pending = False
 
                 try:
-                    self._run_refresh()
+                    if mix is None:
+                        self._run_refresh()
+                    elif not self._older_mix(mix, self.player_info):
+                        self._run_refresh({**self.player_info, **mix})
                 except Exception as error:
                     self.call_from_thread(
                         self._show_refresh_error_if_latest, generation, error
                     )
 
                 with self._refresh_lock:
-                    if generation == self._refresh_generation:
+                    if generation == self._refresh_generation and not self._http_refresh_pending:
                         self._refresh_worker_running = False
                         stopped_normally = True
                         return
@@ -745,19 +762,31 @@ class CosoundPlayerApp(App):
                 with self._refresh_lock:
                     self._refresh_worker_running = False
 
-    def _run_refresh(self) -> None:
-        """Fetch, prepare, and apply one serialized player refresh."""
-        info = get_player_info(self.api_key)
-        # Runtime policy is independent of optional audio preparation. Apply it
-        # as soon as the authoritative snapshot arrives so a missing or corrupt
-        # layer cannot indefinitely delay a changed fallback poll interval.
-        self.call_from_thread(self._sync_state_refresh_interval, info)
-        # Program changes can bring a new chime even when a sound download
-        # fails. Install it independently of the layer transition.
-        try:
-            self._sync_vote_chime(info)
-        except Exception as error:
-            self.log(f"Vote chime refresh failed: {error}")
+    @staticmethod
+    def _older_mix(candidate, current):
+        incoming = candidate.get("playback_sync") or {}
+        installed = current.get("playback_sync") or {}
+        if not isinstance(incoming, dict) or not isinstance(installed, dict):
+            return False
+        start, last = incoming.get("effective_at"), installed.get("effective_at")
+        return finite_number(start) and finite_number(last) and start < last
+
+    def _run_refresh(self, info=None) -> None:
+        """Prepare a pushed mix or reconcile the whole room snapshot over HTTP."""
+        if info is None:
+            info = get_player_info(self.api_key)
+            if info.get("playback_sync") and self._older_mix(info, self.player_info):
+                return
+            # Runtime policy is independent of optional audio preparation. Apply it
+            # as soon as the authoritative snapshot arrives so a missing or corrupt
+            # layer cannot indefinitely delay a changed fallback poll interval.
+            self.call_from_thread(self._sync_state_refresh_interval, info)
+            # Program changes can bring a new chime even when a sound download
+            # fails. Install it independently of the layer transition.
+            try:
+                self._sync_vote_chime(info)
+            except Exception as error:
+                self.log(f"Vote chime refresh failed: {error}")
         manifest = dict(self.manifest)
 
         # Same cosound as last time: leave audio and the history list alone,

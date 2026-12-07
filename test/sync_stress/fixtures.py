@@ -10,14 +10,14 @@ SpatialSpeaker = getattr(models, "SpatialSpeaker", None)
 HAS_SPATIAL = SpatialRoom is not None
 
 
-def seed():
+def seed(room_count=4):
     manager = Manager.objects.create(user=User.objects.create_user(username="sync-bench"), name="Test")
     sounds = Sound.objects.bulk_create(
         [Sound(title=f"Benchmark loop {i:02}", file=f"test/{i:02}.wav", published=True) for i in range(1, 33)]
     )
     ids = [s.pk for s in sounds]
     rooms = []
-    for i in range(4):
+    for i in range(room_count):
         p = Player.objects.create(manager=manager, name=f"Test room {i+1}")
         p.program.collection.set(ids)
         if HAS_SPATIAL:

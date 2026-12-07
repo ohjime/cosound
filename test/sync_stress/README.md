@@ -14,6 +14,9 @@ fourth value is `live` (2 s WS timing probes, 30 s fallback poll, and
 25 s speaker-presence heartbeat on spatial builds) or `poll5` (no WS;
 5 s HTTP poll to simulate a fast fallback, plus presence where supported)
 or `poll30` (same fault, with the stock 30 s cadence).
+For a fixed-total comparison of 100 receivers, use cases `100,4,1,live`
+and `100,4,10,live`. The latter distributes ten receivers to each of ten
+rooms and changes every active room during the measurement.
 The receiver identities, rooms, media references and API keys are fake.
 No votes, recommendation jobs, audio downloads, audio rendering, TLS proxy
 or public network traffic run. Two speaker channels are registered per

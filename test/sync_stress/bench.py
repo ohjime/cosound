@@ -231,7 +231,6 @@ async def receiver(args, room, i, metrics, initial_delay, has_spatial, mode, que
 
 async def stages(args):
     from fixtures import seed, configure, change_mix, HAS_SPATIAL
-    rooms, sounds = await asyncio.to_thread(seed)
     # players, tracks, rooms, scenario, measured seconds. Model the real 30 s / 25 s cadence.
     sweep = [(0,4,1,"live"), *[(n,4,1,"live") for n in (1,2,3,4,5,6,7,10,20,40,60,80,100)],
              *[(n,t,r,"live") for n in (2,3,4) for r in (1,2) for t in (8,16)],
@@ -241,6 +240,7 @@ async def stages(args):
         sweep = [(0,4,1,"live"), (2,4,1,"live"), (4,8,2,"live"), (20,4,1,"poll5")]
     if args.case:
         sweep = [(int(n), int(t), int(r), mode) for n,t,r,mode in (c.split(",") for c in args.case)]
+    rooms, sounds = await asyncio.to_thread(seed, max(case[2] for case in sweep))
     rng = random.Random(20261207)
     for n, tracks, room_count, mode in sweep:
         selected = rooms[:room_count]
@@ -395,7 +395,7 @@ if __name__ == "__main__":
     for case in args.case or []:
         try:
             n,t,r,mode = case.split(",")
-            assert 0 <= int(n) <= 300 and 1 <= int(t) <= 32 and 1 <= int(r) <= 4 and mode in ("live","poll5","poll30")
+            assert 0 <= int(n) <= 300 and 1 <= int(t) <= 32 and 1 <= int(r) <= max(4, int(n)) and mode in ("live","poll5","poll30")
         except (ValueError, AssertionError):
             p.error(f"invalid --case: {case}")
     from urllib.parse import urlsplit

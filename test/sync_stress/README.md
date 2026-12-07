@@ -68,3 +68,35 @@ different receiver implementation and its own benchmark.
 Receiver-side clock and reconnect tests are documented in [receiver/README.md](receiver/README.md).
 Use `python3 test/sync_stress/plot.py /path/to/results.jsonl load.svg` for a
 one-room, four-track trend graph.
+
+## Receiver startup queue experiment
+
+With `--spread 0`, all simulated receivers request entry together.
+Set `--join-spacing-ms 250` to have Redis assign room-specific startup slots
+250 ms apart, in the order Redis processes arrivals. The harness waits for
+its slot before requesting the manifest. A cancelled receiver can leave an
+unused slot. Keys expire after the final slot. This prototype models admission
+in the test harness. A deployed implementation would need a server endpoint
+that grants slots to players before their first manifest request.
+
+Use `--notification-jitter-ms 100 --latency-seed 1` to postpone acting on
+each mix-change notification by an independently sampled 0–100 ms per receiver.
+The same seed repeats the draws. The range is a scenario assumption. Random
+samples exercise variability; a worst-case test must explicitly choose the
+delay bound. This option models notification delay only. Clock probes and HTTP
+transit times retain their measured loopback timings.
+
+For a paired comparison, run each case in a fresh isolated stack with identical
+arguments and change only `--join-spacing-ms`. Read startup rate-limit counts,
+how many receivers are connected, and how many fetch the revision within two
+seconds. A queue changes the startup burst; steady polling still consumes the
+room quota.
+
+In an isolated one-room comparison, 40 receivers attempted to join together
+with four tracks, a 16-second warm-up, a six-second measurement window and
+0–100 ms of added notification delay (seed 1). Both runs ended with 40 sockets
+connected. With immediate admission, 40 receivers fetched the new revision
+within two seconds. With 250 ms between startup slots, the final slot was
+9.748 seconds out and all 40 post-change state requests received HTTP 429.
+The synthetic clients continued connecting even after a manifest HTTP error.
+This single pair of runs measures this pacing policy on the local stack.

@@ -10,9 +10,11 @@ import random
 import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import django
+from django.conf import settings
+from redis.asyncio import Redis
 from websockets.asyncio.client import connect
 
 now = time.monotonic
@@ -31,6 +33,7 @@ class Metrics:
         self.resources = defaultdict(list)
         self.cgroups = dict(zip(("web", "db", "redis"), (Path("/sys/fs/cgroup") / p.lstrip("/") for p in cgroups)))
         self.pushes = []
+        self.join_waits = []
         self.connected = set()
         self.revisions = defaultdict(dict)
 
@@ -83,9 +86,26 @@ def http(port, token, endpoint, body=None):
         return "transport_error", b""
 
 
-async def receiver(args, room, i, metrics, initial_delay, has_spatial, mode):
+# One atomic reservation per arriving receiver. Redis time keeps concurrent
+# reservations in order even when the harness uses more than one client.
+RESERVE_JOIN = """
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+local slot = math.max(now, tonumber(redis.call('GET', KEYS[1]) or 0))
+local next_slot = slot + tonumber(ARGV[1])
+redis.call('SET', KEYS[1], next_slot, 'PX', next_slot - now + 1000)
+return slot - now
+"""
+
+
+async def receiver(args, room, i, metrics, initial_delay, has_spatial, mode, queue, case_id):
     await asyncio.sleep(initial_delay)
     pk, token = room
+    if args.join_spacing_ms:
+        wait_ms = await queue.eval(RESERVE_JOIN, 1, f"sync-bench:{case_id}:{pk}", args.join_spacing_ms)
+        await asyncio.sleep(wait_ms / 1000)
+        metrics.join_waits.append(wait_ms)
+    jitter = random.Random(f"{args.latency_seed}:{i}")
     refresh = asyncio.Event()
     presence = {"instance_id": str(UUID(int=i+1)), "name": f"Receiver {i+1}", "channels": [0, 1]}
 
@@ -157,7 +177,11 @@ async def receiver(args, room, i, metrics, initial_delay, has_spatial, mode):
                             if good == 3:
                                 refresh.set()
                         elif packet["type"] == "player.changed":
-                            refresh.set()
+                            if args.notification_jitter_ms:
+                                delay = jitter.uniform(0, args.notification_jitter_ms) / 1000
+                                asyncio.get_running_loop().call_later(delay, refresh.set)
+                            else:
+                                refresh.set()
             except Exception as error:
                 if type(error).__name__ not in {"ConnectionClosedOK"}:
                     metrics.event("socket", type(error).__name__, started)
@@ -210,7 +234,10 @@ async def stages(args):
         data.live = True
         spread = args.spread if args.spread is not None else min(10, args.warmup/2)
         offsets = [rng.uniform(0, spread) for _ in range(n)]
-        tasks = [asyncio.create_task(receiver(args, selected[i % room_count], i, data, offsets[i], HAS_SPATIAL, mode))
+        queue = Redis.from_url(settings.REDIS_URL) if args.join_spacing_ms else None
+        case_id = uuid4().hex
+        tasks = [asyncio.create_task(receiver(args, selected[i % room_count], i, data, offsets[i],
+                                              HAS_SPATIAL, mode, queue, case_id))
                  for i in range(n)]
         try:
             await asyncio.sleep(args.warmup)
@@ -231,6 +258,9 @@ async def stages(args):
                     changed = True
                 await asyncio.sleep(min(1, max(0, deadline-now())))
                 data.sample()
+            for task in tasks:
+                if task.done() and not task.cancelled():
+                    task.result()
             seen = [(stamp-published)*1000 for rev in revisions.values()
                     for stamp in data.revisions[rev].values()]
             data.pushes.append({"received":len(seen), "expected":n, "p95_refresh_ms":pct(seen),
@@ -238,6 +268,14 @@ async def stages(args):
             row = {"receivers":n, "tracks":tracks, "rooms":room_count, "mode":mode,
                    "spatial_payload":HAS_SPATIAL, "duration_s":duration,
                    "startup_counts":dict(startup.status), **data.report()}
+            if args.join_spacing_ms or args.notification_jitter_ms:
+                row["experiment"] = {
+                    "join_spacing_ms": args.join_spacing_ms,
+                    "admitted": len(data.join_waits) if queue is not None else None,
+                    "max_assigned_wait_ms": max(data.join_waits, default=0),
+                    "notification_jitter_ms": args.notification_jitter_ms,
+                    "latency_seed": args.latency_seed,
+                }
             with (Path(args.out)/"results.jsonl").open("a") as file:
                 file.write(json.dumps(row)+"\n")
             print(json.dumps(row), flush=True)
@@ -252,6 +290,8 @@ async def stages(args):
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            if queue is not None:
+                await queue.aclose()
         await asyncio.sleep(1)
 
 
@@ -265,7 +305,12 @@ if __name__ == "__main__":
     p.add_argument("--seconds", type=int)
     p.add_argument("--warmup", type=int, default=14)
     p.add_argument("--spread", type=float, help="stagger receiver starts across this many seconds")
+    p.add_argument("--join-spacing-ms", type=int, default=0, help="Minimum spacing of reserved startup slots per room")
+    p.add_argument("--notification-jitter-ms", type=int, default=0, help="Maximum added delay before acting on a notification")
+    p.add_argument("--latency-seed", type=int, default=1)
     args = p.parse_args()
+    if min(args.join_spacing_ms, args.notification_jitter_ms) < 0:
+        p.error("Timing options must be nonnegative")
     if not 1 <= args.port <= 65535 or not 2 <= args.warmup <= 120 or args.seconds is not None and not 4 <= args.seconds <= 300:
         p.error("port, warmup or measurement duration outside allowed bound")
     if args.spread is not None and not 0 <= args.spread < args.warmup:
@@ -276,7 +321,6 @@ if __name__ == "__main__":
             assert 0 <= int(n) <= 100 and 1 <= int(t) <= 32 and 1 <= int(r) <= 4 and mode in ("live","poll5","poll30")
         except (ValueError, AssertionError):
             p.error(f"invalid --case: {case}")
-    from django.conf import settings
     from urllib.parse import urlsplit
     import os
     database = settings.DATABASES["default"]

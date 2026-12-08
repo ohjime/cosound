@@ -118,7 +118,7 @@ class SleepingPlayerCardTests(TestCase):
         self.assertContains(response, "data-vote-reactions")
         self.assertNotContains(response, "data-vote-prompt-card")
         self.assertContains(response, "data-submit-vote")
-        self.assertContains(response, "Submit Vote")
+        self.assertContains(response, ">SUBMIT VOTE</button>")
         self.assertContains(response, 'aria-disabled="true"')
         self.assertContains(response, 'hx-trigger="vote:submit"')
         self.assertContains(response, "Please select Like or Dislike before submitting your vote.")

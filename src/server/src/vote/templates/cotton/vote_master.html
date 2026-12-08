@@ -1,16 +1,16 @@
 <c-vars throttle_seconds_left="0" />
-<div class="join grid h-8 w-full overflow-hidden rounded-t-2xl">
+<div class="grid h-8 w-full overflow-hidden rounded-t-2xl">
     <button type="button" data-nfc-vote data-submit-vote aria-label="Submit Vote" aria-disabled="true"
             :aria-disabled="hasVoteChoice ? 'false' : 'true'" :aria-describedby="showVoteHint ? 'vote-selection-hint' : null"
             x-show="secondsLeft === 0 && !playerSleeping"
             x-transition.opacity.duration.200ms
             :disabled="secondsLeft > 0 || playerSleeping"
             {% if throttle_seconds_left %}style="display: none" disabled{% endif %}
-            class="vote-submit btn btn-sm join-item col-start-1 row-start-1 h-8 w-full gap-2 px-2"
+            class="vote-submit btn btn-sm col-start-1 row-start-1 h-8 w-full gap-2 px-2 max-[240px]:text-[10px]"
             hx-post="{% url 'vote:submit_vote' %}?{{ request.GET.urlencode }}"
             :hx-vals="submissionPayload" hx-trigger="vote:submit" hx-swap="none" hx-disabled-elt="this"
             @click="if (requestVote()) $dispatch('vote:submit')"
-            @htmx:before-request="voteError = ''">Submit Vote</button>
+            @htmx:before-request="voteError = ''">SUBMIT VOTE</button>
     <div data-vote-cooldown x-cloak x-show="secondsLeft > 0"
          class="col-start-1 row-start-1 flex h-8 items-center justify-center gap-x-2 bg-black/90 px-1 text-center text-white">
         <span class="text-xs font-medium max-[290px]:sr-only">Next vote in</span>

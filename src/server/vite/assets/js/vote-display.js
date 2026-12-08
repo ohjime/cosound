@@ -13,6 +13,7 @@ export function voteDisplay(initialLayers = [], initialSleeping = false) {
         activationComplete: false,
         activationError: "",
         voteError: "",
+        voteSubmitting: false,
         secondsLeft: 0,
         timer: null,
         deadline: 0,
@@ -89,7 +90,7 @@ export function voteDisplay(initialLayers = [], initialSleeping = false) {
         },
 
         setVoteChoice(value, button) {
-            if (!this.playerSleeping && !this.secondsLeft && (value === 0 || value === 1)) {
+            if (!this.voteSubmitting && !this.playerSleeping && !this.secondsLeft && (value === 0 || value === 1)) {
                 this.pleasant = value;
                 this.clearVoteHint();
                 if (button?.animate && !globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
@@ -102,8 +103,18 @@ export function voteDisplay(initialLayers = [], initialSleeping = false) {
             }
         },
 
+        beginVoteSubmission() {
+            this.voteError = "";
+            this.voteSubmitting = true;
+        },
+
+        finishVoteSubmission(successful) {
+            this.voteSubmitting = false;
+            if (!successful) this.voteError = "Couldn’t confirm your vote. Please try again.";
+        },
+
         requestVote() {
-            if (this.playerSleeping || this.secondsLeft) return false;
+            if (this.voteSubmitting || this.playerSleeping || this.secondsLeft) return false;
             if (this.hasVoteChoice) return true;
             this.clearVoteHint();
             this.showVoteHint = true;

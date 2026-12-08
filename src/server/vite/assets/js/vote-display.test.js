@@ -238,3 +238,22 @@ test("successful votes and throttled votes use the server cooldown and unlock at
     display.setVoteChoice(0);
     assert.equal(display.pleasant, 0);
 });
+
+test("pending votes lock the selection and unlock for retry if the request fails", () => {
+    const display = voteDisplay();
+    display.setVoteChoice(1);
+    assert.equal(display.requestVote(), true);
+    display.beginVoteSubmission();
+    assert.equal(display.voteSubmitting, true);
+    display.setVoteChoice(0);
+    assert.equal(display.pleasant, 1);
+    assert.equal(display.requestVote(), false);
+    display.finishVoteSubmission(false);
+    assert.equal(display.voteSubmitting, false);
+    assert.match(display.voteError, /Couldn’t confirm/);
+    assert.equal(display.requestVote(), true);
+    display.beginVoteSubmission();
+    display.finishVoteSubmission(true);
+    assert.equal(display.voteError, "");
+    assert.equal(display.voteSubmitting, false);
+});

@@ -24,9 +24,10 @@
         <article class="w-full max-w-200 text-base-content rounded-3xl overflow-hidden text-left">
             <div class="px-6 sm:px-12 pb-20">
                 {% if program %}
+                    <p data-vote-playing-label class="mb-2 text-center text-sm font-medium text-base-content/70">Playing around you</p>
                     <h1 data-vote-post-title class="font-sans text-[30px] font-semibold leading-[110%] tracking-[-0.02em] text-center sm:text-[44px]">{{ program.post.title }}</h1>
                 {% endif %}
-                <div class="mb-8 mt-6 flex w-full flex-col items-center">
+                <div class="mb-8 flex w-full flex-col items-center {% if program %}mt-8 sm:mt-10{% else %}mt-6{% endif %}">
                     <c-vote-display :layers="layers" :program="program" :choice="choice" :sleeping="sleeping" :throttle_seconds_left="throttle_seconds_left" />
                 </div>
                 <div x-data="{ active: {% if program %}'description'{% else %}'about'{% endif %} }" class="mx-auto max-w-160">

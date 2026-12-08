@@ -34,7 +34,7 @@
     <div data-vote-card class="contents">
         <figure class="relative ring-7 ring-neutral-content/70 rounded-t-md mx-6 mt-7 overflow-visible bg-base-300">
             <c-vote-layer-indicator-dock><c-vote-card-header><c-vote-layer-indicator /></c-vote-card-header></c-vote-layer-indicator-dock>
-            <div class="aspect-square min-h-32 w-full rounded-t-md overflow-hidden">
+            <div class="aspect-square w-full rounded-t-md overflow-hidden">
                 <c-vote-card-figure><c-vote-layer-carousel /></c-vote-card-figure>
             </div>
             <template x-if="carouselSlides.length > 1">
@@ -42,7 +42,7 @@
             </template>
         </figure>
         <c-vote-reactions />
-        <div class="relative ring-5 ring-amber-600/60 mx-4 mb-10 rounded-xs rounded-b-2xl bg-white/65 text-black">
+        <div class="relative ring-5 ring-amber-600/60 mx-4 mb-4 rounded-xs rounded-b-2xl bg-white/65 text-black">
             <div class="h-30 overflow-y-auto py-2 px-4">
                 <c-vote-card-body><c-vote-sound-details /></c-vote-card-body>
             </div>
@@ -51,8 +51,10 @@
             </div>
         </div>
         <div data-vote-transport
-             class="absolute z-10 bottom-0 left-1/2 -translate-x-1/2 ring-6 ring-[#2d2d2d]/60 drop-shadow-2xl flex justify-center rounded-t-2xl bg-base-100 w-52 max-w-[calc(100%-1rem)] overflow-hidden">
+             class="absolute z-10 bottom-0 left-1/2 -translate-x-1/2 ring-6 ring-[#2d2d2d]/60 drop-shadow-2xl flex justify-center rounded-t-2xl bg-base-100 w-52 max-w-[calc(100%-1rem)]">
             <c-vote-master :throttle_seconds_left="throttle_seconds_left" />
+            <p x-cloak x-show="voteError" x-text="voteError" role="alert"
+               class="absolute inset-x-0 bottom-full mb-1 rounded-lg bg-neutral-900 px-2 py-1 text-center text-xs text-white"></p>
         </div>
     </div>
 </c-core-card>

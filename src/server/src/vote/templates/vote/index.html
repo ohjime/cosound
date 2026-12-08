@@ -1,6 +1,5 @@
 {% extends "core/base.html" %}
 {% block title %}Vote{% endblock title %}
-{% block page_padding %}px-2 min-[320px]:px-6{% endblock page_padding %}
 {% block content %}
     {% include "vote/index.html#initial" %}
 {% endblock content %}
@@ -23,7 +22,7 @@
 {% partialdef tab_vote %}
     {% if player %}
         <article class="w-full max-w-200 text-base-content rounded-3xl overflow-hidden text-left">
-            <div class="px-3 sm:px-12 pb-20">
+            <div class="px-6 sm:px-12 pb-20">
                 {% if program %}
                     {% if program.post.announcers_call == "Presenting" %}
                         <c-core-post-heading :post="program.post" :announcersCall="player.name" hideDate="true" />

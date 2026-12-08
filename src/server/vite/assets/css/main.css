@@ -316,8 +316,7 @@
 }
 
 .vote-room-subtitle {
-  max-inline-size: calc(var(--vote-card-width) + 1.5rem);
-  margin-inline: auto;
+  margin-inline: max(-.5rem, calc((100% - var(--vote-card-width) - 2rem) / 2));
   text-wrap: balance;
 }
 

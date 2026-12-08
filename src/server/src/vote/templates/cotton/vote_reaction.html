@@ -1,9 +1,10 @@
 <c-vars value="1" label="Upvote" />
 <div class="relative grid min-w-0 place-items-center">
     <span data-vote-hint-arrow aria-hidden="true" x-cloak x-show="showVoteHint" x-transition.opacity.duration.150ms
-          class="pointer-events-none absolute bottom-full z-20 mb-1 text-white drop-shadow-md">
-        <svg class="size-5 motion-safe:animate-bounce" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-            <path d="M12 4v15m-6-6 6 6 6-6" stroke-linecap="round" stroke-linejoin="round"/>
+          class="pointer-events-none absolute bottom-full z-20 mb-1 text-white">
+        <svg class="size-8 drop-shadow-[0_3px_4px_rgba(0,0,0,.85)] motion-safe:animate-bounce" viewBox="0 0 32 32" fill="none" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16 5v21m-8-8 8 8 8-8" stroke="#09090b" stroke-width="9" />
+            <path d="M16 5v21m-8-8 8 8 8-8" stroke="currentColor" stroke-width="5" />
         </svg>
     </span>
 <button type="button" data-vote-reaction aria-label="{{ label }}" :aria-pressed="pleasant === {{ value }}"

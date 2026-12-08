@@ -69,15 +69,15 @@
                          @keydown.end.prevent="openTab('about', true)">
                         <button type="button" role="tab" id="vote-description-tab" x-ref="description" aria-controls="vote-description" aria-selected="true"
                                 :aria-selected="active === 'description'" :tabindex="active === 'description' ? 0 : -1" @click="openTab('description')"
-                                :class="active === 'description' ? 'btn-neutral' : 'btn-ghost'" class="btn h-auto min-h-11 min-w-0 flex-1 whitespace-normal wrap-anywhere px-1 text-center text-sm sm:flex-initial sm:px-4 sm:text-base">Mix Description</button>
+                                :class="active === 'description' ? 'btn-neutral' : 'btn-ghost'" class="btn h-auto min-h-11 min-w-0 flex-1 whitespace-normal wrap-anywhere px-1 text-center text-sm uppercase sm:flex-initial sm:px-4 sm:text-base">Mix Description</button>
                         <button type="button" role="tab" id="vote-comments-tab" x-ref="comments" aria-controls="vote-comments" aria-selected="false" tabindex="-1"
                                 :aria-selected="active === 'comments'" :tabindex="active === 'comments' ? 0 : -1" @click="openTab('comments')"
-                                :class="active === 'comments' ? 'btn-neutral' : 'btn-ghost'" class="btn h-auto min-h-11 min-w-0 flex-1 whitespace-normal wrap-anywhere px-1 text-center text-sm sm:flex-initial sm:px-4 sm:text-base flex-wrap gap-1">
+                                :class="active === 'comments' ? 'btn-neutral' : 'btn-ghost'" class="btn h-auto min-h-11 min-w-0 flex-1 whitespace-normal wrap-anywhere px-1 text-center text-sm uppercase sm:flex-initial sm:px-4 sm:text-base flex-wrap gap-1">
                             Discussion {% include "vote/discussion.html#count" %}
                         </button>
                         <button type="button" role="tab" id="vote-about-tab" x-ref="about" aria-controls="vote-about" aria-selected="false" tabindex="-1"
                                 :aria-selected="active === 'about'" :tabindex="active === 'about' ? 0 : -1" @click="openTab('about')"
-                                :class="active === 'about' ? 'btn-neutral' : 'btn-ghost'" class="btn h-auto min-h-11 min-w-0 flex-1 whitespace-normal wrap-anywhere px-1 text-center text-sm sm:flex-initial sm:px-4 sm:text-base">About This Place</button>
+                                :class="active === 'about' ? 'btn-neutral' : 'btn-ghost'" class="btn h-auto min-h-11 min-w-0 flex-1 whitespace-normal wrap-anywhere px-1 text-center text-sm uppercase sm:flex-initial sm:px-4 sm:text-base">About This Place</button>
                     </div>
                     <section id="vote-description" role="tabpanel" aria-labelledby="vote-description-tab" tabindex="0" x-show="active === 'description'">
                         {% if program.post.announcers_call != "Presenting" %}

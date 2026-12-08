@@ -430,7 +430,7 @@ UNFOLD = {
                         "link": reverse_lazy("admin:core_post_changelist"),
                     },
                     {
-                        "title": _("Player programs"),
+                        "title": _("Programs"),
                         "icon": "description",
                         "link": reverse_lazy("admin:core_playerprogram_changelist"),
                     },

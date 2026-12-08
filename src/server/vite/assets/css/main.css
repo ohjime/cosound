@@ -244,14 +244,23 @@
 [data-vote-tone="like"] {
     --vote-accent: #15ed78;
     --vote-bright: #b9ffd7;
+    --vote-thumb-border: #08713a;
+    --vote-thumb-ink: #054829;
     --vote-glow: #35ff92aa;
     --vote-ambient-glow: #35ff9266;
 }
 [data-vote-tone="dislike"] {
     --vote-accent: #ff3e66;
     --vote-bright: #ffc2cf;
+    --vote-thumb-border: #a51335;
+    --vote-thumb-ink: #65091e;
     --vote-glow: #ff466daa;
     --vote-ambient-glow: #ff466d66;
+}
+[data-vote-reaction][aria-pressed="true"] {
+    background-color: var(--vote-accent);
+    border-color: var(--vote-thumb-border);
+    color: var(--vote-thumb-ink);
 }
 .vote-reaction-line {
     background: radial-gradient(ellipse at center, var(--vote-bright), var(--vote-accent) 88%);

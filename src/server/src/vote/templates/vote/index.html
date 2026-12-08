@@ -23,13 +23,6 @@
     {% if player %}
         <article class="w-full max-w-200 text-base-content rounded-3xl overflow-hidden text-left">
             <div class="px-6 sm:px-12 pb-20">
-                {% if program %}
-                    {% if program.post.announcers_call == "Presenting" %}
-                        <c-core-post-heading :post="program.post" :announcersCall="player.name" hideDate="true" />
-                    {% else %}
-                        <c-core-post-heading :post="program.post" hideDate="true" />
-                    {% endif %}
-                {% endif %}
                 <div class="mb-8 mt-6 flex w-full flex-col items-center">
                     <c-vote-display :layers="layers" :program="program" :choice="choice" :sleeping="sleeping" :throttle_seconds_left="throttle_seconds_left" />
                 </div>
@@ -42,12 +35,17 @@
                          @keydown.end.prevent="active = 'about'; $refs.about.focus()">
                         <button type="button" role="tab" id="vote-description-tab" x-ref="description" aria-controls="vote-description" aria-selected="true"
                                 :aria-selected="active === 'description'" :tabindex="active === 'description' ? 0 : -1" @click="active = 'description'"
-                                :class="active === 'description' ? 'btn-neutral' : 'btn-ghost'" class="btn min-w-0 px-2 sm:px-4">Description</button>
+                                :class="active === 'description' ? 'btn-neutral' : 'btn-ghost'" class="btn h-auto min-h-11 min-w-0 flex-1 whitespace-normal px-2 text-center sm:flex-initial sm:px-4">Mix Description</button>
                         <button type="button" role="tab" id="vote-about-tab" x-ref="about" aria-controls="vote-about" aria-selected="false" tabindex="-1"
                                 :aria-selected="active === 'about'" :tabindex="active === 'about' ? 0 : -1" @click="active = 'about'"
-                                :class="active === 'about' ? 'btn-neutral' : 'btn-ghost'" class="btn min-w-0 px-2 sm:px-4">About</button>
+                                :class="active === 'about' ? 'btn-neutral' : 'btn-ghost'" class="btn h-auto min-h-11 min-w-0 flex-1 whitespace-normal px-2 text-center sm:flex-initial sm:px-4">About This Place</button>
                     </div>
                     <section id="vote-description" role="tabpanel" aria-labelledby="vote-description-tab" tabindex="0" x-show="active === 'description'">
+                        {% if program.post.announcers_call == "Presenting" %}
+                            <c-core-post-heading :post="program.post" hideDate="true" hideCall="true" />
+                        {% else %}
+                            <c-core-post-heading :post="program.post" hideDate="true" />
+                        {% endif %}
                         <c-core-post-body :post="program.post" :body_html="body_html" />
                         <div class="max-w-160 mx-auto mt-12">
                             <c-core-discussion :comments_page="comments_page" :comment_body="comment_body" :comment_errors="comment_errors" :comment_count="comment_count" :has_commented="has_commented" :pagination_items="pagination_items" :discussion_url="discussion_url" :comment_url="comment_url" :dom_id="dom_id" />
@@ -57,7 +55,7 @@
                     <section id="vote-about" {% if program %}role="tabpanel" aria-labelledby="vote-about-tab" tabindex="0" x-cloak x-show="active === 'about'"{% endif %} class="font-sans text-[18px] leading-relaxed wrap-anywhere">
                         {% if program %}<template x-if="active === 'about'">{% endif %}
                             <div>
-                                <h2 class="mb-4 text-2xl font-semibold">About {{ player.name }}</h2>
+                                <h2 class="mb-4 text-center text-[30px] font-semibold leading-[110%] sm:text-[44px]">{{ player.name }}</h2>
                                 {% if player_bio_html %}
                                     <div data-player-bio class="[&_a]:underline [&_p]:mb-5 [&_img]:h-auto [&_img]:max-w-full [&_img]:rounded-xl [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6">{{ player_bio_html }}</div>
                                 {% else %}

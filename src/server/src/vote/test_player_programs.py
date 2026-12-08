@@ -46,7 +46,7 @@ class LocalVotePageTests(TestCase):
             kwargs={"slug": (program or self.player.program).post.slug},
         ) + "?" + urlencode(params or self.params)
 
-    def test_nfc_page_shows_post_without_tabs_or_audio(self):
+    def test_nfc_page_shows_post_and_venue_tabs_without_audio(self):
         response = self.page()
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, 'aria-label="Venue sections"')
@@ -62,7 +62,14 @@ class LocalVotePageTests(TestCase):
         self.assertNotContains(response, "mountStore(")
         self.assertNotContains(response, '<script>alert(1)</script>')
         self.assertNotContains(response, "VOTE SENT")
-        self.assertRegex(response.content.decode(), r">Reading room\s*</p>")
+        self.assertContains(response, "Mix Description")
+        self.assertContains(response, "About This Place")
+        top, panels = response.content.decode().split('<section id="vote-description"', 1)
+        self.assertNotIn(">Reading room</h2>", top)
+        self.assertNotRegex(top, r">\s*Listening together</h2>")
+        description, about = panels.split('<section id="vote-about"', 1)
+        self.assertRegex(description, r">\s*Listening together</h2>")
+        self.assertIn(">Reading room</h2>", about)
         self.assertNotContains(response, "Presenting")
         self.assertFalse(Vote.objects.exists())
         self.assertEqual(response.context["player"].pk, self.player.pk)
@@ -116,6 +123,7 @@ class LocalVotePageTests(TestCase):
         post.greeting_alignment = "right"
         post.article_font_size = 28
         post.announcers_call_font_size = 23
+        post.announcers_call = "Listen closely"
         post.save()
         response = self.page()
         self.assertContains(response, 'style="text-align: right"')
@@ -239,7 +247,8 @@ class LocalVotePageTests(TestCase):
         html = render_to_string("vote/index.html#post_login", request=request)
         self.assertIn('id="core-header"', html)
         self.assertIn('hx-swap-oob="outerHTML"', html)
-        self.assertIn(f"Welcome back, {self.user.username}", html)
+        self.assertIn("data-vote-greeting", html)
+        self.assertRegex(html, rf'data-vote-user-badge[^>]*>\s*{self.user.username}\s*</span>')
 
     def test_unauthenticated_save_and_vote_open_shared_guest_login(self):
         for url in (reverse("library:save"), reverse("vote:submit_vote") + "?" + urlencode(self.params)):

@@ -65,9 +65,13 @@
             </span>
         </div>
     </div>
-    {% if greet == "true" and user.is_authenticated %}
-        <p data-vote-welcome class="max-w-full whitespace-normal wrap-anywhere px-3 text-center text-sm font-semibold">
-            {% if user.is_anonymous_account %}Welcome, guest{% else %}Welcome back, {{ user.get_full_name|default:user.username }}{% endif %}
-        </p>
+    {% if greet == "true" %}
+        <div data-vote-welcome class="flex max-w-full flex-col items-center gap-2 px-4 pb-3 pt-1 text-center"
+             x-data="{ greetings: ['Welcome', 'Good to see you', 'Glad you’re here', 'Hello there'] }">
+            <p data-vote-greeting class="text-sm font-semibold" x-text="greetings[Math.floor(Math.random() * greetings.length)]">Welcome</p>
+            <span data-vote-user-badge class="badge badge-neutral h-auto max-w-full whitespace-normal wrap-anywhere px-3 py-1">
+                {% if user.is_authenticated %}{{ user.username }}{% else %}Guest{% endif %}
+            </span>
+        </div>
     {% endif %}
 </div>

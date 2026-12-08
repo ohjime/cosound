@@ -88,10 +88,17 @@ export function voteDisplay(initialLayers = [], initialSleeping = false) {
             this.startCooldown(detail?.seconds_left);
         },
 
-        setVoteChoice(value) {
+        setVoteChoice(value, button) {
             if (!this.playerSleeping && !this.secondsLeft && (value === 0 || value === 1)) {
                 this.pleasant = value;
                 this.clearVoteHint();
+                if (button?.animate && !globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+                    button.getAnimations().forEach((animation) => animation.cancel());
+                    button.animate(
+                        [{ scale: "0.91" }, { scale: "1.10", offset: 0.45 }, { scale: "1" }],
+                        { duration: 220, easing: "ease-out" },
+                    );
+                }
             }
         },
 

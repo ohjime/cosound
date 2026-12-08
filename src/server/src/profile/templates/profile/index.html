@@ -1,12 +1,19 @@
 {% partialdef modal %}
-    <c-core-modal title="Your profile">
+    <div data-profile-panel x-data="profileModalLayout" class="profile-modal-panel">
+        <header class="profile-modal-heading">
+            <h3 id="profile-modal-title" class="text-lg font-bold">Your profile</h3>
+            <form method="dialog">
+                <button type="submit" autofocus aria-label="Close profile" class="btn btn-sm btn-circle btn-ghost">✕</button>
+            </form>
+        </header>
         <c-profile-editor :form="form"
                           :has_custom_avatar="has_custom_avatar"
                           :clear_avatar_requested="clear_avatar_requested"
                           :avatar_url="avatar_url"
                           :preview_avatar_url="preview_avatar_url"
-                          :default_avatar_url="default_avatar_url" />
-    </c-core-modal>
+                          :default_avatar_url="default_avatar_url"
+                          :profile_action="profile_action" />
+    </div>
 {% endpartialdef %}
 {% partialdef post_update %}
     <c-core-header oob="true" />

@@ -9,6 +9,7 @@ import { installSoundscapeBridge } from './soundscape-store.js';
 import { installSoundSelectorGuard } from './sound-selector-guard.js';
 import { trimTrack } from './trim-track.js';
 import { voteDisplay } from './vote-display.js';
+import { profileModalLayout } from './profile-modal-layout.js';
 import './explore-fonts.js';
 
 window.htmx = htmx;
@@ -22,6 +23,7 @@ Alpine.data('cardDemo', () => cardDemo([], new URL('../images/nfc-flavor.png', i
 Alpine.data('layerCarousel', layerCarousel);
 Alpine.data('trimTrack', trimTrack);
 Alpine.data('voteDisplay', voteDisplay);
+Alpine.data('profileModalLayout', profileModalLayout);
 Alpine.start();
 
 // Start the intersection observer for scroll animations

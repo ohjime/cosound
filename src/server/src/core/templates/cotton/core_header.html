@@ -5,17 +5,18 @@
      class="select-none relative flex min-w-0 max-w-full flex-col justify-center items-center">
     <div x-data="{ authenticated: {{ user.is_authenticated|yesno:'true,false' }} }"
          class="group/header relative rounded-full motion-preset-oscillate-sm motion-duration-1500">
-        <!-- One full-cover hit target per auth state. Signed out it opens the login modal; signed in it opens the profile modal and also covers the avatar, which sits inside this same box. Everything below is decoration and is pointer-events-none. -->
+        <!-- The signed-in target also covers the overlapping avatar. On the vote page, the signed-out header uses only the separate Sign in button. -->
         {% if user.is_authenticated %}
             <button type="button"
                     data-page-loader
                     aria-label="Edit profile for {{ user.username }}"
                     title="Edit profile"
-                    hx-get="{% url 'profile:profile_modal' %}"
+                    aria-haspopup="dialog"
+                    hx-get="{% url 'profile:profile_modal' %}{% if greet == 'true' %}?surface=vote{% endif %}"
                     hx-swap="none"
                     class="absolute inset-0 z-20 cursor-pointer rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
             </button>
-        {% else %}
+        {% elif greet != "true" %}
             <button type="button"
                     data-page-loader
                     aria-label="Join cosound"
@@ -55,6 +56,7 @@
                  class="pointer-events-none absolute top-0.5 left-5.0 z-10 motion-reduce:animate-none">
                 <c-core-avatar size="h-10 w-10" image_url="{{ user.avatar_url }}" image_class="scale-110" />
             </div>
+            {% if greet != "true" and not user.is_authenticated %}
             <span x-show="!authenticated"
                   aria-hidden="true"
                   x-transition:enter="motion-scale-in-85 motion-translate-y-in-50 motion-opacity-in-0 motion-blur-in-xs motion-duration-300 motion-ease-out-quart duration-300"
@@ -63,13 +65,16 @@
                   class="pointer-events-none absolute top-7 left-2.0 z-10 motion-reduce:animate-none text-xs scale-95 font-bold font-sans pr-0.5">
                 JOIN
             </span>
+            {% endif %}
         </div>
     </div>
     {% if greet == "true" %}
         <div data-vote-welcome class="flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 px-4 pb-4 pt-3 text-center">
             {% if user.is_authenticated %}
                 <p data-vote-greeting class="max-w-full text-sm font-semibold wrap-anywhere">Voting as</p>
-                <span data-vote-user-badge class="badge badge-neutral h-auto max-w-full whitespace-normal wrap-anywhere px-3 py-1">{{ user.username }}</span>
+                <button type="button" data-vote-user-badge
+                        hx-get="{% url 'profile:profile_modal' %}?surface=vote" hx-swap="none" aria-haspopup="dialog"
+                        class="badge {% if user.is_anonymous_account %}border-black bg-black text-white{% else %}badge-secondary{% endif %} h-auto min-h-8 max-w-full cursor-pointer whitespace-normal wrap-anywhere px-3 py-1 hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">{{ user.username }}</button>
             {% else %}
                 <p data-vote-greeting class="text-sm font-semibold">Not logged in</p>
                 <button type="button" data-vote-sign-in class="badge badge-neutral min-h-8 cursor-pointer px-3 hover:badge-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"

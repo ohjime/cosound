@@ -100,6 +100,18 @@ class ProfileFeatureTests(TestCase):
         self.assertContains(response, 'hx-swap-oob="outerHTML"')
         self.assertContains(response, "Edit profile for NewListener")
 
+    def test_vote_profile_save_preserves_the_vote_identity_row(self):
+        url = self.url + "?surface=vote"
+        response = self.client.get(url, HTTP_HX_REQUEST="true")
+        self.assertContains(response, "data-profile-panel")
+        self.assertContains(response, f'hx-post="{url}"')
+        response = self.client.post(url, {"username": "NamedVoter"}, HTTP_HX_REQUEST="true")
+        self.assertContains(response, "Voting as")
+        self.assertContains(response, "badge-secondary")
+        self.assertContains(response, "NamedVoter")
+        self.assertContains(response, f'hx-get="{url}"', count=2)
+        self.assertNotContains(response, "Join cosound")
+
     def test_username_must_be_unique_ignoring_case(self):
         User.objects.create_user(
             email="taken@example.com",

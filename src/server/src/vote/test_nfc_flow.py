@@ -251,7 +251,7 @@ class NFCVoteFlowTests(TestCase):
         )
 
         trigger = json.loads(response["HX-Trigger"])
-        self.assertIn("vote-success", trigger)
+        self.assertEqual(set(trigger["vote-success"]), {"seconds_left"})
         self.assertNotIn("player-activated", trigger)
         self.assertTrue(response.wsgi_request.user.is_authenticated)
         self.assertTrue(response.wsgi_request.user.email.endswith("@anon.cosound.ca"))

@@ -210,34 +210,6 @@ def get_throttle_seconds_left(listener, window: timedelta = VOTE_THROTTLE_WINDOW
     return math.ceil((last_vote_at + window - now).total_seconds())
 
 
-def serialize_recent_votes(player, limit=10):
-    """Most recent votes at this player, newest first."""
-    from vote.models import Vote
-
-    if player is None:
-        return []
-    votes = (
-        Vote.objects.filter(player=player)
-        .select_related("voter__user", "player")
-        .order_by("-created_at")[:limit]
-    )
-    now = timezone.now()
-    out = []
-    for v in votes:
-        out.append(
-            {
-                "id": v.id,
-                "voter_username": v.voter.user.username,
-                "voter_avatar_url": v.voter.user.avatar_url,
-                "player_name": v.player.name,
-                "pleasant": v.pleasant,
-                "section": v.section or "",
-                "seconds_ago": int((now - v.created_at).total_seconds()),
-            }
-        )
-    return out
-
-
 def _last_vote_at(listener):
     # Imported lazily to avoid a circular import (vote.models -> vote.utils).
     from vote.models import Vote

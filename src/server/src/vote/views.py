@@ -21,7 +21,6 @@ from vote.utils import (
     record_listener_presence,
     resolve_vote_attribution,
     serialize_player_for_carousel,
-    serialize_recent_votes,
 )
 
 
@@ -256,7 +255,6 @@ def submit_vote(request):
             response["HX-Trigger"] = json.dumps(
                 {
                     "vote-success": {
-                        "voters": serialize_recent_votes(player),
                         "seconds_left": get_throttle_seconds_left(listener),
                     }
                 }

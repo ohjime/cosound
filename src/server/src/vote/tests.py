@@ -89,7 +89,7 @@ class SubmitVoteTests(TestCase):
         )
         trigger = json.loads(response.headers["HX-Trigger"])
         self.assertIn("vote-success", trigger)
-        self.assertEqual(trigger["vote-success"]["voters"][0]["id"], vote.pk)
+        self.assertEqual(set(trigger["vote-success"]), {"seconds_left"})
         self.assertGreater(trigger["vote-success"]["seconds_left"], 0)
         # With no exposure open, there is nothing to attribute the vote to.
         self.assertIsNone(vote.exposure)
@@ -111,7 +111,7 @@ class SubmitVoteTests(TestCase):
         self.assertEqual(response.status_code, 200)
         vote = Vote.objects.get()
         self.assertEqual(vote.pleasant, 0)
-        self.assertEqual(json.loads(response["HX-Trigger"])["vote-success"]["voters"][0]["pleasant"], 0)
+        self.assertIn("vote-success", json.loads(response["HX-Trigger"]))
 
     def make_current_exposure(self):
         decision = AlgorithmDecision.objects.create(

@@ -68,7 +68,7 @@
     {% if greet == "true" %}
         <div data-vote-welcome class="flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 px-4 pb-4 pt-3 text-center">
             {% if user.is_authenticated %}
-                <p data-vote-greeting class="max-w-full text-sm font-semibold wrap-anywhere" x-data="{ greetings: ['Welcome', 'Good to see you', 'Glad you’re here', 'Hello there'] }" x-text="greetings[Math.floor(Math.random() * greetings.length)]">Welcome</p>
+                <p data-vote-greeting class="max-w-full text-sm font-semibold wrap-anywhere">Voting as</p>
                 <span data-vote-user-badge class="badge badge-neutral h-auto max-w-full whitespace-normal wrap-anywhere px-3 py-1">{{ user.username }}</span>
             {% else %}
                 <p data-vote-greeting class="text-sm font-semibold">Not logged in</p>

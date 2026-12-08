@@ -67,7 +67,8 @@ class LocalVotePageTests(TestCase):
         self.assertContains(response, "Recent Voters")
         self.assertContains(response, 'id="vote-comments"')
         self.assertContains(response, "data-vote-comment-count")
-        self.assertRegex(response.content.decode(), r'Discussion\s+<span[^>]+data-vote-comment-count')
+        self.assertRegex(response.content.decode(), r'Discussion</span>\s+<span[^>]+data-vote-comment-count')
+        self.assertNotContains(response, "Add to favourite sounds")
         self.assertContains(response, "Not logged in")
         self.assertContains(response, "data-vote-sign-in")
         self.assertContains(response, "About This Place")
@@ -200,6 +201,16 @@ class LocalVotePageTests(TestCase):
         self.assertContains(response, "margin-top: 0px; margin-bottom: 48px")
         self.assertIn(">Reading room</h2>", response.content.decode().split('<section id="vote-about"', 1)[1])
 
+    def test_custom_player_subtitle_does_not_rename_post_or_place(self):
+        self.assertRegex(self.page().content.decode(), r'data-vote-room-name[^>]+>Reading room</p>')
+        post = self.player.program.post
+        post.vote_room_label = "Listen & relax"
+        post.save(update_fields=["vote_room_label"])
+        html = self.page().content.decode()
+        self.assertRegex(html, r'data-vote-room-name[^>]+>Listen &amp; relax</p>')
+        self.assertRegex(html, r'data-vote-post-title[^>]+>Listening together</h1>')
+        self.assertIn(">Reading room</h2>", html.split('<section id="vote-about"', 1)[1])
+
     def test_unpublished_post_keeps_about_without_exposing_draft_discussion(self):
         self.player.program.post.publication_date = None
         self.player.program.post.save(update_fields=["publication_date"])
@@ -319,7 +330,7 @@ class LocalVotePageTests(TestCase):
         html = render_to_string("vote/index.html#post_login", request=request)
         self.assertIn('id="core-header"', html)
         self.assertIn('hx-swap-oob="outerHTML"', html)
-        self.assertIn("data-vote-greeting", html)
+        self.assertRegex(html, r"data-vote-greeting[^>]+>Voting as</p>")
         self.assertRegex(html, rf'data-vote-user-badge[^>]*>\s*{self.user.username}\s*</span>')
 
     def test_unauthenticated_save_and_vote_open_shared_guest_login(self):

@@ -29,7 +29,7 @@
                     {% endif %}
                     <h1 data-vote-post-title class="font-sans text-[30px] font-semibold leading-[110%] tracking-[-0.02em] text-center sm:text-[44px]">{{ program.post.title }}</h1>
                     {% if not program.post.vote_hide_room_name %}
-                    <p data-vote-room-name style="margin-top: {{ program.post.vote_room_gap }}px" class="text-center font-sans text-[14px] text-base-content/60 wrap-anywhere">{{ player.name }}</p>
+                    <p data-vote-room-name style="margin-top: {{ program.post.vote_room_gap }}px" class="text-center font-sans text-[14px] text-base-content/60 wrap-anywhere">{{ program.post.vote_room_label|default:player.name }}</p>
                     {% endif %}
                 {% endif %}
                 <div data-vote-card-spacing class="flex w-full flex-col items-center" style="{% if program %}margin-top: {{ program.post.vote_card_gap }}px; margin-bottom: {{ program.post.vote_tabs_gap }}px{% else %}margin-top: 24px; margin-bottom: 44px{% endif %}">
@@ -60,24 +60,34 @@
                      }"
                      @auth-success.window="if (active === 'comments') refreshVoters()"
                      @vote-success.window="if (active === 'comments') refreshVoters()"
-                     class="mx-auto max-w-160">
+                     class="vote-info mx-auto max-w-160">
                     {% if program %}
-                    <div role="tablist" aria-label="Venue information" class="mb-6 flex justify-center gap-1 sm:gap-2"
+                    <div role="tablist" aria-label="Venue information" class="vote-info-tabs"
                          @keydown.left.prevent="moveTab(-1)"
                          @keydown.right.prevent="moveTab(1)"
                          @keydown.home.prevent="openTab('description', true)"
                          @keydown.end.prevent="openTab('about', true)">
                         <button type="button" role="tab" id="vote-description-tab" x-ref="description" aria-controls="vote-description" aria-selected="true"
                                 :aria-selected="active === 'description'" :tabindex="active === 'description' ? 0 : -1" @click="openTab('description')"
-                                :class="active === 'description' ? 'btn-neutral' : 'btn-ghost'" class="btn h-auto min-h-11 min-w-0 flex-1 whitespace-normal wrap-anywhere px-1 text-center text-sm uppercase sm:flex-initial sm:px-4 sm:text-base">Mix Description</button>
+                                :class="active === 'description' ? 'btn-neutral' : 'btn-ghost'" class="btn vote-info-tab">
+                            <svg class="vote-info-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z M14 3v5h5 M9 12h7 M9 16h7"/></svg>
+                            <span class="vote-info-label vote-info-label-long">Mix Description</span>
+                            <span class="vote-info-label vote-info-label-short" aria-hidden="true">mix</span>
+                        </button>
                         <button type="button" role="tab" id="vote-comments-tab" x-ref="comments" aria-controls="vote-comments" aria-selected="false" tabindex="-1"
                                 :aria-selected="active === 'comments'" :tabindex="active === 'comments' ? 0 : -1" @click="openTab('comments')"
-                                :class="active === 'comments' ? 'btn-neutral' : 'btn-ghost'" class="btn h-auto min-h-11 min-w-0 flex-1 whitespace-normal wrap-anywhere px-1 text-center text-sm uppercase sm:flex-initial sm:px-4 sm:text-base flex-wrap gap-1">
-                            Discussion {% include "vote/discussion.html#count" %}
+                                :class="active === 'comments' ? 'btn-neutral' : 'btn-ghost'" class="btn vote-info-tab">
+                            <svg class="vote-info-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l1.5-2.8A7.5 7.5 0 1 1 20 11.5Z M9 11.5h7"/></svg>
+                            <span class="vote-info-label">Discussion</span>
+                            {% include "vote/discussion.html#count" %}
                         </button>
                         <button type="button" role="tab" id="vote-about-tab" x-ref="about" aria-controls="vote-about" aria-selected="false" tabindex="-1"
                                 :aria-selected="active === 'about'" :tabindex="active === 'about' ? 0 : -1" @click="openTab('about')"
-                                :class="active === 'about' ? 'btn-neutral' : 'btn-ghost'" class="btn h-auto min-h-11 min-w-0 flex-1 whitespace-normal wrap-anywhere px-1 text-center text-sm uppercase sm:flex-initial sm:px-4 sm:text-base">About This Place</button>
+                                :class="active === 'about' ? 'btn-neutral' : 'btn-ghost'" class="btn vote-info-tab">
+                            <svg class="vote-info-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 5-8 10-8 10s-8-5-8-10a8 8 0 1 1 16 0Z M12 10h.01"/></svg>
+                            <span class="vote-info-label vote-info-label-long">About This Place</span>
+                            <span class="vote-info-label vote-info-label-short" aria-hidden="true">place</span>
+                        </button>
                     </div>
                     <section id="vote-description" role="tabpanel" aria-labelledby="vote-description-tab" tabindex="0" x-show="active === 'description'">
                         {% if program.post.announcers_call != "Presenting" %}

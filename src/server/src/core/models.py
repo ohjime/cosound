@@ -969,6 +969,10 @@ class Post(DjangoDB.Model):
     vote_hide_room_name = DjangoDB.BooleanField(
         default=False, db_default=False, verbose_name="Hide the player name under the post title",
     )
+    vote_room_label = DjangoDB.CharField(
+        max_length=100, blank=True, default="", db_default="", verbose_name="Custom player subtitle",
+        help_text="Leave blank to use the player name. This does not change the post title.",
+    )
     vote_profile_gap = DjangoDB.PositiveSmallIntegerField(
         default=8, db_default=8, validators=[MaxValueValidator(96)], verbose_name="Extra space below the sign-in row (px)",
     )

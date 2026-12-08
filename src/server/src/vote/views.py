@@ -1,8 +1,6 @@
 import json
 
 from django.db import IntegrityError, transaction
-from django.db.models import F, Window
-from django.db.models.functions import RowNumber
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -59,13 +57,7 @@ def recent_voters(request):
     votes = (
         Vote.objects.filter(player=player)
         .select_related("voter__user")
-        .annotate(listener_rank=Window(
-            expression=RowNumber(),
-            partition_by=[F("voter_id")],
-            order_by=[F("created_at").desc(), F("pk").desc()],
-        ))
-        .filter(listener_rank=1)
-        .order_by("-created_at", "-pk")[:10]
+        .order_by("-created_at", "-pk")[:3]
     )
     show_names = request.user.is_authenticated and not request.user.is_anonymous_account
     rows = []

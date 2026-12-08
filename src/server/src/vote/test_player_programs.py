@@ -67,6 +67,7 @@ class LocalVotePageTests(TestCase):
         self.assertContains(response, "Recent Voters")
         self.assertContains(response, 'id="vote-comments"')
         self.assertContains(response, "data-vote-comment-count")
+        self.assertRegex(response.content.decode(), r'Discussion\s+<span[^>]+data-vote-comment-count')
         self.assertContains(response, "Not logged in")
         self.assertContains(response, "data-vote-sign-in")
         self.assertContains(response, "About This Place")
@@ -85,7 +86,7 @@ class LocalVotePageTests(TestCase):
         self.assertEqual(response.context["player"].pk, self.player.pk)
         self.assertEqual(response.context["section"], "west wall")
 
-    def test_recent_voters_are_room_scoped_deduplicated_and_privacy_safe(self):
+    def test_recent_voters_show_only_the_latest_three_room_votes_without_private_profiles(self):
         url = reverse("vote:recent_voters")
         self.assertContains(self.client.get(url, self.params), "No votes at this place yet.")
         self.assertEqual(self.client.get(url, {"player": "unknown"}).status_code, 404)
@@ -99,12 +100,17 @@ class LocalVotePageTests(TestCase):
         ))
         other_player = Player.objects.create(manager=self.manager, name="Other room")
         mix = Cosound.get_or_create_from_layers([(self.sound.pk, 0.65)])
-        for listener, room in ((named, self.player), (guest, self.player), (named, self.player), (elsewhere, other_player)):
-            Vote.objects.create(voter=listener, player=room, cosound=mix, pleasant=1)
+        for listener, room, pleasant in (
+            (named, self.player, 0), (named, self.player, 1),
+            (guest, self.player, 1), (named, self.player, 1),
+            (elsewhere, other_player, 0),
+        ):
+            Vote.objects.create(voter=listener, player=room, cosound=mix, pleasant=pleasant)
         public = self.client.get(url, self.params)
-        self.assertContains(public, "<li ", count=2)
-        self.assertContains(public, ">Listener<", count=1)
-        self.assertContains(public, "Upvoted", count=2)
+        self.assertContains(public, "<li ", count=3)
+        self.assertContains(public, ">Listener<", count=2)
+        self.assertContains(public, "Upvoted", count=3)
+        self.assertNotContains(public, "Downvoted")
         self.assertNotContains(public, "<img")
         self.assertNotContains(public, self.user.username)
         self.assertIn("no-store", public.headers["Cache-Control"])
@@ -112,15 +118,15 @@ class LocalVotePageTests(TestCase):
         self.assertNotContains(self.client.get(url, self.params), self.user.username)
         self.client.force_login(self.user)
         signed_in = self.client.get(url, self.params)
-        self.assertContains(signed_in, self.user.username, count=1)
-        self.assertContains(signed_in, escape(self.user.avatar_url), count=1)
+        self.assertContains(signed_in, self.user.username, count=2)
+        self.assertContains(signed_in, escape(self.user.avatar_url), count=2)
         self.assertContains(signed_in, "Anonymous voter", count=1)
         self.assertNotContains(signed_in, guest.user.username)
         self.assertNotContains(signed_in, guest.user.email)
         self.assertNotContains(signed_in, elsewhere.user.username)
         html = signed_in.content.decode()
         self.assertLess(html.index(self.user.username), html.index("Anonymous voter"))
-        self.assertEqual(Vote.objects.count(), 4)
+        self.assertEqual(Vote.objects.count(), 5)
         self.player.program.post.publication_date = None
         self.player.program.post.save(update_fields=["publication_date"])
         self.assertEqual(self.client.get(url, self.params).status_code, 404)

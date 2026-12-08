@@ -5,7 +5,7 @@
 {% endblock content %}
 
 {% partialdef initial %}
-    <div class="min-h-dvh w-full flex flex-col items-center justify-center gap-6 py-10 motion-delay-200 motion-preset-expand">
+    <div class="min-h-dvh w-full flex flex-col items-center justify-center gap-4 py-10 motion-delay-200 motion-preset-expand">
         <div class="motion-preset-blur-down-lg motion-duration-700 motion-delay-700 w-full flex justify-center">
             <c-core-header greet="true" />
         </div>
@@ -28,7 +28,7 @@
                     <h1 data-vote-post-title class="font-sans text-[30px] font-semibold leading-[110%] tracking-[-0.02em] text-center sm:text-[44px]">{{ program.post.title }}</h1>
                     <p data-vote-room-name class="mt-3 text-center font-sans text-[14px] text-base-content/60 wrap-anywhere">{{ player.name }}</p>
                 {% endif %}
-                <div class="mb-8 flex w-full flex-col items-center {% if program %}mt-9 sm:mt-11{% else %}mt-6{% endif %}">
+                <div class="mb-8 flex w-full flex-col items-center {% if program %}mt-5 sm:mt-7{% else %}mt-6{% endif %}">
                     <c-vote-display :layers="layers" :program="program" :choice="choice" :sleeping="sleeping" :throttle_seconds_left="throttle_seconds_left" />
                 </div>
                 <div x-data="{
@@ -69,7 +69,7 @@
                         <button type="button" role="tab" id="vote-comments-tab" x-ref="comments" aria-controls="vote-comments" aria-selected="false" tabindex="-1"
                                 :aria-selected="active === 'comments'" :tabindex="active === 'comments' ? 0 : -1" @click="openTab('comments')"
                                 :class="active === 'comments' ? 'btn-neutral' : 'btn-ghost'" class="btn h-auto min-h-11 min-w-0 flex-1 whitespace-normal wrap-anywhere px-1 text-center text-xs sm:flex-initial sm:px-4 sm:text-sm gap-1">
-                            Comments {% include "vote/discussion.html#count" %}
+                            Discussion {% include "vote/discussion.html#count" %}
                         </button>
                         <button type="button" role="tab" id="vote-about-tab" x-ref="about" aria-controls="vote-about" aria-selected="false" tabindex="-1"
                                 :aria-selected="active === 'about'" :tabindex="active === 'about' ? 0 : -1" @click="openTab('about')"

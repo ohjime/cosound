@@ -53,6 +53,8 @@
         <div data-vote-transport
              class="absolute z-10 bottom-0 left-1/2 -translate-x-1/2 ring-6 ring-[#2d2d2d]/60 drop-shadow-2xl flex justify-center rounded-t-2xl bg-base-100 w-52 max-w-[calc(100%-1rem)]">
             <c-vote-master :throttle_seconds_left="throttle_seconds_left" />
+            <p id="vote-selection-hint" role="status" x-cloak x-show="showVoteHint" x-transition.opacity.duration.150ms
+               class="pointer-events-none absolute bottom-full left-1/2 z-20 mb-2 w-48 max-w-[calc(100%+1rem)] -translate-x-1/2 rounded-lg bg-neutral-950 px-2 py-1.5 text-center text-xs font-medium text-white shadow-md">Please select Like or Dislike before submitting your vote.</p>
             <p x-cloak x-show="voteError" x-text="voteError" role="alert"
                class="absolute inset-x-0 bottom-full mb-1 rounded-lg bg-neutral-900 px-2 py-1 text-center text-xs text-white"></p>
         </div>

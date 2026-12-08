@@ -197,26 +197,38 @@ test("anonymous vote authentication errors stay on the vote presentation", () =>
 });
 
 
-test("tag sets the initial direction and thumbs choose the actual submission", () => {
-    for (const [choice, expected] of [["0", 0], ["1", 1]]) {
+test("tag links start neutral and an attempted submission shows a temporary hint", () => {
+    for (const choice of ["0", "1"]) {
         const display = voteDisplay();
         display.$el = { dataset: { voteChoice: choice }, querySelector: () => null };
         display.init();
-        assert.equal(display.isUpvote, expected === 1);
-        assert.deepEqual(JSON.parse(display.submissionPayload), { pleasant: expected });
-        display.setVoteChoice(1 - expected);
-        assert.equal(display.isUpvote, expected !== 1);
-        assert.deepEqual(JSON.parse(display.submissionPayload), { pleasant: 1 - expected });
+        assert.equal(display.voteTone, "neutral");
+        assert.equal(display.hasVoteChoice, false);
+        assert.equal(display.requestVote(), false);
+        assert.equal(display.showVoteHint, true);
+        assert.notEqual(display.voteHintTimer, null);
+
+        display.setVoteChoice(0);
+        assert.equal(display.showVoteHint, false);
+        assert.equal(display.voteTone, "dislike");
+        assert.equal(display.requestVote(), true);
+        assert.deepEqual(JSON.parse(display.submissionPayload), { pleasant: 0 });
+        display.setVoteChoice(1);
+        assert.equal(display.voteTone, "like");
+        assert.deepEqual(JSON.parse(display.submissionPayload), { pleasant: 1 });
+        display.destroy();
     }
 });
 
 test("successful votes and throttled votes use the server cooldown and unlock at expiry", () => {
     const display = voteDisplay(layers);
+    display.setVoteChoice(1);
     display.handleVoteSuccess({ seconds_left: 73 });
     assert.equal(display.minutes, 1);
     assert.equal(display.seconds, 13);
     display.setVoteChoice(0);
-    assert.equal(display.pleasant, 1);
+    assert.equal(display.pleasant, null);
+    assert.equal(display.requestVote(), false);
 
     display.handleThrottle(8);
     assert.equal(display.secondsLeft, 8);

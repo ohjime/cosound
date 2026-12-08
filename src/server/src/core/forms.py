@@ -2,6 +2,7 @@ from django_file_form.model_admin import FileFormAdmin
 from django_file_form.forms import FileFormMixin, UploadedFileField
 from django import forms
 from django.forms import ModelForm
+from django.urls import reverse_lazy
 from taggit.models import Tag
 from unfold.widgets import UnfoldAdminSelect2MultipleWidget
 from core.widgets import AudioUploadWidget, ReverbPercentWidget
@@ -85,7 +86,7 @@ class PostForm(forms.ModelForm):
     class Meta:
         model = Post
         fields = "__all__"
-        widgets = {"article": EasyMDEWidget()}
+        widgets = {"article": EasyMDEWidget({"data-post-preview-url": reverse_lazy("admin:core_post_preview")})}
         help_texts = {
             "article": (
                 "Markdown. External links open in a new tab. In Explore, link "
@@ -123,6 +124,17 @@ class PostForm(forms.ModelForm):
 
     def clean_authors(self):
         return self.cleaned_data.get("authors") or []
+
+
+class PostPreviewForm(forms.ModelForm):
+    class Meta:
+        model = Post
+        fields = ["article", "font_family", "greeting_style", "article_alignment",
+                  "greeting_alignment", "article_font_size"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["greeting_style"].required = False
 
 
 class ProgramTrackReverbForm(forms.ModelForm):

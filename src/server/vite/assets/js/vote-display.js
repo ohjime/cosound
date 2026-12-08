@@ -4,7 +4,9 @@ export function voteDisplay(initialLayers = [], initialSleeping = false) {
         layers: initialLayers.map((layer) => ({ ...layer })),
         currentIndex: 0,
         title: "",
-        pleasant: 1,
+        pleasant: null,
+        showVoteHint: false,
+        voteHintTimer: null,
         playerSleeping: Boolean(initialSleeping),
         activationMode: Boolean(initialSleeping),
         renderedActivationCard: Boolean(initialSleeping),
@@ -26,7 +28,6 @@ export function voteDisplay(initialLayers = [], initialSleeping = false) {
                 }
             }
             this.title = this.$el?.dataset.postTitle || "";
-            this.pleasant = this.$el?.dataset.voteChoice === "0" ? 0 : 1;
             this.playerSleeping = this.$el?.dataset.playerSleeping === "true";
             this.activationMode = this.playerSleeping;
             this.renderedActivationCard = this.activationMode;
@@ -36,6 +37,7 @@ export function voteDisplay(initialLayers = [], initialSleeping = false) {
 
         destroy() {
             if (this.timer) clearInterval(this.timer);
+            this.clearVoteHint();
         },
 
         get carouselSlides() {
@@ -52,7 +54,8 @@ export function voteDisplay(initialLayers = [], initialSleeping = false) {
         get currentSlide() { return this.carouselSlides[this.currentIndex] ?? null; },
         get currentLayer() { return this.currentSlide?.kind === "layer" ? this.currentSlide : null; },
         get isEmpty() { return this.layers.length === 0; },
-        get isUpvote() { return this.pleasant === 1; },
+        get hasVoteChoice() { return this.pleasant === 0 || this.pleasant === 1; },
+        get voteTone() { return this.pleasant === 1 ? "like" : this.pleasant === 0 ? "dislike" : "neutral"; },
         get submissionPayload() { return JSON.stringify({ pleasant: this.pleasant }); },
         get minutes() { return Math.floor(this.secondsLeft / 60); },
         get seconds() { return this.secondsLeft % 60; },
@@ -80,13 +83,31 @@ export function voteDisplay(initialLayers = [], initialSleeping = false) {
 
         handleVoteSuccess(detail) {
             this.voteError = "";
+            this.pleasant = null;
+            this.clearVoteHint();
             this.startCooldown(detail?.seconds_left);
         },
 
         setVoteChoice(value) {
             if (!this.playerSleeping && !this.secondsLeft && (value === 0 || value === 1)) {
                 this.pleasant = value;
+                this.clearVoteHint();
             }
+        },
+
+        requestVote() {
+            if (this.playerSleeping || this.secondsLeft) return false;
+            if (this.hasVoteChoice) return true;
+            this.clearVoteHint();
+            this.showVoteHint = true;
+            this.voteHintTimer = setTimeout(() => this.clearVoteHint(), 1900);
+            return false;
+        },
+
+        clearVoteHint() {
+            clearTimeout(this.voteHintTimer);
+            this.voteHintTimer = null;
+            this.showVoteHint = false;
         },
 
         handlePlayerActivated(detail) {

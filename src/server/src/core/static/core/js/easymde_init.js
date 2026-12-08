@@ -13,9 +13,10 @@ document.addEventListener("DOMContentLoaded", () => {
         minHeight: "320px",
         toolbar: false,
         autoDownloadFontAwesome: false,
-        forceSync: el.dataset.playerBio === "true",
+        forceSync: el.dataset.playerBio === "true" || Boolean(el.dataset.postPreviewUrl),
       });
       if (el.dataset.playerBio === "true") installBioMediaButtons(editor, el);
+      if (el.dataset.postPreviewUrl) installPostPreview(editor, el);
     });
 });
 
@@ -69,4 +70,64 @@ function installBioMediaButtons(editor, textarea) {
     return "";
   });
   textarea.before(bar);
+}
+
+function installPostPreview(editor, textarea) {
+  const form = textarea.form;
+  if (!form) return;
+  const fields = ["font_family", "greeting_style", "article_alignment", "greeting_alignment", "article_font_size"];
+  const panel = document.createElement("section");
+  panel.className = "mt-4 rounded-default border border-base-300 p-3 dark:border-base-700";
+  const title = document.createElement("h3");
+  title.className = "mb-2 font-semibold";
+  title.textContent = "Live post description preview";
+  const notice = document.createElement("p");
+  notice.className = "text-sm";
+  notice.setAttribute("role", "status");
+  const frame = document.createElement("iframe");
+  frame.title = "Live post description preview";
+  frame.className = "w-full rounded-default bg-white";
+  frame.style.height = "270px";
+  frame.setAttribute("sandbox", "allow-same-origin");
+  panel.append(title, notice, frame);
+  editor.codemirror.getWrapperElement().after(panel);
+
+  let timer, controller;
+  const update = async () => {
+    controller?.abort();
+    controller = new AbortController();
+    const signal = controller.signal;
+    const payload = new FormData();
+    payload.set("article", editor.value());
+    for (const field of fields) {
+      const input = form.elements.namedItem(field);
+      if (input) payload.set(field, input.value);
+    }
+    try {
+      const response = await fetch(textarea.dataset.postPreviewUrl, {
+        method: "POST",
+        headers: { "X-CSRFToken": form.elements.namedItem("csrfmiddlewaretoken").value },
+        body: payload,
+        signal,
+      });
+      if (!response.ok || response.redirected) throw new Error();
+      const html = await response.text();
+      if (signal.aborted) return;
+      frame.srcdoc = html;
+      notice.textContent = "";
+    } catch {
+      if (!signal.aborted) notice.textContent = "Preview unavailable. Check the font size and alignment, then try again.";
+    }
+  };
+  const schedule = () => {
+    controller?.abort();
+    clearTimeout(timer);
+    timer = setTimeout(update, 280);
+  };
+  editor.codemirror.on("change", schedule);
+  for (const field of fields) {
+    form.elements.namedItem(field)?.addEventListener("input", schedule);
+    form.elements.namedItem(field)?.addEventListener("change", schedule);
+  }
+  schedule();
 }

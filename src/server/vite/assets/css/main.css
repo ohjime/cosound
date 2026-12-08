@@ -233,3 +233,43 @@
         animation: none;
     }
 }
+
+/* Shared palette for the voting accent line and the submit strip. */
+[data-vote-display] {
+    --vote-accent: #818892;
+    --vote-bright: #b8bdc3;
+    --vote-glow: #a2a9b24d;
+}
+[data-vote-tone="like"] {
+    --vote-accent: #14543a;
+    --vote-bright: #258658;
+    --vote-glow: #54ff9b8c;
+}
+[data-vote-tone="dislike"] {
+    --vote-accent: #842334;
+    --vote-bright: #b8364d;
+    --vote-glow: #ff607e8c;
+}
+.vote-reaction-line {
+    background: radial-gradient(ellipse at center, var(--vote-bright), var(--vote-accent) 75%);
+    box-shadow: 0 0 10px var(--vote-glow);
+    transition: box-shadow .2s;
+}
+.vote-submit.btn {
+    border-color: transparent;
+    color: white;
+    background-image: radial-gradient(ellipse at center, var(--vote-bright), var(--vote-accent) 85%);
+    box-shadow: inset 0 0 9px var(--vote-glow);
+    transition: box-shadow .2s, filter .2s;
+}
+.vote-submit.btn[aria-disabled="true"] {
+    color: var(--color-neutral);
+    background: var(--color-neutral-content);
+    cursor: not-allowed;
+    pointer-events: auto;
+    box-shadow: none;
+}
+.vote-submit.btn[aria-disabled="false"]:hover {
+    filter: brightness(1.09);
+    box-shadow: inset 0 0 14px var(--vote-glow);
+}

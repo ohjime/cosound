@@ -2,6 +2,7 @@
 <div class="w-full max-w-80"
      x-data="voteDisplay"
      data-vote-display
+     data-vote-tone="neutral" :data-vote-tone="voteTone"
      data-vote-choice="{{ choice }}"
      data-player-sleeping="{% if sleeping %}true{% else %}false{% endif %}"
      data-throttle-seconds-left="{{ throttle_seconds_left|default:0 }}"

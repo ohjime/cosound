@@ -1,0 +1,13 @@
+{% load django_vite %}
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Post description preview</title>
+    {% vite_asset 'assets/js/main.js' %}
+</head>
+<body class="bg-base text-base-content px-4 py-4">
+    <c-core-post-body :post="post" :body_html="body_html" />
+</body>
+</html>

@@ -87,6 +87,32 @@ class PlayerProgramAdminTests(TestCase):
         self.assertContains(response, 'id="id_post"')
         self.assertContains(response, 'id="id_collection"')
 
+    def test_live_description_preview_renders_unsaved_text_and_typography(self):
+        url = reverse("admin:core_post_preview")
+        self.assertContains(self.client.get(reverse("admin:core_post_add")), f'data-post-preview-url="{url}"')
+        count = Post.objects.count()
+        payload = self.post_fields(
+            article="First line\n**Second line** <script>alert(1)</script>",
+            article_alignment="center", greeting_alignment="right", article_font_size=26,
+        )
+        response = self.client.post(url, payload)
+        self.assertContains(response, "First line<br>")
+        self.assertContains(response, "<strong>Second line</strong>")
+        self.assertContains(response, "&quot;Newsreader&quot;, serif")
+        self.assertContains(response, "text-align: center; font-size: 26px")
+        self.assertContains(response, "text-align: right")
+        self.assertNotContains(response, "<script>alert(1)</script>")
+        self.assertEqual(Post.objects.count(), count)
+        self.assertEqual(self.client.post(url, {**payload, "article_font_size": "200"}).status_code, 400)
+
+    def test_preview_requires_post_editing_permission(self):
+        viewer = get_user_model().objects.create_user(
+            username="post-viewer", email="viewer@example.com", is_staff=True,
+        )
+        self.client.force_login(viewer)
+        response = self.client.post(reverse("admin:core_post_preview"), self.post_fields())
+        self.assertEqual(response.status_code, 403)
+
     def test_add_saves_shared_writing_and_collection_and_publishes_without_cosound(self):
         response = self.client.post(
             reverse("admin:core_post_add"),

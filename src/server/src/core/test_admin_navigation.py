@@ -55,8 +55,22 @@ class AdminNavigationTests(TestCase):
         self.assertContains(comments, "…")
         self.assertContains(comments, "Evening soundscape")
         self.assertContains(comments, "local-listener")
+        self.assertNotContains(comments, self.author.email)
+        self.assertNotContains(comments, 'aria-label="Anonymous account"')
         self.assertNotContains(comments, "NOT IN THE PREVIEW")
         self.assertContains(
             self.client.get(reverse("admin:core_comment_change", args=[self.comment.pk])),
             "NOT IN THE PREVIEW",
         )
+
+    def test_guest_username_has_an_anonymous_icon_without_showing_email(self):
+        guest = User.objects.create_user(
+            username="quiet-bird", email="test-guest@anon.cosound.ca"
+        )
+        Comment.objects.create(post=self.comment.post, user=guest, body="Guest comment")
+        self.staff.user_permissions.add(Permission.objects.get(codename="view_comment"))
+        self.client.force_login(self.staff)
+        response = self.client.get(reverse("admin:core_comment_changelist"))
+        self.assertContains(response, "quiet-bird")
+        self.assertContains(response, 'aria-label="Anonymous account"', count=1)
+        self.assertNotContains(response, guest.email)

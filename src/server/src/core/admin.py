@@ -875,4 +875,11 @@ class CommentAdmin(ModelAdmin):
 
     @admin.display(description="Username", ordering="user__username")
     def username(self, obj):
-        return obj.user.username
+        if not obj.user.is_anonymous_account:
+            return obj.user.username
+        return format_html(
+            '<span class="inline-flex items-center gap-1.5">{}'
+            '<span class="material-symbols-outlined" role="img" '
+            'aria-label="Anonymous account" title="Anonymous account">person_off</span></span>',
+            obj.user.username,
+        )

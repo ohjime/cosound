@@ -272,6 +272,9 @@
     box-shadow: 0 0 10px 3px var(--vote-glow), 0 0 24px 8px var(--vote-ambient-glow);
 }
 .vote-submit.btn {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
     border: 0;
     border-radius: 0;
     color: #101820;
@@ -287,4 +290,23 @@
 }
 .vote-submit.btn[aria-disabled="false"]:hover {
     filter: brightness(1.06);
+}
+
+/* Keep the light sweep behind the dark label and off inactive controls. */
+@media (prefers-reduced-motion: no-preference) {
+    .vote-submit.btn[aria-disabled="false"]:not([aria-busy="true"]):not(:disabled)::before {
+        content: "";
+        position: absolute;
+        z-index: -1;
+        inset: 0;
+        pointer-events: none;
+        background: linear-gradient(105deg, transparent 24%, rgb(255 255 255 / .55) 50%, transparent 76%);
+        transform: translateX(-105%);
+        animation: vote-submit-shimmer 4.2s ease-in-out infinite;
+    }
+}
+
+@keyframes vote-submit-shimmer {
+    0%, 48% { transform: translateX(-105%); }
+    78%, 100% { transform: translateX(105%); }
 }

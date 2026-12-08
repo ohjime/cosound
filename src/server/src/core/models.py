@@ -963,6 +963,28 @@ class Post(DjangoDB.Model):
         default="italic", db_default="italic",
     )
 
+    vote_hide_playing = DjangoDB.BooleanField(
+        default=False, db_default=False, verbose_name="Hide the Playing now line",
+    )
+    vote_hide_room_name = DjangoDB.BooleanField(
+        default=False, db_default=False, verbose_name="Hide the player name under the post title",
+    )
+    vote_profile_gap = DjangoDB.PositiveSmallIntegerField(
+        default=8, db_default=8, validators=[MaxValueValidator(96)], verbose_name="Extra space below the sign-in row (px)",
+    )
+    vote_presenter_gap = DjangoDB.PositiveSmallIntegerField(
+        default=8, db_default=8, validators=[MaxValueValidator(96)], verbose_name="Space from Playing now to the post title (px)",
+    )
+    vote_room_gap = DjangoDB.PositiveSmallIntegerField(
+        default=12, db_default=12, validators=[MaxValueValidator(96)], verbose_name="Space from the post title to the player name (px)",
+    )
+    vote_card_gap = DjangoDB.PositiveSmallIntegerField(
+        default=20, db_default=20, validators=[MaxValueValidator(96)], verbose_name="Space from the heading to the card (px)",
+    )
+    vote_tabs_gap = DjangoDB.PositiveSmallIntegerField(
+        default=44, db_default=44, validators=[MaxValueValidator(96)], verbose_name="Space from the card to the tabs (px)",
+    )
+
     authors = DjangoDB.JSONField(
         default=list,
         blank=True,

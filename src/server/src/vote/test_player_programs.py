@@ -187,6 +187,19 @@ class LocalVotePageTests(TestCase):
         self.assertContains(response, "font-size: 23px")
         self.assertRegex(response.content.decode(), r'data-vote-playing-label[^>]+font-size: 23px[^>]*>Playing now<')
 
+    def test_heading_visibility_and_spacing_are_configurable_without_hiding_about(self):
+        post = self.player.program.post
+        post.vote_hide_playing = post.vote_hide_room_name = True
+        post.vote_card_gap = 0
+        post.vote_tabs_gap = 48
+        post.save()
+        response = self.page()
+        self.assertNotContains(response, "data-vote-playing-label")
+        self.assertNotContains(response, "data-vote-room-name")
+        self.assertContains(response, "data-vote-post-title")
+        self.assertContains(response, "margin-top: 0px; margin-bottom: 48px")
+        self.assertIn(">Reading room</h2>", response.content.decode().split('<section id="vote-about"', 1)[1])
+
     def test_unpublished_post_keeps_about_without_exposing_draft_discussion(self):
         self.player.program.post.publication_date = None
         self.player.program.post.save(update_fields=["publication_date"])

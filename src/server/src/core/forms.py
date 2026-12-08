@@ -65,6 +65,10 @@ POST_TYPOGRAPHY_FIELDS = (
 )
 
 
+VOTE_SPACING_FIELDS = (
+    "vote_profile_gap", "vote_presenter_gap", "vote_room_gap", "vote_card_gap", "vote_tabs_gap",
+)
+
 class PostForm(forms.ModelForm):
     font_family = forms.ChoiceField(
         label="Post font",
@@ -100,7 +104,7 @@ class PostForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        for field in POST_TYPOGRAPHY_FIELDS:
+        for field in (*POST_TYPOGRAPHY_FIELDS, *VOTE_SPACING_FIELDS):
             self.fields[field].required = False
         choices = article_font_choices()
         selected_font = (
@@ -126,7 +130,7 @@ class PostForm(forms.ModelForm):
 
     def clean(self):
         cleaned = super().clean()
-        for field in POST_TYPOGRAPHY_FIELDS:
+        for field in (*POST_TYPOGRAPHY_FIELDS, *VOTE_SPACING_FIELDS):
             if field in cleaned and cleaned[field] in (None, ""):
                 cleaned[field] = getattr(self.instance, field)
         if "vote_heading_text" not in self.data and not cleaned.get("vote_heading_text"):

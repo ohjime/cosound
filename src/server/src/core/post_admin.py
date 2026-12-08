@@ -9,7 +9,7 @@ from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from unfold.admin import ModelAdmin
 
-from core.forms import POST_TYPOGRAPHY_FIELDS, PostForm, PostPreviewForm
+from core.forms import POST_TYPOGRAPHY_FIELDS, VOTE_SPACING_FIELDS, PostForm, PostPreviewForm
 from core.renderer import render_markdown
 
 
@@ -37,7 +37,8 @@ class PostAdmin(ModelAdmin):
         return [
             (None, {"fields": self.content_fields}),
             ("Typography", {"fields": POST_TYPOGRAPHY_FIELDS}),
-            ("Voting page heading", {"fields": ("vote_heading_text", "vote_heading_font", "vote_heading_size", "vote_heading_style")}),
+            ("Voting page heading", {"fields": ("vote_hide_playing", "vote_hide_room_name", "vote_heading_text", "vote_heading_font", "vote_heading_size", "vote_heading_style")}),
+            ("Voting page spacing", {"fields": VOTE_SPACING_FIELDS}),
             ("Publishing", {"fields": ["publication_control"]}),
         ]
 

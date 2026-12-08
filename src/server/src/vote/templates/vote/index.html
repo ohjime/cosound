@@ -5,12 +5,12 @@
 {% endblock content %}
 
 {% partialdef initial %}
-    <div class="min-h-dvh w-full flex flex-col items-center justify-center gap-4 py-10 motion-delay-200 motion-preset-expand">
+    <div class="min-h-dvh w-full flex flex-col items-center justify-center py-10 motion-delay-200 motion-preset-expand" style="row-gap: {% if program %}{{ program.post.vote_profile_gap }}{% else %}8{% endif %}px">
         <div class="motion-preset-blur-down-lg motion-duration-700 motion-delay-700 w-full flex justify-center">
             <c-core-header greet="true" />
         </div>
         <div class="motion-preset-blur-down motion-duration-700 motion-delay-500 w-full flex flex-col items-center">
-            <div class="h-fit w-full flex flex-col items-center gap-6 -mt-2">
+            <div class="h-fit w-full flex flex-col items-center gap-6">
                 <div id="vote-tab-content" role="region" aria-label="Venue" class="flex w-full flex-col items-center">
                     {% include "vote/index.html#tab_vote" %}
                 </div>
@@ -24,11 +24,15 @@
         <article class="w-full max-w-200 text-base-content rounded-3xl overflow-hidden text-left">
             <div class="px-6 sm:px-12 pb-20">
                 {% if program %}
-                    <p data-vote-playing-label style="font-family: {{ program.post.vote_heading_font_css_stack }}; font-size: {{ program.post.vote_heading_display_size }}px; font-style: {{ program.post.vote_heading_style }}" class="explore-font mb-2 text-center text-base-content/60 wrap-anywhere">{{ program.post.vote_heading_text|default:"Playing now" }}</p>
+                    {% if not program.post.vote_hide_playing %}
+                    <p data-vote-playing-label style="font-family: {{ program.post.vote_heading_font_css_stack }}; font-size: {{ program.post.vote_heading_display_size }}px; font-style: {{ program.post.vote_heading_style }}; margin-bottom: {{ program.post.vote_presenter_gap }}px" class="explore-font text-center text-base-content/60 wrap-anywhere">{{ program.post.vote_heading_text|default:"Playing now" }}</p>
+                    {% endif %}
                     <h1 data-vote-post-title class="font-sans text-[30px] font-semibold leading-[110%] tracking-[-0.02em] text-center sm:text-[44px]">{{ program.post.title }}</h1>
-                    <p data-vote-room-name class="mt-3 text-center font-sans text-[14px] text-base-content/60 wrap-anywhere">{{ player.name }}</p>
+                    {% if not program.post.vote_hide_room_name %}
+                    <p data-vote-room-name style="margin-top: {{ program.post.vote_room_gap }}px" class="text-center font-sans text-[14px] text-base-content/60 wrap-anywhere">{{ player.name }}</p>
+                    {% endif %}
                 {% endif %}
-                <div class="mb-8 flex w-full flex-col items-center {% if program %}mt-5 sm:mt-7{% else %}mt-6{% endif %}">
+                <div data-vote-card-spacing class="flex w-full flex-col items-center" style="{% if program %}margin-top: {{ program.post.vote_card_gap }}px; margin-bottom: {{ program.post.vote_tabs_gap }}px{% else %}margin-top: 24px; margin-bottom: 44px{% endif %}">
                     <c-vote-display :layers="layers" :program="program" :choice="choice" :sleeping="sleeping" :throttle_seconds_left="throttle_seconds_left" />
                 </div>
                 <div x-data="{
@@ -65,15 +69,15 @@
                          @keydown.end.prevent="openTab('about', true)">
                         <button type="button" role="tab" id="vote-description-tab" x-ref="description" aria-controls="vote-description" aria-selected="true"
                                 :aria-selected="active === 'description'" :tabindex="active === 'description' ? 0 : -1" @click="openTab('description')"
-                                :class="active === 'description' ? 'btn-neutral' : 'btn-ghost'" class="btn h-auto min-h-11 min-w-0 flex-1 whitespace-normal wrap-anywhere px-1 text-center text-xs sm:flex-initial sm:px-4 sm:text-sm">Mix Description</button>
+                                :class="active === 'description' ? 'btn-neutral' : 'btn-ghost'" class="btn h-auto min-h-11 min-w-0 flex-1 whitespace-normal wrap-anywhere px-1 text-center text-sm sm:flex-initial sm:px-4 sm:text-base">Mix Description</button>
                         <button type="button" role="tab" id="vote-comments-tab" x-ref="comments" aria-controls="vote-comments" aria-selected="false" tabindex="-1"
                                 :aria-selected="active === 'comments'" :tabindex="active === 'comments' ? 0 : -1" @click="openTab('comments')"
-                                :class="active === 'comments' ? 'btn-neutral' : 'btn-ghost'" class="btn h-auto min-h-11 min-w-0 flex-1 whitespace-normal wrap-anywhere px-1 text-center text-xs sm:flex-initial sm:px-4 sm:text-sm gap-1">
+                                :class="active === 'comments' ? 'btn-neutral' : 'btn-ghost'" class="btn h-auto min-h-11 min-w-0 flex-1 whitespace-normal wrap-anywhere px-1 text-center text-sm sm:flex-initial sm:px-4 sm:text-base flex-wrap gap-1">
                             Discussion {% include "vote/discussion.html#count" %}
                         </button>
                         <button type="button" role="tab" id="vote-about-tab" x-ref="about" aria-controls="vote-about" aria-selected="false" tabindex="-1"
                                 :aria-selected="active === 'about'" :tabindex="active === 'about' ? 0 : -1" @click="openTab('about')"
-                                :class="active === 'about' ? 'btn-neutral' : 'btn-ghost'" class="btn h-auto min-h-11 min-w-0 flex-1 whitespace-normal wrap-anywhere px-1 text-center text-xs sm:flex-initial sm:px-4 sm:text-sm">About This Place</button>
+                                :class="active === 'about' ? 'btn-neutral' : 'btn-ghost'" class="btn h-auto min-h-11 min-w-0 flex-1 whitespace-normal wrap-anywhere px-1 text-center text-sm sm:flex-initial sm:px-4 sm:text-base">About This Place</button>
                     </div>
                     <section id="vote-description" role="tabpanel" aria-labelledby="vote-description-tab" tabindex="0" x-show="active === 'description'">
                         {% if program.post.announcers_call != "Presenting" %}

@@ -143,6 +143,8 @@ class PlayerProgramAdminTests(TestCase):
                 article_font_size=32, announcers_call_font_size=22,
                 vote_heading_text="On the speakers now", vote_heading_font="newsreader",
                 vote_heading_size=27, vote_heading_style="normal",
+                vote_hide_playing="on", vote_hide_room_name="on",
+                vote_profile_gap=0, vote_card_gap=16, vote_tabs_gap=52,
             ),
         )
         self.assertEqual(response.status_code, 302)
@@ -155,6 +157,9 @@ class PlayerProgramAdminTests(TestCase):
         self.assertEqual(post.vote_heading_size, 27)
         self.assertEqual(post.vote_heading_style, "normal")
         self.assertIn("Newsreader", post.vote_heading_font_css_stack)
+        self.assertTrue(post.vote_hide_playing)
+        self.assertTrue(post.vote_hide_room_name)
+        self.assertEqual((post.vote_profile_gap, post.vote_card_gap, post.vote_tabs_gap), (0, 16, 52))
 
     def test_player_editor_saves_long_markdown_bio_with_media(self):
         url = reverse("admin:core_player_change", args=[self.player.pk])

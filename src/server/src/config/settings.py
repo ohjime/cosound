@@ -415,9 +415,9 @@ UNFOLD = {
                 "separator": True,  # Top border
                 "items": [
                     {
-                        "title": _("Managers"),
-                        "icon": "shield_person",
-                        "link": reverse_lazy("admin:core_manager_changelist"),
+                        "title": _("Sounds"),
+                        "icon": "library_music",
+                        "link": reverse_lazy("admin:core_sound_changelist"),
                     },
                     {
                         "title": _("Players"),
@@ -425,24 +425,9 @@ UNFOLD = {
                         "link": reverse_lazy("admin:core_player_changelist"),
                     },
                     {
-                        "title": _("Posts"),
-                        "icon": "article",
-                        "link": reverse_lazy("admin:core_post_changelist"),
-                    },
-                    {
                         "title": _("Programs"),
                         "icon": "description",
                         "link": reverse_lazy("admin:core_playerprogram_changelist"),
-                    },
-                    {
-                        "title": _("Sounds"),
-                        "icon": "library_music",
-                        "link": reverse_lazy("admin:core_sound_changelist"),
-                    },
-                    {
-                        "title": _("Listeners"),
-                        "icon": "ear_sound",
-                        "link": reverse_lazy("admin:core_listener_changelist"),
                     },
                     {
                         "title": _("Votes"),
@@ -450,6 +435,11 @@ UNFOLD = {
                         "link": reverse_lazy("admin:vote_vote_changelist"),
                         "permission": lambda request: request.user.has_perm("vote.view_vote")
                         or request.user.has_perm("vote.change_vote"),
+                    },
+                    {
+                        "title": _("Posts"),
+                        "icon": "article",
+                        "link": reverse_lazy("admin:core_post_changelist"),
                     },
                     {
                         "title": _("Comments"),

@@ -30,6 +30,18 @@ class AdminNavigationTests(TestCase):
             for item in group["items"]
         }
 
+    def test_main_sidebar_order_and_extended_navigation(self):
+        request = RequestFactory().get(reverse("admin:index"))
+        request.user = User(is_staff=True, is_superuser=True, is_active=True)
+        sidebar = admin.site.get_sidebar_list(request)
+        self.assertEqual(
+            [str(item["title"]) for group in sidebar for item in group["items"]],
+            ["Sounds", "Players", "Programs", "Votes", "Posts", "Comments"],
+        )
+        app_list = admin.site.get_app_list(request)
+        app_models = {model["object_name"] for app in app_list for model in app["models"]}
+        self.assertTrue({"Manager", "Listener"}.issubset(app_models))
+
     def test_sidebar_labels_respect_existing_permissions(self):
         programs = reverse("admin:core_playerprogram_changelist")
         votes = reverse("admin:vote_vote_changelist")

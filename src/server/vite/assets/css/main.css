@@ -416,3 +416,13 @@
   padding-top: max(.75rem, env(safe-area-inset-top));
   padding-bottom: .5rem;
 }
+
+.post-display-title {
+  font-size: calc(var(--post-title-size, 44px) * 30 / 44);
+}
+
+@media (min-width: 640px) {
+  .post-display-title {
+    font-size: var(--post-title-size, 44px);
+  }
+}

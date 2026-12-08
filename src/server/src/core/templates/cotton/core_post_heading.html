@@ -2,7 +2,7 @@
         <p data-post-announcer style="font-family: {{ post.font_css_stack }}; font-size: {{ post.announcers_call_font_size }}px" class="explore-font italic text-base-content/60 text-center wrap-anywhere">{% if announcersCall %}{{ announcersCall }}{% else %}{{ post.announcers_call }}{% endif %}
         </p>
         <h2
-            class="font-sans text-[30px] sm:text-[44px] font-semibold leading-[110%] tracking-[-0.02em] text-center pb-4">
+            class="post-display-title font-semibold leading-[110%] tracking-[-0.02em] text-center pb-4 wrap-anywhere" style="--post-title-size: {{ post.title_size }}px; font-family: {{ post.title_font_css_stack }}">
             {{ post.title }}</h2>
         {% if not hideDate %}
             <div class="max-w-160 mx-auto -mt-5">

@@ -921,6 +921,11 @@ class Post(DjangoDB.Model):
 
     announcers_call = DjangoDB.CharField(max_length=100, default="Presenting")
     title = DjangoDB.CharField(max_length=255)
+    title_font = DjangoDB.CharField(max_length=100, blank=True, default="", db_default="", verbose_name="post title font")
+    title_size = DjangoDB.PositiveSmallIntegerField(
+        default=44, db_default=44, validators=[MinValueValidator(24), MaxValueValidator(72)],
+        verbose_name="post title size (px)", help_text="Desktop size. The title scales down on smaller screens.",
+    )
     greeting_style = DjangoDB.CharField(max_length=100, default="Dear Listener")
     font_family = DjangoDB.CharField(
         max_length=100,
@@ -939,8 +944,8 @@ class Post(DjangoDB.Model):
         db_default="left", verbose_name="post content alignment",
     )
     greeting_alignment = DjangoDB.CharField(
-        max_length=6, choices=TextAlignment.choices, default=TextAlignment.LEFT,
-        db_default="left", verbose_name="greeting alignment",
+        max_length=6, choices=[("left", "Greeting left, date right"), ("right", "Greeting right, date left")],
+        default="left", db_default="left", verbose_name="greeting and date placement",
     )
     article_font_size = DjangoDB.PositiveSmallIntegerField(
         default=20, db_default=20, validators=[MinValueValidator(12), MaxValueValidator(48)],
@@ -1014,6 +1019,10 @@ class Post(DjangoDB.Model):
     @property
     def font_css_stack(self):
         return article_font_css_stack(self.font_family)
+
+    @property
+    def title_font_css_stack(self):
+        return article_font_css_stack(self.title_font)
 
     @property
     def vote_heading_font_css_stack(self):

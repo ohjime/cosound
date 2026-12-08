@@ -57,6 +57,8 @@ class PostAdmin(ModelAdmin):
         if not form.is_valid():
             return HttpResponseBadRequest("Enter a valid text size and alignment.")
         post = form.instance
+        if not post.publication_date:
+            post.publication_date = timezone.now()
         return render(request, "admin/core/post_preview.html", {
             "post": post,
             "body_html": render_markdown(

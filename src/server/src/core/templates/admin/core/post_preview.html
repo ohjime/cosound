@@ -8,6 +8,7 @@
     {% vite_asset 'assets/js/main.js' %}
 </head>
 <body class="bg-base text-base-content px-4 py-4">
+    <h2 class="post-display-title mb-6 text-center font-semibold leading-[110%]" style="--post-title-size: {{ post.title_size }}px; font-family: {{ post.title_font_css_stack }}">{{ post.title|default:"Post title preview" }}</h2>
     <c-core-post-body :post="post" :body_html="body_html" />
 </body>
 </html>

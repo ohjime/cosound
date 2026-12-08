@@ -105,6 +105,21 @@ class PlayerProgramAdminTests(TestCase):
         self.assertEqual(Post.objects.count(), count)
         self.assertEqual(self.client.post(url, {**payload, "article_font_size": "200"}).status_code, 400)
 
+    def test_letterhead_preview_flips_and_rejects_center(self):
+        url = reverse("admin:core_post_preview")
+        payload = self.post_fields(
+            title="October listening", title_font="newsreader", title_size=54,
+            greeting_alignment="right", article_alignment="left", article_font_size=20,
+            publication_date="2026-10-24T12:00:00+00:00",
+        )
+        response = self.client.post(url, payload)
+        self.assertContains(response, "Oct 24, 2026")
+        self.assertContains(response, 'datetime="2026-10-24"')
+        self.assertContains(response, "flex-row-reverse")
+        self.assertContains(response, "--post-title-size: 54px; font-family: &quot;Newsreader&quot;, serif")
+        self.assertEqual(self.client.post(url, {**payload, "greeting_alignment": "center"}).status_code, 400)
+        self.assertEqual(self.client.post(url, {**payload, "title_size": "90"}).status_code, 400)
+
     def test_preview_requires_post_editing_permission(self):
         viewer = get_user_model().objects.create_user(
             username="post-viewer", email="viewer@example.com", is_staff=True,
@@ -140,7 +155,7 @@ class PlayerProgramAdminTests(TestCase):
             reverse("admin:core_post_add"),
             self.post_fields(
                 article_alignment="center", greeting_alignment="right",
-                article_font_size=32, announcers_call_font_size=22,
+                article_font_size=32, announcers_call_font_size=22, title_font="newsreader", title_size=54,
                 vote_heading_text="On the speakers now", vote_heading_font="newsreader",
                 vote_heading_size=27, vote_heading_style="normal",
                 vote_hide_playing="on", vote_hide_room_name="on", vote_room_label="Quiet reading area",
@@ -152,6 +167,7 @@ class PlayerProgramAdminTests(TestCase):
         self.assertEqual(post.article_alignment, "center")
         self.assertEqual(post.greeting_alignment, "right")
         self.assertEqual(post.article_font_size, 32)
+        self.assertEqual((post.title_font, post.title_size), ("newsreader", 54))
         self.assertEqual(post.announcers_call_font_size, 22)
         self.assertEqual(post.vote_heading_text, "On the speakers now")
         self.assertEqual(post.vote_heading_size, 27)

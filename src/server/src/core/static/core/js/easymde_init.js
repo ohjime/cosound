@@ -75,7 +75,7 @@ function installBioMediaButtons(editor, textarea) {
 function installPostPreview(editor, textarea) {
   const form = textarea.form;
   if (!form) return;
-  const fields = ["font_family", "greeting_style", "article_alignment", "greeting_alignment", "article_font_size"];
+  const fields = ["title", "title_font", "title_size", "font_family", "greeting_style", "article_alignment", "greeting_alignment", "article_font_size"];
   const panel = document.createElement("section");
   panel.className = "mt-4 rounded-default border border-base-300 p-3 dark:border-base-700";
   const title = document.createElement("h3");
@@ -99,6 +99,7 @@ function installPostPreview(editor, textarea) {
     const signal = controller.signal;
     const payload = new FormData();
     payload.set("article", editor.value());
+    if (textarea.dataset.postPreviewDate) payload.set("publication_date", textarea.dataset.postPreviewDate);
     for (const field of fields) {
       const input = form.elements.namedItem(field);
       if (input) payload.set(field, input.value);

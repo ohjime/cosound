@@ -189,6 +189,20 @@ class LocalVotePageTests(TestCase):
         self.assertContains(response, "font-size: 23px")
         self.assertRegex(response.content.decode(), r'data-vote-playing-label[^>]+font-size: 23px[^>]*>Playing now<')
 
+    def test_vote_letterhead_displays_publication_date_and_custom_title(self):
+        post = self.player.program.post
+        post.title_font = "newsreader"
+        post.title_size = 56
+        post.greeting_alignment = "right"
+        post.save()
+        response = self.page()
+        self.assertContains(response, "data-post-date")
+        self.assertRegex(response.content.decode(), r"data-post-letterhead[^>]+flex-row-reverse")
+        self.assertContains(response, "--post-title-size: 56px; font-family: &quot;Newsreader&quot;, serif")
+        post.greeting_alignment = "left"
+        post.save(update_fields=["greeting_alignment"])
+        self.assertNotContains(self.page(), "flex-row-reverse")
+
     def test_heading_visibility_and_spacing_are_configurable_without_hiding_about(self):
         post = self.player.program.post
         post.vote_hide_playing = post.vote_hide_room_name = True

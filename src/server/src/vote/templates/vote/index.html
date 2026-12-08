@@ -27,7 +27,7 @@
                     {% if not program.post.vote_hide_playing %}
                     <p data-vote-playing-label style="font-family: {{ program.post.vote_heading_font_css_stack }}; font-size: {{ program.post.vote_heading_display_size }}px; font-style: {{ program.post.vote_heading_style }}; margin-bottom: {{ program.post.vote_presenter_gap }}px" class="explore-font text-center text-base-content/60 wrap-anywhere">{{ program.post.vote_heading_text|default:"Playing now" }}</p>
                     {% endif %}
-                    <h1 data-vote-post-title class="font-sans text-[30px] font-semibold leading-[110%] tracking-[-0.02em] text-center sm:text-[44px]">{{ program.post.title }}</h1>
+                    <h1 data-vote-post-title class="post-display-title text-center font-semibold leading-[110%] tracking-[-0.02em] wrap-anywhere" style="--post-title-size: {{ program.post.title_size }}px; font-family: {{ program.post.title_font_css_stack }}">{{ program.post.title }}</h1>
                     {% if not program.post.vote_hide_room_name %}
                     <p data-vote-room-name style="margin-top: {{ program.post.vote_room_gap }}px" class="vote-room-subtitle text-center font-sans text-[14px] text-base-content/60 wrap-anywhere">{{ program.post.vote_room_label|default:player.name }}</p>
                     {% endif %}

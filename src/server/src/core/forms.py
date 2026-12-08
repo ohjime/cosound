@@ -61,7 +61,7 @@ class PlayerForm(ModelForm):
 
 
 POST_TYPOGRAPHY_FIELDS = (
-    "article_alignment", "greeting_alignment", "article_font_size", "announcers_call_font_size",
+    "title_font", "title_size", "article_alignment", "greeting_alignment", "article_font_size", "announcers_call_font_size",
 )
 
 
@@ -75,6 +75,7 @@ class PostForm(forms.ModelForm):
         required=False,
         help_text="Used for selected elements in the article layout.",
     )
+    title_font = forms.ChoiceField(label="Post title font", required=False)
     vote_heading_font = forms.ChoiceField(label="Vote heading font", required=False)
     authors = forms.JSONField(
         required=False,
@@ -106,6 +107,12 @@ class PostForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         for field in (*POST_TYPOGRAPHY_FIELDS, *VOTE_SPACING_FIELDS):
             self.fields[field].required = False
+        greeting = self.fields["greeting_alignment"]
+        greeting.choices = self.instance._meta.get_field("greeting_alignment").choices
+        if self.instance.greeting_alignment not in {"left", "right"}:
+            self.initial["greeting_alignment"] = "left"
+        if self.instance.publication_date:
+            self.fields["article"].widget.attrs["data-post-preview-date"] = self.instance.publication_date.isoformat()
         choices = article_font_choices()
         selected_font = (
             self.data.get("font_family")
@@ -120,6 +127,11 @@ class PostForm(forms.ModelForm):
                 )
             )
         self.fields["font_family"].choices = choices
+        title_choices = article_font_choices()
+        title_font = self.data.get("title_font") if self.is_bound else self.instance.title_font
+        if title_font and title_font not in dict(title_choices):
+            title_choices.append((title_font, f"{title_font} (missing — using Tailwind Sans)"))
+        self.fields["title_font"].choices = title_choices
         vote_font = self.data.get("vote_heading_font") if self.is_bound else self.instance.vote_heading_font
         vote_choices = [("", "Same as post font")] + [(key, label) for key, label in choices if key]
         if vote_font and vote_font not in dict(vote_choices):
@@ -131,8 +143,12 @@ class PostForm(forms.ModelForm):
     def clean(self):
         cleaned = super().clean()
         for field in (*POST_TYPOGRAPHY_FIELDS, *VOTE_SPACING_FIELDS):
-            if field in cleaned and cleaned[field] in (None, ""):
+            if field in cleaned and (cleaned[field] is None or (cleaned[field] == "" and field != "title_font")):
                 cleaned[field] = getattr(self.instance, field)
+        if "title_font" not in self.data:
+            cleaned["title_font"] = self.instance.title_font
+        if cleaned.get("greeting_alignment") not in {"left", "right"}:
+            cleaned["greeting_alignment"] = "left"
         if "vote_heading_text" not in self.data and not cleaned.get("vote_heading_text"):
             cleaned["vote_heading_text"] = self.instance.vote_heading_text
         if not cleaned.get("vote_heading_style"):
@@ -146,12 +162,16 @@ class PostForm(forms.ModelForm):
 class PostPreviewForm(forms.ModelForm):
     class Meta:
         model = Post
-        fields = ["article", "font_family", "greeting_style", "article_alignment",
-                  "greeting_alignment", "article_font_size"]
+        fields = ["title", "title_font", "title_size", "article", "font_family", "greeting_style", "article_alignment",
+                  "greeting_alignment", "article_font_size", "publication_date"]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["greeting_style"].required = False
+        for field in ("greeting_style", "title", "title_size"):
+            self.fields[field].required = False
+
+    def clean_title_size(self):
+        return self.cleaned_data.get("title_size") or 44
 
 
 class ProgramTrackReverbForm(forms.ModelForm):

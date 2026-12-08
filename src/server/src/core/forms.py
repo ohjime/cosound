@@ -88,6 +88,7 @@ class PostForm(forms.ModelForm):
         fields = "__all__"
         widgets = {"article": EasyMDEWidget({"data-post-preview-url": reverse_lazy("admin:core_post_preview")})}
         help_texts = {
+            "announcers_call_font_size": "Also sets the size of ‘Playing around you’ on the voting page.",
             "article": (
                 "Markdown. External links open in a new tab. In Explore, link "
                 "to a featured layer using [the rain](#layer-2) or "

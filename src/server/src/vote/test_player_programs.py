@@ -6,7 +6,7 @@ from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from core.models import Comment, Listener, PlayerProgram, Manager, Player, Post, Prediction, Sound, User
+from core.models import Comment, Cosound, Listener, PlayerProgram, Manager, Player, Post, Prediction, Sound, User
 from vote.models import Vote
 from vote.utils import serialize_player_for_carousel
 
@@ -63,6 +63,9 @@ class LocalVotePageTests(TestCase):
         self.assertNotContains(response, '<script>alert(1)</script>')
         self.assertNotContains(response, "VOTE SENT")
         self.assertContains(response, "Mix Description")
+        self.assertContains(response, "Recent Voters")
+        self.assertContains(response, "Not logged in")
+        self.assertContains(response, "data-vote-sign-in")
         self.assertContains(response, "About This Place")
         top, panels = response.content.decode().split('<section id="vote-description"', 1)
         self.assertNotIn(">Reading room</h2>", top)
@@ -74,6 +77,43 @@ class LocalVotePageTests(TestCase):
         self.assertFalse(Vote.objects.exists())
         self.assertEqual(response.context["player"].pk, self.player.pk)
         self.assertEqual(response.context["section"], "west wall")
+
+    def test_recent_voters_are_room_scoped_deduplicated_and_privacy_safe(self):
+        url = reverse("vote:recent_voters")
+        self.assertContains(self.client.get(url, self.params), "No votes at this place yet.")
+        self.assertEqual(self.client.get(url, {"player": "unknown"}).status_code, 404)
+        self.assertEqual(self.client.post(url, self.params).status_code, 405)
+        named = Listener.objects.create(user=self.user)
+        guest = Listener.objects.create(user=User.objects.create_user(
+            username="private-guest", email="private-guest@anon.cosound.ca",
+        ))
+        elsewhere = Listener.objects.create(user=User.objects.create_user(
+            username="different-room", email="different@example.com",
+        ))
+        other_player = Player.objects.create(manager=self.manager, name="Other room")
+        mix = Cosound.get_or_create_from_layers([(self.sound.pk, 0.65)])
+        for listener, room in ((named, self.player), (guest, self.player), (named, self.player), (elsewhere, other_player)):
+            Vote.objects.create(voter=listener, player=room, cosound=mix, pleasant=1)
+        public = self.client.get(url, self.params)
+        self.assertContains(public, "<li ", count=2)
+        self.assertContains(public, ">Listener<", count=1)
+        self.assertNotContains(public, self.user.username)
+        self.assertIn("no-store", public.headers["Cache-Control"])
+        self.client.force_login(guest.user)
+        self.assertNotContains(self.client.get(url, self.params), self.user.username)
+        self.client.force_login(self.user)
+        signed_in = self.client.get(url, self.params)
+        self.assertContains(signed_in, self.user.username, count=1)
+        self.assertContains(signed_in, "Anonymous voter", count=1)
+        self.assertNotContains(signed_in, guest.user.username)
+        self.assertNotContains(signed_in, guest.user.email)
+        self.assertNotContains(signed_in, elsewhere.user.username)
+        html = signed_in.content.decode()
+        self.assertLess(html.index(self.user.username), html.index("Anonymous voter"))
+        self.assertEqual(Vote.objects.count(), 4)
+        self.player.program.post.publication_date = None
+        self.player.program.post.save(update_fields=["publication_date"])
+        self.assertEqual(self.client.get(url, self.params).status_code, 404)
 
     def test_upvote_post_preserves_verse_lines_and_stanzas(self):
         post = self.player.program.post
@@ -129,6 +169,7 @@ class LocalVotePageTests(TestCase):
         self.assertContains(response, 'style="text-align: right"')
         self.assertContains(response, "text-align: center; font-size: 28px")
         self.assertContains(response, "font-size: 23px")
+        self.assertRegex(response.content.decode(), r'data-vote-playing-label[^>]+font-size: 23px[^>]*>Playing around you<')
 
     def test_unpublished_post_keeps_about_without_exposing_draft_discussion(self):
         self.player.program.post.publication_date = None
@@ -138,6 +179,7 @@ class LocalVotePageTests(TestCase):
         response = self.page()
         self.assertContains(response, "A public room description.")
         self.assertNotContains(response, 'id="vote-description"')
+        self.assertNotContains(response, 'id="vote-voters"')
         self.assertNotContains(response, "Listening together")
 
     def test_metadata_does_not_resolve_sound_files_or_change_gains(self):

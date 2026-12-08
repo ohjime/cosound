@@ -1,0 +1,29 @@
+{% if recent_voters %}
+    <ul aria-label="Latest voters at this place"
+        class="divide-y divide-base-content/10 rounded-2xl bg-base-200/60 px-4"
+        x-data="{
+            now: Date.now(), timer: null,
+            init() { this.timer = setInterval(() => { this.now = Date.now(); }, 1000); },
+            destroy() { clearInterval(this.timer); },
+            timeAgo(timestamp) {
+                const seconds = Math.max(0, Math.floor((this.now - Date.parse(timestamp)) / 1000));
+                if (seconds < 5) return 'Voted just now';
+                const [amount, unit] = seconds < 60 ? [seconds, 'second']
+                    : seconds < 3600 ? [Math.floor(seconds / 60), 'minute']
+                    : seconds < 86400 ? [Math.floor(seconds / 3600), 'hour']
+                    : [Math.floor(seconds / 86400), 'day'];
+                return 'Voted ' + amount + ' ' + unit + (amount === 1 ? '' : 's') + ' ago';
+            }
+        }">
+        {% for entry in recent_voters %}
+            <li class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3">
+                <span class="min-w-0 font-medium wrap-anywhere">{{ entry.name }}</span>
+                <time datetime="{{ entry.voted_at|date:'c' }}" x-text="timeAgo($el.dateTime)" class="text-sm opacity-70">
+                    Voted {{ entry.voted_at|timesince }} ago
+                </time>
+            </li>
+        {% endfor %}
+    </ul>
+{% else %}
+    <p class="text-center text-sm opacity-70">No votes at this place yet.</p>
+{% endif %}

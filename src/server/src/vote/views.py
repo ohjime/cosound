@@ -1,9 +1,12 @@
 import json
 
 from django.db import IntegrityError, transaction
+from django.db.models import F, Window
+from django.db.models.functions import RowNumber
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from core.forms import CommentForm
@@ -44,6 +47,38 @@ def vote_tab(request):
 @require_GET
 def vote_about(request):
     return render(request, "app/home.html#tab_about")
+
+
+@never_cache
+@require_GET
+def recent_voters(request):
+    player = get_object_or_404(
+        Player, token=request.GET.get("player", ""),
+        program__post__publication_date__isnull=False,
+    )
+    votes = (
+        Vote.objects.filter(player=player)
+        .select_related("voter__user")
+        .annotate(listener_rank=Window(
+            expression=RowNumber(),
+            partition_by=[F("voter_id")],
+            order_by=[F("created_at").desc(), F("pk").desc()],
+        ))
+        .filter(listener_rank=1)
+        .order_by("-created_at", "-pk")[:10]
+    )
+    show_names = request.user.is_authenticated and not request.user.is_anonymous_account
+    rows = [
+        {
+            "name": (
+                "Anonymous voter" if vote.voter.user.is_anonymous_account
+                else vote.voter.user.username if show_names else "Listener"
+            ),
+            "voted_at": vote.created_at,
+        }
+        for vote in votes
+    ]
+    return render(request, "vote/recent_voters.html", {"recent_voters": rows})
 
 
 def get_player_program(request, slug):

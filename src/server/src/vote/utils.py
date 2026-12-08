@@ -176,7 +176,10 @@ def build_vote_page_context(request):
     )
     context.update(
         program=program,
-        body_html=render_markdown(program.post.article) if program else "",
+        body_html=(
+            render_markdown(program.post.article, preserve_line_breaks=True)
+            if program else ""
+        ),
     )
     if program:
         context.update(local_discussion_context(request, program))

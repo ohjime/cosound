@@ -182,15 +182,19 @@ def _link_layers(html, layers, card_anchor):
     return LAYER_LINK_RE.sub(replace, html)
 
 
-def render_markdown(body: str, layers=(), card_anchor="") -> SafeString:
+def render_markdown(body: str, layers=(), card_anchor="", *, preserve_line_breaks=False) -> SafeString:
     """Render a post body.
 
     `layers` must be the very list the page mounts the soundscape store with —
     a layer link carries an index into it — and `card_anchor` the id of the
     element holding that mix's card, which is where a link scrolls to.
+    Set preserve_line_breaks for writing where single newlines are deliberate.
     """
     text, shortcodes = _extract_shortcodes(body)
-    html = md.markdown(text, extensions=["fenced_code", "tables"])
+    extensions = ["fenced_code", "tables"]
+    if preserve_line_breaks:
+        extensions.append("nl2br")
+    html = md.markdown(text, extensions=extensions)
     html = nh3.clean(
         html,
         tags=ALLOWED_TAGS,

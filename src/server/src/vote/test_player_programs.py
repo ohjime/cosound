@@ -68,6 +68,19 @@ class LocalVotePageTests(TestCase):
         self.assertEqual(response.context["player"].pk, self.player.pk)
         self.assertEqual(response.context["section"], "west wall")
 
+    def test_upvote_post_preserves_verse_lines_and_stanzas(self):
+        post = self.player.program.post
+        post.article = "First line\r\n**Second line**\r\n\r\nThird line\r\nFourth line"
+        post.save(update_fields=["article"])
+
+        for htmx in (False, True):
+            with self.subTest(htmx=htmx):
+                self.assertContains(
+                    self.page(htmx=htmx),
+                    "<p>First line<br>\n<strong>Second line</strong></p>\n"
+                    "<p>Third line<br>\nFourth line</p>",
+                )
+
     def test_metadata_does_not_resolve_sound_files_or_change_gains(self):
         with patch.object(Sound, "asLayer", side_effect=AssertionError("Audio serializer called")):
             layers = serialize_player_for_carousel(self.player)

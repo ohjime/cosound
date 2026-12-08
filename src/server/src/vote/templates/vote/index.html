@@ -1,5 +1,6 @@
 {% extends "core/base.html" %}
 {% block title %}Vote{% endblock title %}
+{% block page_padding %}px-2 min-[320px]:px-6{% endblock page_padding %}
 {% block content %}
     {% include "vote/index.html#initial" %}
 {% endblock content %}
@@ -7,7 +8,7 @@
 {% partialdef initial %}
     <div class="min-h-dvh w-full flex flex-col items-center justify-center gap-6 py-10 motion-delay-200 motion-preset-expand">
         <div class="motion-preset-blur-down-lg motion-duration-700 motion-delay-700 w-full flex justify-center">
-            <c-core-header />
+            <c-core-header greet="true" />
         </div>
         <div class="motion-preset-blur-down motion-duration-700 motion-delay-500 w-full flex flex-col items-center">
             <div class="h-fit w-full flex flex-col items-center gap-6 -mt-5">
@@ -22,29 +23,9 @@
 {% partialdef tab_vote %}
     {% if player %}
         <article class="w-full max-w-200 text-base-content rounded-3xl overflow-hidden text-left">
-            <div class="px-6 sm:px-12 pb-20">
+            <div class="px-3 sm:px-12 pb-20">
                 {% if program %}
                     <c-core-post-heading :post="program.post" :announcersCall="player.name" hideDate="true" />
-                    <div class="mx-auto -mt-2 max-w-160 text-center font-sans text-base-content/70"
-                         x-data="voteCountdown({{ throttle_seconds_left|default:0 }}, {% if sleeping %}true{% else %}false{% endif %})"
-                         @vote-success.window="onVoteSuccess($event.detail)"
-                         @vote-throttled.window="onThrottle($event.detail)"
-                         @player-activated.window="onPlayerActivated()">
-                        <p x-show="sleeping" {% if not sleeping %}style="display: none"{% endif %} class="text-sm">Room resting</p>
-                        <p x-show="!sleeping && secondsLeft === 0 && !readyToRefresh" {% if sleeping or throttle_seconds_left %}style="display: none"{% endif %} class="text-sm">Now voting</p>
-                        <div x-cloak x-show="!sleeping && secondsLeft > 0" {% if sleeping or not throttle_seconds_left %}style="display: none"{% endif %}>
-                            <p class="text-sm">Next vote in</p>
-                            <div class="mt-1 font-mono text-2xl tabular-nums" role="timer" :aria-label="`Next vote in ${minutes} minutes ${seconds} seconds`">
-                                <span class="countdown"><span :style="`--value:${minutes};--digits:2`" x-text="String(minutes).padStart(2, '0')">00</span></span>:<span class="countdown"><span :style="`--value:${seconds};--digits:2`" x-text="String(seconds).padStart(2, '0')">00</span></span>
-                            </div>
-                        </div>
-                        <div x-cloak x-show="!sleeping && readyToRefresh"
-                             x-transition:enter="transition duration-300 ease-out motion-reduce:transition-none"
-                             x-transition:enter-start="translate-y-1 opacity-0"
-                             x-transition:enter-end="translate-y-0 opacity-100">
-                            <button type="button" class="btn btn-sm btn-ghost rounded-full border border-base-content/15 px-5 text-base-content/80 hover:bg-base-content/5" @click="refresh()">Refresh</button>
-                        </div>
-                    </div>
                 {% endif %}
                 <div class="mb-12 mt-6 flex w-full flex-col items-center">
                     <c-vote-display :layers="layers" :program="program" :choice="choice" :sleeping="sleeping" :throttle_seconds_left="throttle_seconds_left" />
@@ -67,7 +48,7 @@
 {% endpartialdef %}
 
 {% partialdef post_login %}
-    <c-core-header oob="true" />
+    <c-core-header oob="true" greet="true" />
 {% endpartialdef %}
 
 {% partialdef help %}

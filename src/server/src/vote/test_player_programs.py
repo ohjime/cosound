@@ -188,7 +188,7 @@ class LocalVotePageTests(TestCase):
         html = render_to_string("vote/index.html#post_login", request=request)
         self.assertIn('id="core-header"', html)
         self.assertIn('hx-swap-oob="outerHTML"', html)
-        self.assertIn(self.user.username, html)
+        self.assertIn(f"Welcome back, {self.user.username}", html)
 
     def test_unauthenticated_save_and_vote_open_shared_guest_login(self):
         for url in (reverse("library:save"), reverse("vote:submit_vote") + "?" + urlencode(self.params)):

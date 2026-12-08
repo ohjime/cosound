@@ -8,7 +8,6 @@ import { installExploreLayerLinks } from './explore-layer-links.js';
 import { installSoundscapeBridge } from './soundscape-store.js';
 import { installSoundSelectorGuard } from './sound-selector-guard.js';
 import { trimTrack } from './trim-track.js';
-import { voteCountdown } from './vote-countdown.js';
 import { voteDisplay } from './vote-display.js';
 import './explore-fonts.js';
 
@@ -22,7 +21,6 @@ installExploreLayerLinks();
 Alpine.data('cardDemo', () => cardDemo([], new URL('../images/nfc-flavor.png', import.meta.url).href));
 Alpine.data('layerCarousel', layerCarousel);
 Alpine.data('trimTrack', trimTrack);
-Alpine.data('voteCountdown', voteCountdown);
 Alpine.data('voteDisplay', voteDisplay);
 Alpine.start();
 

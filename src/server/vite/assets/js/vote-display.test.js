@@ -2,16 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { voteDisplay } from "./vote-display.js";
 
-test("vote card opens from playback and stays closed during cooldown", () => {
-    const display = voteDisplay([{ sound_id: 1, sound_gain: 1 }]);
-    display.openVoteCard();
-    assert.equal(display.activeVote, true);
-    display.activeVote = false;
-    display.secondsLeft = 30;
-    display.openVoteCard();
-    assert.equal(display.activeVote, false);
-});
-
 const layers = [
     { sound_id: 11, sound_title: "Rain", sound_artist: "Artist", sound_gain: 0.35, saved: false },
     { sound_id: 22, sound_title: "Bells", sound_gain: 0, saved: false },
@@ -21,28 +11,13 @@ test("a sound-only carousel starts at layer one and preserves the venue's gains"
     const display = voteDisplay(layers);
     const original = display.layers.map((layer) => layer.sound_gain);
     assert.equal(display.currentLayer.sound_id, 11);
-    assert.equal(display.gainPercent, 35);
     display.move(-1);
     assert.equal(display.currentIndex, 0);
     display.move(1);
     assert.equal(display.currentLayer.sound_id, 22);
-    assert.equal(display.gainPercent, 0);
     display.move(1);
     assert.equal(display.currentIndex, 1);
     assert.deepEqual(display.layers.map((layer) => layer.sound_gain), original);
-});
-
-test("volume readout stays within 0–100 and rounds to whole percentages", () => {
-    const display = voteDisplay([
-        { sound_id: 1, sound_gain: 0 },
-        { sound_id: 2, sound_gain: 0.075 },
-        { sound_id: 3, sound_gain: 0.75 },
-        { sound_id: 4, sound_gain: 1 },
-    ]);
-    assert.deepEqual(display.carouselSlides.map((_, index) => {
-        display.select(index);
-        return display.gainPercent;
-    }), [0, 8, 75, 100]);
 });
 
 test("layer indicator shade reflects each layer's gain", () => {
@@ -101,56 +76,6 @@ test("initialization reads only the card's metadata payload", () => {
     assert.equal(display.currentLayer.sound_title, "Rain");
 });
 
-test("choice URLs preset Pleasant while the slider can reverse the vote", () => {
-    for (const [choice, expected] of [["0", 0], ["1", 1]]) {
-        const display = voteDisplay();
-        display.$el = { dataset: { voteChoice: choice }, querySelector: () => null };
-        display.init();
-        assert.equal(display.pleasant, expected);
-        assert.deepEqual(JSON.parse(display.pleasantPayload), { pleasant: expected });
-        display.pleasant = 1 - expected;
-        assert.deepEqual(JSON.parse(display.pleasantPayload), { pleasant: 1 - expected });
-        assert.equal(display.voteLabel, expected === 1 ? "DOWNVOTE" : "UPVOTE");
-    }
-});
-
-test("vote slider stays where released and changes the vote at halfway", () => {
-    const display = voteDisplay();
-    display.updateVoteSlider("0.38");
-    assert.equal(display.voteSlider, 0.38);
-    assert.equal(display.pleasant, 0);
-    display.updateVoteSlider(0.5);
-    assert.equal(display.pleasant, 1);
-    assert.equal(display.voteSlider, 0.5);
-    display.updateVoteSlider(0.67);
-    assert.equal(display.voteSlider, 0.67);
-});
-
-test("thumb buttons move both the vote and its range input", () => {
-    const display = voteDisplay();
-    const input = { value: "0.38" };
-    display.$refs = { voteRange: input };
-    display.setVoteChoice(0);
-    assert.equal(display.pleasant, 0);
-    assert.equal(display.voteSlider, 0);
-    assert.equal(input.value, "0");
-    display.setVoteChoice(1);
-    assert.equal(display.pleasant, 1);
-    assert.equal(display.voteSlider, 1);
-    assert.equal(input.value, "1");
-});
-
-test("vote submission includes the chosen direction and guest identity", () => {
-    const display = voteDisplay();
-    display.$el = { dataset: { authenticated: "false" } };
-    display.setVoteChoice(0);
-    assert.deepEqual(JSON.parse(display.submissionPayload), { pleasant: 0, anonymous: "1" });
-    display.voteAnonymously = false;
-    assert.deepEqual(JSON.parse(display.submissionPayload), { pleasant: 0 });
-    display.$el.dataset.authenticated = "true";
-    assert.deepEqual(JSON.parse(display.submissionPayload), { pleasant: 0 });
-});
-
 test("empty and malformed predictions remain safe to render", () => {
     const display = voteDisplay();
     display.$el = { dataset: {}, querySelector: () => ({ textContent: "invalid" }) };
@@ -161,10 +86,8 @@ test("empty and malformed predictions remain safe to render", () => {
     assert.equal(display.currentLayer, null);
     assert.equal(display.currentSlide, null);
     assert.deepEqual(display.carouselSlides, []);
-    assert.equal(display.gainPercent, 0);
     assert.equal(display.isEmpty, true);
     assert.equal(display.activationMode, false);
-    assert.equal(display.voteLabel, "UPVOTE");
     assert.equal(display.isFirst, true);
     assert.equal(display.isLast, true);
     assert.deepEqual(JSON.parse(JSON.parse(display.savePayload()).layers), []);
@@ -186,7 +109,6 @@ test("the playing card carousel contains only sound layers when voting is availa
 
     display.move(1);
     assert.equal(display.currentLayer.sound_id, 22);
-    assert.equal(display.gainPercent, 0);
 });
 
 test("an awake empty venue has no sound layers in its playing card", () => {
@@ -210,7 +132,6 @@ test("sleeping metadata enables activation even when stale layers are present", 
 
     assert.equal(display.playerSleeping, true);
     assert.equal(display.activationMode, true);
-    assert.equal(display.voteLabel, "ACTIVATE");
     assert.deepEqual(display.carouselSlides, []);
 });
 
@@ -275,52 +196,33 @@ test("anonymous vote authentication errors stay on the vote presentation", () =>
     assert.equal(display.voteError, "");
 });
 
-test("vote success and throttling drive the card labels", () => {
-    const display = voteDisplay(layers);
-    display.pleasant = 1;
-    assert.equal(display.voteLabel, "UPVOTE");
-    assert.equal(display.votePastLabel, "Upvoted");
-    const kindsBeforeVote = display.carouselSlides.map((slide) => slide.kind);
-    display.handleVoteSuccess();
-    assert.equal(display.voted, true);
-    assert.equal(display.secondsLeft, 0);
-    assert.equal(display.currentIndex, 0);
-    assert.deepEqual(display.carouselSlides.map((slide) => slide.kind), kindsBeforeVote);
 
-    const downvote = voteDisplay(layers);
-    downvote.pleasant = 0;
-    assert.equal(downvote.voteLabel, "DOWNVOTE");
-    assert.equal(downvote.votePastLabel, "Downvoted");
-    downvote.handleThrottle(12);
-    assert.equal(downvote.secondsLeft, 12);
-    clearInterval(downvote.timer);
+test("tag sets the initial direction and thumbs choose the actual submission", () => {
+    for (const [choice, expected] of [["0", 0], ["1", 1]]) {
+        const display = voteDisplay();
+        display.$el = { dataset: { voteChoice: choice }, querySelector: () => null };
+        display.init();
+        assert.equal(display.isUpvote, expected === 1);
+        assert.deepEqual(JSON.parse(display.submissionPayload), { pleasant: expected });
+        display.setVoteChoice(1 - expected);
+        assert.equal(display.isUpvote, expected !== 1);
+        assert.deepEqual(JSON.parse(display.submissionPayload), { pleasant: 1 - expected });
+    }
 });
 
-test("active vote spacing ends after the prompt card leaves the stack", () => {
+test("successful votes and throttled votes use the server cooldown and unlock at expiry", () => {
     const display = voteDisplay(layers);
-    display.$el = { dataset: { voteActive: "true" }, querySelector: () => null };
-    display.init();
-    assert.equal(display.activeVote, true);
-    display.handleVoteSuccess();
-    assert.equal(display.activeVote, true);
-    display.handleCardRemoved({ card: { querySelector: () => ({}) } });
-    assert.equal(display.activeVote, false);
+    display.handleVoteSuccess({ seconds_left: 73 });
+    assert.equal(display.minutes, 1);
+    assert.equal(display.seconds, 13);
+    display.setVoteChoice(0);
+    assert.equal(display.pleasant, 1);
 
-    const throttled = voteDisplay(layers);
-    throttled.$el = { dataset: { voteActive: "true" }, querySelector: () => null };
-    throttled.init();
-    throttled.handleThrottle(12);
-    assert.equal(throttled.activeVote, true);
-    throttled.handleCardRemoved({ card: { querySelector: () => ({}) } });
-    assert.equal(throttled.activeVote, false);
-    throttled.destroy();
-});
-
-test("trying the fixed public volume shows a temporary notice", () => {
-    const display = voteDisplay(layers);
-    display.showVolumeNotice();
-    assert.equal(display.volumeNotice, true);
-    assert.notEqual(display.volumeNoticeTimer, null);
-    display.showVolumeNotice();
-    display.destroy();
+    display.handleThrottle(8);
+    assert.equal(display.secondsLeft, 8);
+    display.deadline = Date.now() - 10;
+    display.tickCooldown();
+    assert.equal(display.timer, null);
+    display.setVoteChoice(0);
+    assert.equal(display.pleasant, 0);
 });

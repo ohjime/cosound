@@ -1,0 +1,8 @@
+<div data-vote-reactions role="group" aria-label="Choose your vote"
+     class="mx-2 flex min-w-0 items-center gap-2 py-4 sm:mx-6">
+    <c-vote-reaction value="0" label="Downvote" />
+    <div data-vote-color-line aria-hidden="true"
+         :class="isUpvote ? 'bg-emerald-500' : 'bg-red-600'"
+         class="h-2 min-w-0 flex-1 rounded-full transition-colors duration-300"></div>
+    <c-vote-reaction value="1" label="Upvote" />
+</div>

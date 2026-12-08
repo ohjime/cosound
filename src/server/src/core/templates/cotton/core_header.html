@@ -1,8 +1,8 @@
 {% load static %}
-<c-vars oob="" />
+<c-vars oob="" greet="" />
 <div id="core-header"
      {% if oob %}hx-swap-oob="outerHTML"{% endif %}
-     class="select-none relative flex justify-center items-center">
+     class="select-none relative flex min-w-0 max-w-full flex-col justify-center items-center">
     <div x-data="{ authenticated: {{ user.is_authenticated|yesno:'true,false' }} }"
          class="group/header relative rounded-full motion-preset-oscillate-sm motion-duration-1500">
         <!-- One full-cover hit target per auth state. Signed out it opens the login modal; signed in it opens the profile modal and also covers the avatar, which sits inside this same box. Everything below is decoration and is pointer-events-none. -->
@@ -65,4 +65,9 @@
             </span>
         </div>
     </div>
+    {% if greet == "true" and user.is_authenticated %}
+        <p data-vote-welcome class="max-w-full whitespace-normal wrap-anywhere px-3 text-center text-sm font-semibold">
+            {% if user.is_anonymous_account %}Welcome, guest{% else %}Welcome back, {{ user.get_full_name|default:user.username }}{% endif %}
+        </p>
+    {% endif %}
 </div>

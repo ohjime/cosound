@@ -42,7 +42,7 @@
             </template>
         </figure>
         <c-vote-reactions />
-        <div class="relative ring-5 ring-amber-600/60 mx-4 mb-4 rounded-xs rounded-b-2xl bg-white/65 text-black">
+        <div class="relative ring-5 ring-amber-600/60 mx-4 mb-10 rounded-xs rounded-b-2xl bg-white/65 text-black">
             <div class="h-30 overflow-y-auto py-2 px-4">
                 <c-vote-card-body><c-vote-sound-details /></c-vote-card-body>
             </div>
@@ -50,7 +50,10 @@
                 class="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-neutral-content/80 to-transparent rounded-b-2xl">
             </div>
         </div>
-        <c-vote-master :throttle_seconds_left="throttle_seconds_left" />
+        <div data-vote-transport
+             class="absolute z-10 bottom-0 left-1/2 -translate-x-1/2 ring-6 ring-[#2d2d2d]/60 drop-shadow-2xl flex justify-center rounded-t-2xl bg-base-100 w-52 max-w-[calc(100%-1rem)] overflow-hidden">
+            <c-vote-master :throttle_seconds_left="throttle_seconds_left" />
+        </div>
     </div>
 </c-core-card>
 {% endif %}

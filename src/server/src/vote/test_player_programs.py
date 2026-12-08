@@ -81,6 +81,57 @@ class LocalVotePageTests(TestCase):
                     "<p>Third line<br>\nFourth line</p>",
                 )
 
+    def test_about_tab_shows_bio_media_without_mixing_it_into_the_post(self):
+        self.player.bio = (
+            "About this room\n\n"
+            "![Room photo](<https://example.com/room.png>)\n\n"
+            '[[youtube id="dQw4w9WgXcQ" caption="Listen here"]]\n\n'
+            '[[video url="https://example.com/room.webm" caption="A tour"]]\n\n'
+            '![Unsafe](javascript:alert(1))\n\n'
+            '<iframe src="https://example.com/elsewhere"></iframe>\n\n'
+            '[[video url="javascript:evil()"]]\n\n'
+            '<img src="http://example.com/insecure.png" onerror="alert(1)">'
+        )
+        self.player.save(update_fields=["bio"])
+        response = self.page()
+        html = response.content.decode()
+        self.assertContains(response, 'aria-controls="vote-description"')
+        self.assertContains(response, 'aria-controls="vote-about"')
+        description, about = html.split('<section id="vote-about"', 1)
+        self.assertIn("Discussion", description)
+        self.assertNotIn("Discussion", about)
+        self.assertIn("About this room", about)
+        self.assertIn('src="https://example.com/room.png"', about)
+        self.assertIn('loading="lazy"', about)
+        self.assertIn("youtube-nocookie.com/embed/dQw4w9WgXcQ", about)
+        self.assertIn('src="https://example.com/room.webm"', about)
+        self.assertNotIn('src="javascript:', about)
+        self.assertNotIn('src="http://example.com/insecure.png"', about)
+        self.assertNotIn('src="https://example.com/elsewhere"', about)
+        self.assertNotIn("onerror=", about)
+
+    def test_vote_post_uses_independent_typography_options(self):
+        post = self.player.program.post
+        post.article_alignment = "center"
+        post.greeting_alignment = "right"
+        post.article_font_size = 28
+        post.announcers_call_font_size = 23
+        post.save()
+        response = self.page()
+        self.assertContains(response, 'style="text-align: right"')
+        self.assertContains(response, "text-align: center; font-size: 28px")
+        self.assertContains(response, "font-size: 23px")
+
+    def test_unpublished_post_keeps_about_without_exposing_draft_discussion(self):
+        self.player.program.post.publication_date = None
+        self.player.program.post.save(update_fields=["publication_date"])
+        self.player.bio = "A public room description."
+        self.player.save(update_fields=["bio"])
+        response = self.page()
+        self.assertContains(response, "A public room description.")
+        self.assertNotContains(response, 'id="vote-description"')
+        self.assertNotContains(response, "Listening together")
+
     def test_metadata_does_not_resolve_sound_files_or_change_gains(self):
         with patch.object(Sound, "asLayer", side_effect=AssertionError("Audio serializer called")):
             layers = serialize_player_for_carousel(self.player)

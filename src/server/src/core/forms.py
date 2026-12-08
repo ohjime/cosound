@@ -5,7 +5,7 @@ from django.forms import ModelForm
 from taggit.models import Tag
 from unfold.widgets import UnfoldAdminSelect2MultipleWidget
 from core.widgets import AudioUploadWidget, ReverbPercentWidget
-from core.models import Comment, PlayerProgram, Post, ProgramTrackReverb, Sound, User
+from core.models import Comment, Player, PlayerProgram, Post, ProgramTrackReverb, Sound, User
 from core.fonts import article_font_choices
 from core.post_widgets import AuthorsWidget, EasyMDEWidget
 
@@ -49,6 +49,21 @@ class UserAvatarForm(FileFormMixin, ModelForm):
         super().__init__(*args, s3_upload_dir="avatars", **kwargs)
 
 
+class PlayerForm(ModelForm):
+    class Meta:
+        model = Player
+        fields = "__all__"
+        widgets = {"bio": EasyMDEWidget({"data-player-bio": "true"})}
+        help_texts = {
+            "bio": "Shown in the voting page’s About tab. Use the editor buttons to add an image by HTTPS URL, a YouTube video, or a direct MP4/WebM link.",
+        }
+
+
+POST_TYPOGRAPHY_FIELDS = (
+    "article_alignment", "greeting_alignment", "article_font_size", "announcers_call_font_size",
+)
+
+
 class PostForm(forms.ModelForm):
     font_family = forms.ChoiceField(
         label="Post font",
@@ -82,6 +97,8 @@ class PostForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        for field in POST_TYPOGRAPHY_FIELDS:
+            self.fields[field].required = False
         choices = article_font_choices()
         selected_font = (
             self.data.get("font_family")
@@ -96,6 +113,13 @@ class PostForm(forms.ModelForm):
                 )
             )
         self.fields["font_family"].choices = choices
+
+    def clean(self):
+        cleaned = super().clean()
+        for field in POST_TYPOGRAPHY_FIELDS:
+            if field in cleaned and cleaned[field] in (None, ""):
+                cleaned[field] = getattr(self.instance, field)
+        return cleaned
 
     def clean_authors(self):
         return self.cleaned_data.get("authors") or []

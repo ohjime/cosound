@@ -163,7 +163,7 @@ def local_discussion_context(request, program, page_number=1, form=None):
 
 
 def build_vote_page_context(request):
-    from core.renderer import render_markdown
+    from core.renderer import render_markdown, render_player_bio
 
     context = build_vote_context(request)
     player = context["player"]
@@ -176,6 +176,7 @@ def build_vote_page_context(request):
     )
     context.update(
         program=program,
+        player_bio_html=render_player_bio(player.bio) if player and player.bio.strip() else "",
         body_html=(
             render_markdown(program.post.article, preserve_line_breaks=True)
             if program else ""

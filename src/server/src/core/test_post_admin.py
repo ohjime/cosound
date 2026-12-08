@@ -109,6 +109,30 @@ class PlayerProgramAdminTests(TestCase):
         self.assertEqual(list(post.collection.all()), [self.sound])
         self.assertIsNotNone(post.post.publication_date)
 
+    def test_post_editor_saves_optional_typography(self):
+        response = self.client.post(
+            reverse("admin:core_post_add"),
+            self.post_fields(
+                article_alignment="center", greeting_alignment="right",
+                article_font_size=32, announcers_call_font_size=22,
+            ),
+        )
+        self.assertEqual(response.status_code, 302)
+        post = Post.objects.get(title="Garden writing")
+        self.assertEqual(post.article_alignment, "center")
+        self.assertEqual(post.greeting_alignment, "right")
+        self.assertEqual(post.article_font_size, 32)
+        self.assertEqual(post.announcers_call_font_size, 22)
+
+    def test_player_editor_saves_long_markdown_bio_with_media(self):
+        url = reverse("admin:core_player_change", args=[self.player.pk])
+        self.assertContains(self.client.get(url), 'data-player-bio="true"')
+        bio = ("A room for listening. " * 20) + '\n\n[[youtube id="dQw4w9WgXcQ"]]'
+        response = self.client.post(url, self.player_fields(bio=bio))
+        self.assertEqual(response.status_code, 302)
+        self.player.refresh_from_db()
+        self.assertEqual(self.player.bio, bio)
+
     def test_program_editor_can_set_track_reverb_without_sound_admin_permission(self):
         editor = get_user_model().objects.create_user(
             username="program-editor", email="editor@example.com", is_staff=True,

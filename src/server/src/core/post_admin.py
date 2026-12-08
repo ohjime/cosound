@@ -5,7 +5,7 @@ from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from unfold.admin import ModelAdmin
 
-from core.forms import PostForm
+from core.forms import POST_TYPOGRAPHY_FIELDS, PostForm
 
 
 class PostAdmin(ModelAdmin):
@@ -31,6 +31,7 @@ class PostAdmin(ModelAdmin):
     def get_fieldsets(self, request, obj=None):
         return [
             (None, {"fields": self.content_fields}),
+            ("Typography", {"fields": POST_TYPOGRAPHY_FIELDS}),
             ("Publishing", {"fields": ["publication_control"]}),
         ]
 

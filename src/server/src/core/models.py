@@ -562,7 +562,7 @@ class Player(DjangoDB.Model):
     photo = DjangoDB.ImageField(
         upload_to="photos/", blank=True, null=True, max_length=255
     )
-    bio = DjangoDB.TextField(blank=True, max_length=200)
+    bio = DjangoDB.TextField(blank=True)
     location = DjangoDB.CharField(max_length=255, blank=True)
     state_refresh_interval_seconds = DjangoDB.PositiveIntegerField(
         default=settings.PLAYER_STATE_REFRESH_INTERVAL_SECONDS,
@@ -929,6 +929,28 @@ class Post(DjangoDB.Model):
         help_text="Typography available to selected elements in the post template.",
     )
     article = DjangoDB.TextField(blank=True)
+    class TextAlignment(DjangoDB.TextChoices):
+        LEFT = "left", "Left"
+        CENTER = "center", "Center"
+        RIGHT = "right", "Right"
+
+    article_alignment = DjangoDB.CharField(
+        max_length=6, choices=TextAlignment.choices, default=TextAlignment.LEFT,
+        db_default="left", verbose_name="post content alignment",
+    )
+    greeting_alignment = DjangoDB.CharField(
+        max_length=6, choices=TextAlignment.choices, default=TextAlignment.LEFT,
+        db_default="left", verbose_name="greeting alignment",
+    )
+    article_font_size = DjangoDB.PositiveSmallIntegerField(
+        default=20, db_default=20, validators=[MinValueValidator(12), MaxValueValidator(48)],
+        verbose_name="post content size (px)",
+    )
+    announcers_call_font_size = DjangoDB.PositiveSmallIntegerField(
+        default=18, db_default=18, validators=[MinValueValidator(10), MaxValueValidator(40)],
+        verbose_name="announcer line size (px)",
+    )
+
     authors = DjangoDB.JSONField(
         default=list,
         blank=True,

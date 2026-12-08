@@ -23,7 +23,7 @@ from unfold.forms import AdminPasswordChangeForm, UserChangeForm, UserCreationFo
 from taggit.models import Tag
 
 from core.models import Manager, User, Sound, Player, Listener, Cosound, Artist, Set, Comment, PlayerProgram, ProgramTrackReverb, Post, Prediction
-from core.forms import PlayerProgramForm, ProgramTrackReverbForm, SoundForm
+from core.forms import PlayerForm, PlayerProgramForm, ProgramTrackReverbForm, SoundForm
 from core.post_admin import PostAdmin, PostLinkAdmin
 from core.player_events import publish_output_test
 from core.spatial_room import (
@@ -367,6 +367,7 @@ class PlayerProgramAdmin(FileFormAdminMixin, PostLinkAdmin):
 
 @admin.register(Player)
 class PlayerAdmin(ModelAdmin):
+    form = PlayerForm
     change_form_outer_before_template = "admin/room_layout.html"
     list_display = ["name", "manager", "sleeping", "activated_at"]
     list_filter = [("name", FieldTextFilter), "sleeping"]

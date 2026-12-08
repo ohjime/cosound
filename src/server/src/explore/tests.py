@@ -1039,7 +1039,8 @@ class ExplorePostMetadataTests(TestCase):
         self.assertContains(response, "Writer")
         self.assertContains(response, 'href="https://example.com/alex"')
         self.assertContains(response, escape('"Newsreader", serif'))
-        self.assertContains(response, 'class="explore-font text-xl"')
+        self.assertContains(response, 'data-post-content')
+        self.assertContains(response, 'font-size: 20px')
 
     def test_an_author_credit_leaves_for_its_own_page_in_a_new_tab(self):
         """The credit goes straight to the author's site, and the post stays put.

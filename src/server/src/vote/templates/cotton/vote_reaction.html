@@ -2,7 +2,7 @@
 <button type="button" aria-label="{{ label }}" :aria-pressed="pleasant === {{ value }}"
         :disabled="secondsLeft > 0 || playerSleeping"
         @click="setVoteChoice({{ value }})"
-        :class="pleasant === {{ value }} ? '{% if value == '1' %}bg-[#155c45]{% else %}bg-[#8f2f38]{% endif %}' : 'bg-black/30'"
-        class="grid h-13 w-[clamp(2.75rem,16vw,3.75rem)] shrink-0 place-items-center rounded-lg border-2 border-white text-white transition-colors duration-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60">
-    <svg class="size-8{% if value == '0' %} rotate-180{% endif %}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M1 21h4V9H1v12zm22-11c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L14.17 1 7.59 7.59C7.22 7.95 7 8.45 7 9v10c0 1.1.9 2 2 2h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2z"/></svg>
+        :class="pleasant === {{ value }} ? '{% if value == '1' %}bg-[#168454]{% else %}bg-[#be3448]{% endif %}' : '{% if value == '1' %}bg-[#315744]{% else %}bg-[#653b42]{% endif %}'"
+        class="grid h-9 w-11 shrink-0 place-items-center rounded-lg border-2 border-white text-white transition-colors duration-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60">
+    <svg class="size-5{% if value == '0' %} rotate-180{% endif %}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M1 21h4V9H1v12zm22-11c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L14.17 1 7.59 7.59C7.22 7.95 7 8.45 7 9v10c0 1.1.9 2 2 2h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2z"/></svg>
 </button>

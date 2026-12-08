@@ -951,6 +951,18 @@ class Post(DjangoDB.Model):
         verbose_name="announcer line size (px)",
     )
 
+    vote_heading_text = DjangoDB.CharField(max_length=100, blank=True, default="Playing now", db_default="Playing now")
+    vote_heading_font = DjangoDB.CharField(max_length=100, blank=True, default="", db_default="")
+    vote_heading_size = DjangoDB.PositiveSmallIntegerField(
+        blank=True, null=True, validators=[MinValueValidator(10), MaxValueValidator(48)],
+        verbose_name="vote heading size (px)",
+        help_text="Leave blank to use the post’s announcer size.",
+    )
+    vote_heading_style = DjangoDB.CharField(
+        max_length=6, choices=[("italic", "Italic"), ("normal", "Regular")],
+        default="italic", db_default="italic",
+    )
+
     authors = DjangoDB.JSONField(
         default=list,
         blank=True,
@@ -976,6 +988,14 @@ class Post(DjangoDB.Model):
     @property
     def font_css_stack(self):
         return article_font_css_stack(self.font_family)
+
+    @property
+    def vote_heading_font_css_stack(self):
+        return article_font_css_stack(self.vote_heading_font) if self.vote_heading_font else self.font_css_stack
+
+    @property
+    def vote_heading_display_size(self):
+        return self.vote_heading_size or self.announcers_call_font_size
 
 
 class PlayerProgram(DjangoDB.Model):

@@ -141,6 +141,8 @@ class PlayerProgramAdminTests(TestCase):
             self.post_fields(
                 article_alignment="center", greeting_alignment="right",
                 article_font_size=32, announcers_call_font_size=22,
+                vote_heading_text="On the speakers now", vote_heading_font="newsreader",
+                vote_heading_size=27, vote_heading_style="normal",
             ),
         )
         self.assertEqual(response.status_code, 302)
@@ -149,6 +151,10 @@ class PlayerProgramAdminTests(TestCase):
         self.assertEqual(post.greeting_alignment, "right")
         self.assertEqual(post.article_font_size, 32)
         self.assertEqual(post.announcers_call_font_size, 22)
+        self.assertEqual(post.vote_heading_text, "On the speakers now")
+        self.assertEqual(post.vote_heading_size, 27)
+        self.assertEqual(post.vote_heading_style, "normal")
+        self.assertIn("Newsreader", post.vote_heading_font_css_stack)
 
     def test_player_editor_saves_long_markdown_bio_with_media(self):
         url = reverse("admin:core_player_change", args=[self.player.pk])

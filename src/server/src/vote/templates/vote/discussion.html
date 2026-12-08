@@ -1,1 +1,7 @@
 <c-core-discussion :comments_page="comments_page" :comment_body="comment_body" :comment_errors="comment_errors" :comment_count="comment_count" :has_commented="has_commented" :pagination_items="pagination_items" :discussion_url="discussion_url" :comment_url="comment_url" :dom_id="dom_id" />
+
+{% include "vote/discussion.html#count" with count_oob=True %}
+
+{% partialdef count %}
+    <span id="{{ dom_id }}-count" data-vote-comment-count class="badge badge-neutral badge-xs shrink-0 tabular-nums" {% if count_oob %}hx-swap-oob="outerHTML"{% endif %}>{{ comment_count }}</span>
+{% endpartialdef %}

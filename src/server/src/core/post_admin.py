@@ -37,6 +37,7 @@ class PostAdmin(ModelAdmin):
         return [
             (None, {"fields": self.content_fields}),
             ("Typography", {"fields": POST_TYPOGRAPHY_FIELDS}),
+            ("Voting page heading", {"fields": ("vote_heading_text", "vote_heading_font", "vote_heading_size", "vote_heading_style")}),
             ("Publishing", {"fields": ["publication_control"]}),
         ]
 

@@ -5,6 +5,7 @@ from django.template.loader import render_to_string
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import escape
 
 from core.models import Comment, Cosound, Listener, PlayerProgram, Manager, Player, Post, Prediction, Sound, User
 from vote.models import Vote
@@ -64,13 +65,19 @@ class LocalVotePageTests(TestCase):
         self.assertNotContains(response, "VOTE SENT")
         self.assertContains(response, "Mix Description")
         self.assertContains(response, "Recent Voters")
+        self.assertContains(response, 'id="vote-comments"')
+        self.assertContains(response, "data-vote-comment-count")
         self.assertContains(response, "Not logged in")
         self.assertContains(response, "data-vote-sign-in")
         self.assertContains(response, "About This Place")
         top, panels = response.content.decode().split('<section id="vote-description"', 1)
+        self.assertIn('data-vote-room-name', top)
         self.assertNotIn(">Reading room</h2>", top)
         self.assertRegex(top, r">\s*Listening together</h1>")
-        description, about = panels.split('<section id="vote-about"', 1)
+        description, after_description = panels.split('<section id="vote-comments"', 1)
+        comments, about = after_description.split('<section id="vote-about"', 1)
+        self.assertNotIn("Discussion", description)
+        self.assertLess(comments.index("Recent Voters"), comments.index("Discussion"))
         self.assertNotRegex(description, r">\s*Listening together</h[12]>")
         self.assertIn(">Reading room</h2>", about)
         self.assertNotContains(response, "Presenting")
@@ -97,6 +104,8 @@ class LocalVotePageTests(TestCase):
         public = self.client.get(url, self.params)
         self.assertContains(public, "<li ", count=2)
         self.assertContains(public, ">Listener<", count=1)
+        self.assertContains(public, "Upvoted", count=2)
+        self.assertNotContains(public, "<img")
         self.assertNotContains(public, self.user.username)
         self.assertIn("no-store", public.headers["Cache-Control"])
         self.client.force_login(guest.user)
@@ -104,6 +113,7 @@ class LocalVotePageTests(TestCase):
         self.client.force_login(self.user)
         signed_in = self.client.get(url, self.params)
         self.assertContains(signed_in, self.user.username, count=1)
+        self.assertContains(signed_in, escape(self.user.avatar_url), count=1)
         self.assertContains(signed_in, "Anonymous voter", count=1)
         self.assertNotContains(signed_in, guest.user.username)
         self.assertNotContains(signed_in, guest.user.email)
@@ -169,7 +179,7 @@ class LocalVotePageTests(TestCase):
         self.assertContains(response, 'style="text-align: right"')
         self.assertContains(response, "text-align: center; font-size: 28px")
         self.assertContains(response, "font-size: 23px")
-        self.assertRegex(response.content.decode(), r'data-vote-playing-label[^>]+font-size: 23px[^>]*>Playing around you<')
+        self.assertRegex(response.content.decode(), r'data-vote-playing-label[^>]+font-size: 23px[^>]*>Playing now<')
 
     def test_unpublished_post_keeps_about_without_exposing_draft_discussion(self):
         self.player.program.post.publication_date = None
@@ -179,7 +189,7 @@ class LocalVotePageTests(TestCase):
         response = self.page()
         self.assertContains(response, "A public room description.")
         self.assertNotContains(response, 'id="vote-description"')
-        self.assertNotContains(response, 'id="vote-voters"')
+        self.assertNotContains(response, 'id="vote-comments"')
         self.assertNotContains(response, "Listening together")
 
     def test_metadata_does_not_resolve_sound_files_or_change_gains(self):
@@ -236,6 +246,7 @@ class LocalVotePageTests(TestCase):
         self.assertEqual(comment.post_id, self.player.program.post_id)
         response = self.client.post(self.comment_url(), {"body": "A replacement"}, HTTP_HX_REQUEST="true")
         self.assertContains(response, "already commented")
+        self.assertContains(response, 'hx-swap-oob="outerHTML">1</span>')
         self.assertEqual(Comment.objects.count(), 1)
         self.assertEqual(Comment.objects.get().body, "My first response")
 

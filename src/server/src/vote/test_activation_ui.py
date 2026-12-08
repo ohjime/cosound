@@ -120,7 +120,7 @@ class SleepingPlayerCardTests(TestCase):
         self.assertContains(response, "data-submit-vote")
         self.assertContains(response, ">SUBMIT VOTE</span>")
         self.assertContains(response, "data-vote-processing")
-        self.assertContains(response, "Playing around you")
+        self.assertContains(response, "Playing now")
         self.assertContains(response, 'aria-disabled="true"')
         self.assertContains(response, 'hx-trigger="vote:submit"')
         self.assertContains(response, "Please select Like or Dislike before submitting your vote.")

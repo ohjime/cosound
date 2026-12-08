@@ -68,16 +68,16 @@ def recent_voters(request):
         .order_by("-created_at", "-pk")[:10]
     )
     show_names = request.user.is_authenticated and not request.user.is_anonymous_account
-    rows = [
-        {
-            "name": (
-                "Anonymous voter" if vote.voter.user.is_anonymous_account
-                else vote.voter.user.username if show_names else "Listener"
-            ),
+    rows = []
+    for vote in votes:
+        voter = vote.voter.user
+        show_profile = show_names and not voter.is_anonymous_account
+        rows.append({
+            "name": voter.username if show_profile else "Anonymous voter" if voter.is_anonymous_account else "Listener",
+            "avatar_url": voter.avatar_url if show_profile else "",
+            "action": "Upvoted" if vote.pleasant == Vote.UPVOTE else "Downvoted",
             "voted_at": vote.created_at,
-        }
-        for vote in votes
-    ]
+        })
     return render(request, "vote/recent_voters.html", {"recent_voters": rows})
 
 

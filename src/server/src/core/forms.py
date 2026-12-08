@@ -71,6 +71,7 @@ class PostForm(forms.ModelForm):
         required=False,
         help_text="Used for selected elements in the article layout.",
     )
+    vote_heading_font = forms.ChoiceField(label="Vote heading font", required=False)
     authors = forms.JSONField(
         required=False,
         initial=list,
@@ -88,7 +89,7 @@ class PostForm(forms.ModelForm):
         fields = "__all__"
         widgets = {"article": EasyMDEWidget({"data-post-preview-url": reverse_lazy("admin:core_post_preview")})}
         help_texts = {
-            "announcers_call_font_size": "Also sets the size of ‘Playing around you’ on the voting page.",
+            "vote_heading_text": "Shown above the post title on the voting page. Leave blank to use Playing now.",
             "article": (
                 "Markdown. External links open in a new tab. In Explore, link "
                 "to a featured layer using [the rain](#layer-2) or "
@@ -115,12 +116,23 @@ class PostForm(forms.ModelForm):
                 )
             )
         self.fields["font_family"].choices = choices
+        vote_font = self.data.get("vote_heading_font") if self.is_bound else self.instance.vote_heading_font
+        vote_choices = [("", "Same as post font")] + [(key, label) for key, label in choices if key]
+        if vote_font and vote_font not in dict(vote_choices):
+            vote_choices.append((vote_font, f"{vote_font} (missing — using Tailwind Sans)"))
+        self.fields["vote_heading_font"].choices = vote_choices
+        self.fields["vote_heading_style"].required = False
+
 
     def clean(self):
         cleaned = super().clean()
         for field in POST_TYPOGRAPHY_FIELDS:
             if field in cleaned and cleaned[field] in (None, ""):
                 cleaned[field] = getattr(self.instance, field)
+        if "vote_heading_text" not in self.data and not cleaned.get("vote_heading_text"):
+            cleaned["vote_heading_text"] = self.instance.vote_heading_text
+        if not cleaned.get("vote_heading_style"):
+            cleaned["vote_heading_style"] = self.instance.vote_heading_style
         return cleaned
 
     def clean_authors(self):

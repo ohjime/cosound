@@ -12,6 +12,7 @@ from django.db import transaction
 from django.http import Http404, HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse
 from django.urls import path, reverse
 from django.utils.safestring import mark_safe
+from django.utils.text import Truncator
 from django.utils.html import format_html
 from django.template.loader import render_to_string
 from django_file_form.model_admin import FileFormAdmin, FileFormAdminMixin
@@ -862,7 +863,16 @@ class CosoundAdmin(ModelAdmin):
 
 @admin.register(Comment)
 class CommentAdmin(ModelAdmin):
-    list_display = ["user", "post", "created_at"]
+    list_display = ["comment_preview", "post", "username", "created_at"]
+    list_select_related = ["post", "user"]
     list_filter = ["created_at"]
     search_fields = ["user__username", "post__title", "body"]
     readonly_fields = ["post", "user", "body", "created_at"]
+
+    @admin.display(description="Comment")
+    def comment_preview(self, obj):
+        return Truncator(" ".join(obj.body.split())).chars(100)
+
+    @admin.display(description="Username", ordering="user__username")
+    def username(self, obj):
+        return obj.user.username

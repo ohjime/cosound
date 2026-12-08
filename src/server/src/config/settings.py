@@ -444,6 +444,20 @@ UNFOLD = {
                         "icon": "ear_sound",
                         "link": reverse_lazy("admin:core_listener_changelist"),
                     },
+                    {
+                        "title": _("Votes"),
+                        "icon": "how_to_vote",
+                        "link": reverse_lazy("admin:vote_vote_changelist"),
+                        "permission": lambda request: request.user.has_perm("vote.view_vote")
+                        or request.user.has_perm("vote.change_vote"),
+                    },
+                    {
+                        "title": _("Comments"),
+                        "icon": "chat",
+                        "link": reverse_lazy("admin:core_comment_changelist"),
+                        "permission": lambda request: request.user.has_perm("core.view_comment")
+                        or request.user.has_perm("core.change_comment"),
+                    },
                 ],
             },
         ],

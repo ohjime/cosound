@@ -311,6 +311,16 @@
     78%, 100% { transform: translateX(105%); }
 }
 
+.vote-page {
+  --vote-card-width: 20rem;
+}
+
+.vote-room-subtitle {
+  max-inline-size: calc(var(--vote-card-width) + 1.5rem);
+  margin-inline: auto;
+  text-wrap: balance;
+}
+
 .vote-info {
   container-type: inline-size;
 }

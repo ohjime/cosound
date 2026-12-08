@@ -21,7 +21,7 @@
 
 {% partialdef tab_vote %}
     {% if player %}
-        <article class="w-full max-w-200 text-base-content rounded-3xl overflow-hidden text-left">
+        <article class="vote-page w-full max-w-200 text-base-content rounded-3xl overflow-hidden text-left">
             <div class="px-6 sm:px-12 pb-20">
                 {% if program %}
                     {% if not program.post.vote_hide_playing %}
@@ -29,7 +29,7 @@
                     {% endif %}
                     <h1 data-vote-post-title class="font-sans text-[30px] font-semibold leading-[110%] tracking-[-0.02em] text-center sm:text-[44px]">{{ program.post.title }}</h1>
                     {% if not program.post.vote_hide_room_name %}
-                    <p data-vote-room-name style="margin-top: {{ program.post.vote_room_gap }}px" class="text-center font-sans text-[14px] text-base-content/60 wrap-anywhere">{{ program.post.vote_room_label|default:player.name }}</p>
+                    <p data-vote-room-name style="margin-top: {{ program.post.vote_room_gap }}px" class="vote-room-subtitle text-center font-sans text-[14px] text-base-content/60 wrap-anywhere">{{ program.post.vote_room_label|default:player.name }}</p>
                     {% endif %}
                 {% endif %}
                 <div data-vote-card-spacing class="flex w-full flex-col items-center" style="{% if program %}margin-top: {{ program.post.vote_card_gap }}px; margin-bottom: {{ program.post.vote_tabs_gap }}px{% else %}margin-top: 24px; margin-bottom: 44px{% endif %}">

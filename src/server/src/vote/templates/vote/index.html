@@ -23,6 +23,9 @@
     {% if player %}
         <article class="w-full max-w-200 text-base-content rounded-3xl overflow-hidden text-left">
             <div class="px-6 sm:px-12 pb-20">
+                {% if program %}
+                    <h1 data-vote-post-title class="font-sans text-[30px] font-semibold leading-[110%] tracking-[-0.02em] text-center sm:text-[44px]">{{ program.post.title }}</h1>
+                {% endif %}
                 <div class="mb-8 mt-6 flex w-full flex-col items-center">
                     <c-vote-display :layers="layers" :program="program" :choice="choice" :sleeping="sleeping" :throttle_seconds_left="throttle_seconds_left" />
                 </div>
@@ -41,10 +44,8 @@
                                 :class="active === 'about' ? 'btn-neutral' : 'btn-ghost'" class="btn h-auto min-h-11 min-w-0 flex-1 whitespace-normal px-2 text-center sm:flex-initial sm:px-4">About This Place</button>
                     </div>
                     <section id="vote-description" role="tabpanel" aria-labelledby="vote-description-tab" tabindex="0" x-show="active === 'description'">
-                        {% if program.post.announcers_call == "Presenting" %}
-                            <c-core-post-heading :post="program.post" hideDate="true" hideCall="true" />
-                        {% else %}
-                            <c-core-post-heading :post="program.post" hideDate="true" />
+                        {% if program.post.announcers_call != "Presenting" %}
+                            <p data-post-announcer style="font-family: {{ program.post.font_css_stack }}; font-size: {{ program.post.announcers_call_font_size }}px" class="explore-font mb-4 text-center italic text-base-content/60 wrap-anywhere">{{ program.post.announcers_call }}</p>
                         {% endif %}
                         <c-core-post-body :post="program.post" :body_html="body_html" />
                         <div class="max-w-160 mx-auto mt-12">

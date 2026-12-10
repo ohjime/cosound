@@ -19,6 +19,19 @@ class AppNavigationTabsTests(TestCase):
             content.index('aria-label="LIBRARY"'),
         )
 
+    def test_home_library_link_opens_library_without_loading_explore_first(self):
+        home = self.client.get(reverse("app:home_page"), {"tab": "library"})
+        initial_url = reverse("app:home_initial")
+        self.assertContains(home, f'hx-get="{initial_url}?tab=library"')
+        self.assertContains(home, 'id="page-loader"')
+
+        library = self.client.get(initial_url, {"tab": "library"}, HTTP_HX_REQUEST="true")
+        self.assertContains(library, 'id="core-header"')
+        self.assertContains(library, 'id="home-library-create"')
+        self.assertNotContains(library, 'id="vote-header"')
+        self.assertRegex(library.content.decode(), r'id="home-tab-library"[^>]+\bchecked\b')
+        self.assertNotRegex(library.content.decode(), r'id="home-tab-explore"[^>]+\bchecked\b')
+
     def test_navigation_replaces_tab_content_without_a_tab_transition(self):
         response = self.client.get(reverse("app:home_initial"), HTTP_HX_REQUEST="true")
 

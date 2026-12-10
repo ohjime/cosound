@@ -109,7 +109,10 @@ class ProfileFeatureTests(TestCase):
         self.assertContains(response, "Voting as")
         self.assertContains(response, "badge-secondary")
         self.assertContains(response, "NamedVoter")
-        self.assertContains(response, f'hx-get="{url}"', count=2)
+        self.assertNotContains(response, "Edit profile for")
+        self.assertContains(response, f'hx-get="{url}"', count=1)
+        self.assertContains(response, 'id="vote-header"')
+        self.assertNotContains(response, 'id="core-header"')
         self.assertNotContains(response, "Join cosound")
 
     def test_username_must_be_unique_ignoring_case(self):

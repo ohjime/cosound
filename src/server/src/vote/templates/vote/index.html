@@ -1,13 +1,13 @@
 {% extends "core/base.html" %}
 {% block title %}Vote{% endblock title %}
 {% block content %}
-    {% include "vote/index.html#initial" %}
+    <div data-vote-stage>{% include "vote/index.html#initial" %}</div>
 {% endblock content %}
 
 {% partialdef initial %}
     <div class="min-h-dvh w-full flex flex-col items-center justify-center py-10 motion-delay-200 motion-preset-expand" style="row-gap: {% if program %}{{ program.post.vote_profile_gap }}{% else %}8{% endif %}px">
         <div class="motion-preset-blur-down-lg motion-duration-700 motion-delay-700 w-full flex justify-center">
-            <c-core-header greet="true" />
+            <c-vote-header />
         </div>
         <div class="motion-preset-blur-down motion-duration-700 motion-delay-500 w-full flex flex-col items-center">
             <div class="h-fit w-full flex flex-col items-center gap-6">
@@ -129,7 +129,7 @@
 {% endpartialdef %}
 
 {% partialdef post_login %}
-    <c-core-header oob="true" greet="true" />
+    <c-vote-header oob="true" />
 {% endpartialdef %}
 
 {% partialdef help %}

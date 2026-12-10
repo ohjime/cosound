@@ -330,7 +330,7 @@ class NFCVoteFlowTests(TestCase):
         )
         self.assertEqual(login.status_code, 200)
         self.assertTrue(json.loads(login["HX-Trigger"])["auth-success"])
-        self.assertContains(login, 'id="core-header"')
+        self.assertContains(login, 'id="vote-header"')
         self.assertNotEqual(client.cookies["csrftoken"].value, original_csrf)
         resumed = client.post(
             button_url,

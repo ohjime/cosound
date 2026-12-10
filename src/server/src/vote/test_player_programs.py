@@ -343,8 +343,12 @@ class LocalVotePageTests(TestCase):
         request = RequestFactory().get(reverse("vote:vote"))
         request.user = self.user
         html = render_to_string("vote/index.html#post_login", request=request)
-        self.assertIn('id="core-header"', html)
+        self.assertIn('id="vote-header"', html)
         self.assertIn('hx-swap-oob="outerHTML"', html)
+        self.assertNotIn("Edit profile for", html)
+        self.assertNotIn("/avatars/", html)
+        self.assertIn(f'href="{reverse("app:home_page")}"', html)
+        self.assertIn(f'href="{reverse("app:home_page")}?tab=library"', html)
         self.assertRegex(html, r"data-vote-greeting[^>]+>Voting as</p>")
         self.assertRegex(html, rf'data-vote-user-badge[^>]*>\s*{self.user.username}\s*</button>')
 

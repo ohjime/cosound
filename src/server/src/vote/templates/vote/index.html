@@ -2,6 +2,7 @@
 {% block title %}Vote{% endblock title %}
 {% block content %}
     <div data-vote-stage>{% include "vote/index.html#initial" %}</div>
+    {% include "vote/index.html#vote_help" %}
 {% endblock content %}
 
 {% partialdef initial %}
@@ -130,6 +131,21 @@
 
 {% partialdef post_login %}
     <c-vote-header oob="true" />
+{% endpartialdef %}
+
+{% partialdef vote_help %}
+    <dialog id="vote-help" class="modal" aria-labelledby="vote-help-title">
+        <div class="modal-box max-w-sm">
+            <h2 id="vote-help-title" class="text-2xl font-semibold">Voting help</h2>
+            <p class="mt-3 text-base-content/75">To vote on the soundscape playing here, choose like or dislike, then tap Submit Vote.</p>
+            <form method="dialog" class="modal-action">
+                <button type="submit" class="btn btn-ghost" autofocus>Close</button>
+            </form>
+        </div>
+        <form method="dialog" class="modal-backdrop">
+            <button type="submit" aria-label="Close voting help"></button>
+        </form>
+    </dialog>
 {% endpartialdef %}
 
 {% partialdef help %}

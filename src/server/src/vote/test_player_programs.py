@@ -348,11 +348,21 @@ class LocalVotePageTests(TestCase):
         self.assertNotIn("Edit profile for", html)
         self.assertNotIn("/avatars/", html)
         self.assertIn(f'href="{reverse("app:home_page")}?tab=about"', html)
-        self.assertIn(f'href="{reverse("site_help:index")}"', html)
-        self.assertIn('<span>ABOUT</span>', html)
+        self.assertIn('aria-controls="vote-help"', html)
+        self.assertNotIn('<dialog id="vote-help"', html)
+        self.assertIn('<span>HOME</span>', html)
         self.assertIn('<span>HELP</span>', html)
         self.assertRegex(html, r"data-vote-greeting[^>]+>Voting as</p>")
         self.assertRegex(html, rf'data-vote-user-badge[^>]*>\s*{self.user.username}\s*</button>')
+
+    def test_voting_help_is_a_dialog_on_vote_only(self):
+        vote = self.client.get(reverse("vote:vote"), self.params)
+        self.assertContains(vote, '<dialog id="vote-help"', count=1)
+        self.assertContains(vote, "Voting help")
+        self.assertContains(vote, 'aria-controls="vote-help"')
+        home = self.client.get(reverse("app:home_page"))
+        self.assertNotContains(home, 'id="vote-help"')
+        self.assertEqual(self.client.get("/help/").status_code, 404)
 
     def test_unauthenticated_save_and_vote_open_shared_guest_login(self):
         for url in (reverse("library:save"), reverse("vote:submit_vote") + "?" + urlencode(self.params)):

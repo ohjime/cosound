@@ -178,7 +178,6 @@ INSTALLED_APPS = [
     "library",
     "login",
     "profile",
-    "site_help",
     "allauth",
     "allauth.account",
 ]

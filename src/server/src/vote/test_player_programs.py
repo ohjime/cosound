@@ -347,8 +347,10 @@ class LocalVotePageTests(TestCase):
         self.assertIn('hx-swap-oob="outerHTML"', html)
         self.assertNotIn("Edit profile for", html)
         self.assertNotIn("/avatars/", html)
-        self.assertIn(f'href="{reverse("app:home_page")}"', html)
-        self.assertIn(f'href="{reverse("app:home_page")}?tab=library"', html)
+        self.assertIn(f'href="{reverse("app:home_page")}?tab=about"', html)
+        self.assertIn(f'href="{reverse("site_help:index")}"', html)
+        self.assertIn('<span>ABOUT</span>', html)
+        self.assertIn('<span>HELP</span>', html)
         self.assertRegex(html, r"data-vote-greeting[^>]+>Voting as</p>")
         self.assertRegex(html, rf'data-vote-user-badge[^>]*>\s*{self.user.username}\s*</button>')
 

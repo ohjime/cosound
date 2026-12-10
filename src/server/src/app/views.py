@@ -57,17 +57,24 @@ def example_card_swap_multiple(request):
     )
 
 
+def _home_tab(request):
+    tab = request.GET.get("tab")
+    return tab if tab in {"about", "library"} else "explore"
+
+
 def home_page(request):
-    return render(request, "app/home.html", {"open_library": request.GET.get("tab") == "library"})
+    return render(request, "app/home.html", {"home_tab": _home_tab(request)})
 
 
 def home_initial(request):
     if not request.htmx:
         return HttpResponse("Request Denied.")
-    if request.GET.get("tab") == "library":
-        context = {**_library_context(request.user), "open_library": True}
-    else:
-        context = get_explore_context(request.user)
+    tab = _home_tab(request)
+    context = {"home_tab": tab}
+    if tab == "library":
+        context.update(_library_context(request.user))
+    elif tab == "explore":
+        context.update(get_explore_context(request.user))
     return render(request, "app/home.html#initial", context)
 
 

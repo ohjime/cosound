@@ -32,6 +32,17 @@ class AppNavigationTabsTests(TestCase):
         self.assertRegex(library.content.decode(), r'id="home-tab-library"[^>]+\bchecked\b')
         self.assertNotRegex(library.content.decode(), r'id="home-tab-explore"[^>]+\bchecked\b')
 
+    def test_home_about_link_opens_the_about_tab_directly(self):
+        home = self.client.get(reverse("app:home_page"), {"tab": "about"})
+        initial_url = reverse("app:home_initial")
+        self.assertContains(home, f'hx-get="{initial_url}?tab=about"')
+
+        about = self.client.get(initial_url, {"tab": "about"}, HTTP_HX_REQUEST="true")
+        self.assertContains(about, 'id="core-header"')
+        self.assertRegex(about.content.decode(), r'id="home-tab-about"[^>]+\bchecked\b')
+        self.assertNotRegex(about.content.decode(), r'id="home-tab-explore"[^>]+\bchecked\b')
+        self.assertNotContains(about, 'id="home-library-create"')
+
     def test_navigation_replaces_tab_content_without_a_tab_transition(self):
         response = self.client.get(reverse("app:home_initial"), HTTP_HX_REQUEST="true")
 

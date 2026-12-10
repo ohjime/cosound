@@ -2,14 +2,14 @@
 <c-vars oob="" />
 <div id="vote-header"
      {% if oob %}hx-swap-oob="outerHTML"{% endif %}
-     class="mx-auto flex w-full max-w-md min-w-0 flex-col items-center">
-    <nav aria-label="Leave voting" class="grid w-full grid-cols-[minmax(0,1fr)_6rem_minmax(0,1fr)] items-center">
-        <a href="{% url 'app:home_page' %}" data-vote-navigation
-           class="btn btn-ghost min-h-11 w-full justify-start gap-1 px-1 text-start text-xs sm:gap-2 sm:px-3 sm:text-sm">
-            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0">
+     class="mx-auto flex w-full max-w-72 min-w-0 flex-col items-center">
+    <nav aria-label="CoSound navigation" class="grid w-full grid-cols-[minmax(0,1fr)_6rem_minmax(0,1fr)] items-center">
+        <a href="{% url 'app:home_page' %}?tab=about" data-vote-navigation
+           class="btn btn-ghost h-9 min-h-0 w-fit max-w-full justify-self-end gap-1 px-1.5 text-sm font-light tracking-wide text-base-content/75 sm:text-base">
+            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0">
                 <path d="M16 10H4m5-5-5 5 5 5" />
             </svg>
-            <span>Home</span>
+            <span>ABOUT</span>
         </a>
         <div class="pointer-events-none relative grid size-24 place-items-center motion-preset-oscillate-sm motion-duration-1500 motion-reduce:animate-none">
             <span aria-hidden="true" class="absolute inset-5 rounded-full bg-linear-to-r from-primary via-accent to-info opacity-50 blur-lg animate-[spin_5s_linear_infinite] motion-reduce:animate-none"></span>
@@ -17,10 +17,10 @@
                  fetchpriority="high" decoding="async"
                  class="relative size-24 object-contain drop-shadow-sm drop-shadow-secondary">
         </div>
-        <a href="{% url 'app:home_page' %}?tab=library" data-vote-navigation
-           class="btn btn-ghost min-h-11 w-full justify-end gap-1 px-1 text-end text-xs sm:gap-2 sm:px-3 sm:text-sm">
-            <span>Your Library</span>
-            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0">
+        <a href="{% url 'site_help:index' %}" data-vote-navigation
+           class="btn btn-ghost h-9 min-h-0 w-fit max-w-full justify-self-start gap-1 px-1.5 text-sm font-light tracking-wide text-base-content/75 sm:text-base">
+            <span>HELP</span>
+            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0">
                 <path d="M4 10h12m-5-5 5 5-5 5" />
             </svg>
         </a>

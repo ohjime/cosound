@@ -1,0 +1,9 @@
+{% extends "core/base.html" %}
+{% block title %}Help{% endblock title %}
+{% block content %}
+    <main class="mx-auto flex min-h-dvh w-full max-w-lg flex-col items-center justify-center gap-4 py-10 text-center text-base-content">
+        <h1 class="text-4xl font-light">Help</h1>
+        <p class="text-base-content/75">This is the help page.</p>
+        <a href="{% url 'app:home_page' %}" class="btn btn-ghost mt-2">Home</a>
+    </main>
+{% endblock content %}

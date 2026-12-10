@@ -4,8 +4,8 @@
 {% endblock title %}
 {% block content %}
     {% url 'app:home_initial' as initial_url %}
-    {% if open_library %}
-        <c-core-loader hx_get="{{ initial_url }}?tab=library" />
+    {% if home_tab != "explore" %}
+        <c-core-loader hx_get="{{ initial_url }}?tab={{ home_tab }}" />
     {% else %}
         <c-core-loader hx_get="{{ initial_url }}" />
     {% endif %}
@@ -23,13 +23,15 @@
                      always on screen — no reveal, no crossfade, nothing gated
                      on playback state. -->
                 <div class="flex flex-col gap-1.5 pb-6 items-center justify-center w-full">
-                    <c-app-navigation-tabs :open_library="open_library" />
+                    <c-app-navigation-tabs home_tab="{{ home_tab }}" />
                 </div>
                 <div id="tab_content"
                      role="region"
                      aria-label="Selected home section"
                      class="flex w-full flex-col items-center">
-                    {% if open_library %}
+                    {% if home_tab == "about" %}
+                        {% include "app/home.html#tab_about" %}
+                    {% elif home_tab == "library" %}
                         {% include "app/home.html#tab_library" %}
                     {% else %}
                         {% include "app/home.html#tab_explore" %}

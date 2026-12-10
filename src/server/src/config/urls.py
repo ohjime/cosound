@@ -12,6 +12,7 @@ urlpatterns = [
     path("library/", include("library.urls")),
     path("vote/", include("vote.urls")),
     path("profile/", include("profile.urls")),
+    path("help/", include("site_help.urls")),
     path("explore/", include("explore.urls")),
     path("admin/", admin.site.urls, name="admin"),
     path("upload/", include("config.file_upload_urls")),

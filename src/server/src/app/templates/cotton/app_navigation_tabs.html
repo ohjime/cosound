@@ -1,4 +1,4 @@
-<c-vars target="#tab_content" open_library="" />
+<c-vars target="#tab_content" home_tab="explore" />
 <!--
 The home page's tab bar: three daisyUI radio tabs that decide what the main
 body region shows. Each radio carries its own hx-get and swaps the fetched
@@ -17,6 +17,7 @@ transition or delayed swap.
            name="home_tabs"
            class="tab w-auto"
            aria-label="ABOUT"
+           {% if home_tab == "about" %}checked{% endif %}
            aria-controls="tab_content"
            hx-get="{% url 'app:home_tab_about' %}"
            hx-target="{{ target }}"
@@ -28,7 +29,7 @@ transition or delayed swap.
            class="tab w-auto"
            aria-label="EXPLORE"
            aria-controls="tab_content"
-           {% if not open_library %}checked{% endif %}
+           {% if home_tab == "explore" %}checked{% endif %}
            hx-get="{% url 'explore:index' %}"
            hx-target="{{ target }}"
            hx-sync="{{ target }}:replace"
@@ -38,7 +39,7 @@ transition or delayed swap.
            name="home_tabs"
            class="tab w-auto"
            aria-label="LIBRARY"
-           {% if open_library %}checked{% endif %}
+           {% if home_tab == "library" %}checked{% endif %}
            aria-controls="tab_content"
            hx-get="{% url 'app:home_tab_library' %}"
            hx-target="{{ target }}"

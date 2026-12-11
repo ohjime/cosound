@@ -3,6 +3,8 @@
 export function installHomeTabMotion(doc = document, win = window, htmx = win.htmx) {
     const pending = new WeakMap();
     const requests = new WeakMap();
+    const observers = new WeakMap();
+    const fadeDuration = 150;
     const motion = () => !win.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const announce = (group, message, error = false) => {
         const status = group.parentElement.querySelector('[data-home-tab-status]');
@@ -16,10 +18,23 @@ export function installHomeTabMotion(doc = document, win = window, htmx = win.ht
         group.style.setProperty('--home-tab-marker-x', `${center}px`);
         group.setAttribute('data-home-tab-marked', '');
     };
-    const refresh = () => doc.querySelectorAll('[data-home-tabs]').forEach((group) =>
-        choose(group, group.querySelector('[data-home-tab]:checked'))
-    );
+    const align = (group) => choose(group, group.querySelector('[data-home-tab]:checked'));
+    const refresh = () => doc.querySelectorAll('[data-home-tabs]').forEach((group) => {
+        align(group);
+        if (!win.ResizeObserver || observers.has(group)) return;
+        // Initial fonts and DaisyUI's checked styling can resize individual tabs
+        // without changing the overall bar width.
+        const observer = new win.ResizeObserver(() => align(group));
+        observer.observe(group);
+        group.querySelectorAll('[data-home-tab]').forEach((tab) => observer.observe(tab));
+        observers.set(group, observer);
+    });
+    doc.addEventListener('DOMContentLoaded', refresh, { once: true });
     doc.addEventListener('htmx:load', refresh);
+    doc.addEventListener('htmx:beforeCleanupElement', ({ detail }) => {
+        observers.get(detail.elt)?.disconnect();
+        observers.delete(detail.elt);
+    });
     win.addEventListener('resize', refresh);
     doc.fonts?.ready.then(refresh);
     const current = (state) => pending.get(state.group) === state && state.target.isConnected;
@@ -39,10 +54,11 @@ export function installHomeTabMotion(doc = document, win = window, htmx = win.ht
         if (!group || !tab.matches('[data-home-tab]') || detail.target?.id !== 'tab_content') return;
         const prior = pending.get(group);
         if (prior) win.clearTimeout(prior.timer);
-        const state = { tab, group, target: detail.target, ready: false };
+        const state = { tab, group, target: detail.target, ready: false, started: win.performance.now() };
         pending.set(group, state);
         requests.set(detail.xhr, state);
         tab.checked = true;
+        group.setAttribute('data-home-tab-interacted', '');
         choose(group, tab);
         setPhase(state, 'loading');
         state.target.setAttribute('aria-busy', 'true');
@@ -67,7 +83,8 @@ export function installHomeTabMotion(doc = document, win = window, htmx = win.ht
             finish(state);
             announce(state.group, `${state.tab.getAttribute('aria-label')} loaded`);
         };
-        if (motion()) state.timer = win.setTimeout(commit, 125);
+        const remaining = motion() ? Math.max(0, fadeDuration - (win.performance.now() - state.started)) : 0;
+        if (remaining > 0) state.timer = win.setTimeout(commit, remaining);
         else commit();
     });
     doc.addEventListener('htmx:afterRequest', ({ detail }) => {

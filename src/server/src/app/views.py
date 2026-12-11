@@ -70,7 +70,9 @@ def home_initial(request):
     if not request.htmx:
         return HttpResponse("Request Denied.")
     tab = _home_tab(request)
-    context = {"home_tab": tab}
+    # The long About article should fade rather than scale around its midpoint.
+    entrance = "motion-safe:motion-preset-fade" if tab == "about" else "motion-safe:motion-preset-expand"
+    context = {"home_tab": tab, "home_intro_motion": entrance}
     if tab == "library":
         context.update(_library_context(request.user))
     elif tab == "explore":

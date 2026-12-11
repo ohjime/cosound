@@ -43,6 +43,15 @@ class AppNavigationTabsTests(TestCase):
         self.assertNotRegex(about.content.decode(), r'id="home-tab-explore"[^>]+\bchecked\b')
         self.assertNotContains(about, 'id="home-library-create"')
 
+    def test_about_uses_a_fade_instead_of_scaling_its_full_height(self):
+        initial_url = reverse("app:home_initial")
+        explore = self.client.get(initial_url, HTTP_HX_REQUEST="true")
+        about = self.client.get(initial_url, {"tab": "about"}, HTTP_HX_REQUEST="true")
+
+        self.assertContains(explore, 'data-home-intro="motion-safe:motion-delay-200 motion-safe:motion-preset-expand"')
+        self.assertContains(about, 'data-home-intro="motion-safe:motion-delay-200 motion-safe:motion-preset-fade"')
+        self.assertContains(about, 'data-home-stage="about"')
+
     def test_navigation_replaces_tab_content_without_a_tab_transition(self):
         response = self.client.get(reverse("app:home_initial"), HTTP_HX_REQUEST="true")
 

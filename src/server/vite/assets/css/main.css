@@ -433,6 +433,11 @@
 
 /* Only the body and voting controls leave; the logo keeps oscillating. */
 @media (prefers-reduced-motion: no-preference) {
+  /* The About article is thousands of pixels tall; the default 5% shift is excessive. */
+  [data-home-stage="about"] {
+    --motion-origin-translate-y: -16px;
+  }
+
   .vote-leaving :is([data-vote-stage], [data-vote-header-action], [data-vote-welcome]) {
     opacity: 0;
     translate: 0 -0.35rem;

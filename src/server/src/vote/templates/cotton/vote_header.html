@@ -27,7 +27,7 @@
                 <button type="button" data-vote-user-badge
                         hx-get="{% url 'profile:profile_modal' %}?surface=vote" hx-swap="none" aria-haspopup="dialog"
                         class="badge {% if user.is_anonymous_account %}border-black bg-black text-white{% else %}badge-secondary{% endif %} h-auto min-h-8 max-w-full cursor-pointer whitespace-normal wrap-anywhere px-3 py-1 hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"><span>{{ user.username }}</span>{% if user.is_anonymous_account %}
-                    <svg data-vote-anonymous-icon role="img" aria-label="Anonymous" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="ml-1 size-4 shrink-0">
+                    <svg data-vote-anonymous-icon role="img" aria-label="Anonymous" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" class="ml-1 size-[18px] shrink-0">
                         <circle cx="6" cy="14" r="3.5" />
                         <circle cx="18" cy="14" r="3.5" />
                         <path d="M9.5 14a2.5 2.5 0 0 1 5 0M2.5 13l1-4m18 4-1-4" />

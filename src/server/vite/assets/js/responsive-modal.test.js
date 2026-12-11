@@ -29,8 +29,8 @@ function fixture(height, contentHeight, innerHeight = height) {
     return { dialog, win, styles, classes, listeners, viewportListeners };
 }
 
-test('fits ordinary centered dialogs and picks a bottom sheet before opening when short or too tall', () => {
-    for (const [height, content, expected] of [[900, 420, false], [430, 250, true], [760, 750, true]]) {
+test('fits ordinary centered dialogs and picks a bottom sheet before opening when content will not fit', () => {
+    for (const [height, content, expected] of [[900, 420, false], [430, 250, false], [430, 400, true], [760, 750, true]]) {
         const { dialog, win } = fixture(height, content);
         showResponsiveModal(dialog, win);
         assert.equal(dialog.sheetAtOpen, expected);
@@ -49,4 +49,13 @@ test('tracks the visual viewport while open and removes listeners when closed', 
     dialog.close();
     assert.deepEqual(listeners, {});
     assert.deepEqual(viewportListeners, {});
+});
+
+test('classifies Help and Profile from their own heights at the same viewport', () => {
+    const { dialog, win, classes } = fixture(500, 250);
+    const box = dialog.querySelector();
+    box.querySelector = () => ({ offsetHeight: 520 });
+    showResponsiveModal(dialog, win);
+    assert.equal(classes.has('profile-sheet'), true);
+    assert.equal(classes.has('modal-bottom'), false);
 });

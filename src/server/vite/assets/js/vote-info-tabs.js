@@ -1,9 +1,12 @@
 const FADE_OUT_MS = 85;
 const LOADER_DELAY_MS = 140;
+const MIN_SKELETON_MS = 260;
 
 export function voteInfoTabs(initial = 'description', discussionId = '', win = window) {
     let switchTimer = null;
     let loaderTimer = null;
+    let loaderShownAt = null;
+    const now = () => win.performance.now();
 
     return {
         active: initial,
@@ -13,6 +16,7 @@ export function voteInfoTabs(initial = 'description', discussionId = '', win = w
         fetching: false,
         votersLoaded: false,
         showLoader: false,
+        animateVoters: false,
         failed: false,
 
         init() {
@@ -69,15 +73,31 @@ export function voteInfoTabs(initial = 'description', discussionId = '', win = w
             win.clearTimeout(loaderTimer);
             this.fetching = true;
             this.failed = false;
-            if (!this.votersLoaded) this.showLoader = true;
-            else loaderTimer = win.setTimeout(() => { this.showLoader = this.fetching; }, LOADER_DELAY_MS);
+            if (this.showLoader) return;
+            this.animateVoters = false;
+
+            const show = () => {
+                loaderShownAt = now();
+                this.animateVoters = true;
+                this.showLoader = true;
+            };
+            if (!this.votersLoaded) show();
+            else loaderTimer = win.setTimeout(show, LOADER_DELAY_MS);
         },
 
         finishVoters(ok) {
             win.clearTimeout(loaderTimer);
-            this.fetching = this.showLoader = false;
-            this.failed = !ok;
+            this.fetching = false;
             if (ok) this.votersLoaded = true;
+
+            const reveal = () => {
+                this.showLoader = false;
+                loaderShownAt = null;
+                this.failed = !ok;
+            };
+            const remaining = loaderShownAt === null ? 0 : MIN_SKELETON_MS - (now() - loaderShownAt);
+            if (remaining > 0) loaderTimer = win.setTimeout(reveal, remaining);
+            else reveal();
         },
 
         destroy() {

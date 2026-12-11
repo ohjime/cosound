@@ -89,7 +89,7 @@ class LocalVotePageTests(TestCase):
         self.assertEqual(response.context["player"].pk, self.player.pk)
         self.assertEqual(response.context["section"], "west wall")
 
-    def test_recent_voters_show_only_the_latest_three_room_votes_without_private_profiles(self):
+    def test_recent_voters_show_only_the_latest_three_unique_room_voters_without_private_profiles(self):
         url = reverse("vote:recent_voters")
         self.assertContains(self.client.get(url, self.params), "No votes at this place yet.")
         self.assertEqual(self.client.get(url, {"player": "unknown"}).status_code, 404)
@@ -101,19 +101,26 @@ class LocalVotePageTests(TestCase):
         elsewhere = Listener.objects.create(user=User.objects.create_user(
             username="different-room", email="different@example.com",
         ))
+        older = Listener.objects.create(user=User.objects.create_user(
+            username="older-listener", email="older@example.com",
+        ))
+        dropped = Listener.objects.create(user=User.objects.create_user(
+            username="dropped-listener", email="dropped@example.com",
+        ))
         other_player = Player.objects.create(manager=self.manager, name="Other room")
         mix = Cosound.get_or_create_from_layers([(self.sound.pk, 0.65)])
         for listener, room, pleasant in (
-            (named, self.player, 0), (named, self.player, 1),
-            (guest, self.player, 1), (named, self.player, 1),
+            (dropped, self.player, 1), (older, self.player, 1),
+            (named, self.player, 1), (named, self.player, 1),
+            (guest, self.player, 1), (named, self.player, 0),
             (elsewhere, other_player, 0),
         ):
             Vote.objects.create(voter=listener, player=room, cosound=mix, pleasant=pleasant)
         public = self.client.get(url, self.params)
         self.assertContains(public, "<li ", count=3)
         self.assertContains(public, ">Listener<", count=2)
-        self.assertContains(public, "Upvoted", count=3)
-        self.assertNotContains(public, "Downvoted")
+        self.assertContains(public, "Upvoted", count=2)
+        self.assertContains(public, "Downvoted", count=1)
         self.assertNotContains(public, "<img")
         self.assertNotContains(public, self.user.username)
         self.assertNotContains(public, guest.user.username)
@@ -125,8 +132,8 @@ class LocalVotePageTests(TestCase):
         self.assertContains(guest_view, escape(guest.user.avatar_url))
         self.client.force_login(self.user)
         signed_in = self.client.get(url, self.params)
-        self.assertContains(signed_in, self.user.username, count=2)
-        self.assertContains(signed_in, escape(self.user.avatar_url), count=2)
+        self.assertContains(signed_in, self.user.username, count=1)
+        self.assertContains(signed_in, escape(self.user.avatar_url), count=1)
         self.assertContains(signed_in, guest.user.username, count=1)
         self.assertContains(signed_in, escape(guest.user.avatar_url), count=1)
         self.assertContains(signed_in, 'data-vote-anonymous-icon', count=1)
@@ -135,7 +142,10 @@ class LocalVotePageTests(TestCase):
         self.assertNotContains(signed_in, elsewhere.user.username)
         html = signed_in.content.decode()
         self.assertLess(html.index(self.user.username), html.index(guest.user.username))
-        self.assertEqual(Vote.objects.count(), 5)
+        self.assertLess(html.index("Downvoted"), html.index(self.user.username))
+        self.assertContains(signed_in, older.user.username, count=1)
+        self.assertNotContains(signed_in, dropped.user.username)
+        self.assertEqual(Vote.objects.count(), 7)
         self.player.program.post.publication_date = None
         self.player.program.post.save(update_fields=["publication_date"])
         self.assertEqual(self.client.get(url, self.params).status_code, 404)
@@ -359,7 +369,8 @@ class LocalVotePageTests(TestCase):
         self.assertNotIn('<dialog id="vote-help"', html)
         self.assertIn('aria-label="Home"', html)
         self.assertIn('data-vote-home-icon', html)
-        self.assertIn('stroke-width="2"', html)
+        self.assertEqual(html.count('stroke-width="1.8"'), 2)
+        self.assertEqual(html.count("<svg "), 2)
         self.assertNotIn('<span>HOME</span>', html)
         self.assertIn('aria-label="Help"', html)
         self.assertIn('data-vote-help-icon', html)

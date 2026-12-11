@@ -1,6 +1,7 @@
 import json
 
 from django.db import IntegrityError, transaction
+from django.db.models import OuterRef, Subquery
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -53,8 +54,12 @@ def recent_voters(request):
         Player, token=request.GET.get("player", ""),
         program__post__publication_date__isnull=False,
     )
+    room_votes = Vote.objects.filter(player=player)
+    newest_vote = room_votes.filter(voter_id=OuterRef("voter_id")).order_by(
+        "-created_at", "-pk"
+    ).values("pk")[:1]
     votes = (
-        Vote.objects.filter(player=player)
+        room_votes.filter(pk=Subquery(newest_vote))
         .select_related("voter__user")
         .order_by("-created_at", "-pk")[:3]
     )

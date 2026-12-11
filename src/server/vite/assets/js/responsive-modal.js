@@ -1,4 +1,4 @@
-const COMPACT_HEIGHT = 560;
+const DIALOG_GUTTER = 32;
 
 export function showResponsiveModal(dialog, win = window) {
     if (!dialog || dialog.open) return;
@@ -9,12 +9,17 @@ export function showResponsiveModal(dialog, win = window) {
     const update = () => {
         const height = Math.min(viewport?.height ?? win.innerHeight, win.innerHeight);
         const offset = viewport?.offsetTop ?? 0;
-        // Measure at its centered width on open; DaisyUI handles bottom placement and shape.
         dialog.style.setProperty('--dialog-viewport-height', `${height}px`);
         dialog.style.setProperty('--dialog-viewport-top', `${offset}px`);
         const profile = box.querySelector('[data-profile-panel]');
-        const contentHeight = profile?.offsetHeight ?? box.scrollHeight;
-        dialog.classList.toggle('modal-bottom', height <= COMPACT_HEIGHT || contentHeight + 32 > height);
+        if (profile) {
+            // The profile observes its own content and keeps its inner width the same in both modes.
+            dialog.classList.remove('modal-bottom');
+            dialog.classList.toggle('profile-sheet', profile.offsetHeight + DIALOG_GUTTER > height);
+        } else {
+            // Use the overflowing content height, not the visible box height capped by CSS.
+            dialog.classList.toggle('modal-bottom', box.scrollHeight + DIALOG_GUTTER > height);
+        }
     };
     dialog.classList.remove('modal-bottom');
     update();

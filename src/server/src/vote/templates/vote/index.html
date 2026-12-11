@@ -16,7 +16,7 @@
                         const root = document.documentElement;
                         root.classList.replace('vote-entry-pending', 'vote-entry-revealing');
                         // Only the initial entrance should fade these controls, not a later account update.
-                        window.setTimeout(() => root.classList.remove('vote-entry-revealing'), 480);
+                        window.setTimeout(() => root.classList.remove('vote-entry-revealing'), 250);
                     }, 300);
                 }, 1000);
             }, { once: true });
@@ -30,7 +30,7 @@
 {% endblock content %}
 
 {% partialdef initial %}
-    <div data-vote-entry class="min-h-dvh w-full flex flex-col items-center py-10 motion-safe:motion-preset-fade motion-delay-200" style="row-gap: {% if program %}{{ program.post.vote_profile_gap }}{% else %}8{% endif %}px">
+    <div data-vote-entry class="min-h-dvh w-full flex flex-col items-center py-10 motion-safe:motion-preset-fade motion-delay-75" style="row-gap: {% if program %}{{ program.post.vote_profile_gap }}{% else %}8{% endif %}px">
         <div data-vote-entry-header class="w-full flex justify-center">
             <c-vote-header />
         </div>
@@ -105,7 +105,7 @@
                             </div>
                             <div x-ref="voterList" hx-get="{% url 'vote:recent_voters' %}?player={{ player.token|urlencode }}"
                                  hx-trigger="refresh-voters queue:last" hx-swap="innerHTML" hx-request='{"timeout":10000}'
-                                 x-show="!showLoader" :aria-busy="fetching"
+                                 x-show="!showLoader" :data-vote-voters-animate="animateVoters" :aria-busy="fetching || showLoader"
                                  @htmx:before-request="startVoters()"
                                  @htmx:after-request="finishVoters($event.detail.successful)"></div>
                             <p x-cloak x-show="failed" class="text-center text-sm" role="alert">Couldn’t load recent voters. Select the tab to retry.</p>

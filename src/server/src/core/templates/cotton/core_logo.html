@@ -1,6 +1,6 @@
 {% load static %}
 <c-vars vote="" />
-<div data-core-logo class="group/header relative grid size-24 place-items-center rounded-full motion-preset-oscillate-sm motion-duration-1500 motion-reduce:animate-none {% if vote %}mb-4 col-start-2 row-start-1{% endif %}">
+<div data-core-logo class="group/header relative grid size-24 place-items-center rounded-full motion-preset-oscillate-sm motion-duration-1500 motion-reduce:animate-none {% if vote %}mb-4 -top-1 col-start-2 row-start-1{% endif %}">
     <span aria-hidden="true" class="pointer-events-none absolute inset-5 rounded-full bg-linear-to-r from-primary via-accent to-info opacity-50 blur-lg animate-[spin_5s_linear_infinite] motion-reduce:animate-none"></span>
     <img src="{% static 'core/img/logo.png' %}" alt="cosound" width="633" height="394"
          fetchpriority="high" decoding="async"

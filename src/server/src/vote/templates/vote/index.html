@@ -1,16 +1,15 @@
 {% extends "core/base.html" %}
 {% block title %}Vote{% endblock title %}
 {% block content %}
-    <div data-vote-stage>{% include "vote/index.html#initial" %}</div>
+    {% include "vote/index.html#initial" %}
     {% include "vote/index.html#vote_help" %}
 {% endblock content %}
 
 {% partialdef initial %}
-    <div class="min-h-dvh w-full flex flex-col items-center justify-center py-10 motion-delay-200 motion-preset-expand" style="row-gap: {% if program %}{{ program.post.vote_profile_gap }}{% else %}8{% endif %}px">
-        <div class="motion-preset-blur-down-lg motion-duration-700 motion-delay-700 w-full flex justify-center">
-            <c-vote-header />
-        </div>
-        <div class="motion-preset-blur-down motion-duration-700 motion-delay-500 w-full flex flex-col items-center">
+    <div class="min-h-dvh w-full flex flex-col items-center py-10" style="row-gap: {% if program %}{{ program.post.vote_profile_gap }}{% else %}8{% endif %}px">
+        <c-vote-header />
+        <div data-vote-navigation-status hidden class="mt-5 text-sm text-base-content/70" role="status">Loading Home…</div>
+        <div data-vote-stage class="w-full flex flex-col items-center">
             <div class="h-fit w-full flex flex-col items-center gap-6">
                 <div id="vote-tab-content" role="region" aria-label="Venue" class="flex w-full flex-col items-center">
                     {% include "vote/index.html#tab_vote" %}

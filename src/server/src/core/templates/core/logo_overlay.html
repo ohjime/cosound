@@ -1,0 +1,17 @@
+{% if user.is_authenticated %}
+    <button type="button" data-page-loader
+            aria-label="Edit profile for {{ user.username }}" title="Edit profile" aria-haspopup="dialog"
+            hx-get="{% url 'profile:profile_modal' %}" hx-swap="none"
+            class="absolute inset-0 z-20 cursor-pointer rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"></button>
+    <span aria-hidden="true"
+          style="-webkit-mask-image: radial-gradient(circle, transparent 0 34%, black 38%); mask-image: radial-gradient(circle, transparent 0 34%, black 38%)"
+          class="pointer-events-none absolute -top-2.5 left-3 z-0 size-18 rounded-full bg-[repeating-conic-gradient(from_0deg,var(--color-warning)_0deg_8deg,transparent_8deg_22.5deg)] opacity-0 transition-opacity duration-200 ease-out group-hover/header:opacity-70 group-focus-within/header:opacity-70 animate-[spin_7s_linear_infinite] motion-reduce:animate-none"></span>
+    <div class="pointer-events-none absolute top-0.5 left-5 z-10 motion-safe:motion-preset-pop motion-duration-300">
+        <c-core-avatar size="h-10 w-10" image_url="{{ user.avatar_url }}" image_class="scale-110" />
+    </div>
+{% else %}
+    <button type="button" data-page-loader aria-label="Join cosound" title="Join"
+            hx-get="{% url 'login:login_modal' %}" hx-swap="none"
+            class="absolute inset-0 z-20 cursor-pointer rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"></button>
+    <span aria-hidden="true" class="pointer-events-none absolute top-7 left-2 z-10 text-xs scale-95 font-bold font-sans pr-0.5">JOIN</span>
+{% endif %}

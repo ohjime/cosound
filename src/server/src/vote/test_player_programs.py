@@ -353,7 +353,8 @@ class LocalVotePageTests(TestCase):
         self.assertIn('<span>HOME</span>', html)
         self.assertIn('<span>HELP</span>', html)
         self.assertRegex(html, r"data-vote-greeting[^>]+>Voting as</p>")
-        self.assertRegex(html, rf'data-vote-user-badge[^>]*>\s*{self.user.username}\s*</button>')
+        self.assertRegex(html, rf'data-vote-user-badge[^>]*>\s*<span>{self.user.username}</span>\s*</button>')
+        self.assertNotIn('data-vote-anonymous-icon', html)
 
     def test_voting_help_is_a_dialog_on_vote_only(self):
         vote = self.client.get(reverse("vote:vote"), self.params)

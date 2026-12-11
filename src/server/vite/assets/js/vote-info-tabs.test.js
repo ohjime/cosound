@@ -36,20 +36,20 @@ test('a rapid tap swaps only to the latest panel and skips unvisited voter fetch
     assert.deepEqual(calls, []);
 });
 
-test('the voter spinner appears only on a fetch that takes a moment', () => {
+test('the first voter fetch shows placeholders immediately; quick refreshes skip them', () => {
     const { tabs, calls, advance } = fixture(true);
     tabs.openTab('comments', true);
     assert.equal(tabs.active, 'comments');
     assert.deepEqual(calls, ['focus', 'refresh-voters']);
     tabs.startVoters();
-    assert.equal(tabs.showLoader, false);
-    advance(140);
     assert.equal(tabs.showLoader, true);
     tabs.finishVoters(true);
     assert.equal(tabs.showLoader, false);
     tabs.startVoters();
-    tabs.finishVoters(false);
+    assert.equal(tabs.showLoader, false);
     advance(140);
+    assert.equal(tabs.showLoader, true);
+    tabs.finishVoters(false);
     assert.equal(tabs.showLoader, false);
     assert.equal(tabs.failed, true);
 });

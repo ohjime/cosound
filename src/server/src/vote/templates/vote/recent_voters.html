@@ -1,3 +1,4 @@
+<div data-vote-voters-results>
 {% if recent_voters %}
     <ul aria-label="Latest voters at this place"
         class="divide-y divide-base-content/10 rounded-2xl bg-base-200/60 px-4"
@@ -16,7 +17,7 @@
             }
         }">
         {% for entry in recent_voters %}
-            <li class="flex items-center gap-3 py-3">
+            <li class="flex min-h-[4.25rem] items-center gap-3 py-3">
                 {% if entry.avatar_url %}
                     <c-core-avatar size="size-10" image_url="{{ entry.avatar_url }}" />
                 {% else %}
@@ -27,7 +28,9 @@
                     </span>
                 {% endif %}
                 <div class="min-w-0">
-                    <p class="font-semibold wrap-anywhere">{{ entry.name }}</p>
+                    <span data-vote-voter-badge class="badge rounded-full {% if entry.anonymous %}border-black bg-black text-white{% else %}badge-secondary{% endif %} h-auto min-h-6 max-w-full whitespace-normal wrap-anywhere px-2.5 py-0.5 font-semibold">
+                        <c-vote-badge-label name="{{ entry.name }}" :anonymous="entry.anonymous" />
+                    </span>
                     <p class="text-sm text-base-content/65">{{ entry.action }} <time datetime="{{ entry.voted_at|date:'c' }}" title="{{ entry.voted_at|date:'N j, Y · g:i A' }}" x-text="timeAgo($el.dateTime)">{{ entry.voted_at|timesince }} ago</time></p>
                 </div>
             </li>
@@ -36,3 +39,5 @@
 {% else %}
     <p class="text-center text-sm opacity-70">No votes at this place yet.</p>
 {% endif %}
+
+</div>

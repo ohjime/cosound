@@ -99,13 +99,13 @@
                         </section>
                         <section id="vote-comments" role="tabpanel" aria-labelledby="vote-comments-tab" tabindex="0" x-cloak x-show="active === 'comments'" :inert="selected !== 'comments'">
                             <h3 class="mb-4 text-xl font-semibold">Recent Voters</h3>
-                            <div data-vote-voters-loading x-cloak x-show="showLoader" class="flex justify-center items-center gap-2 text-sm opacity-70" role="status">
-                                <span class="loading loading-spinner loading-xs motion-reduce:animate-none" aria-hidden="true"></span>
-                                Loading recent voters…
+                            <div data-vote-voters-loading x-cloak x-show="showLoader" role="status">
+                                <span class="sr-only">Loading recent voters…</span>
+                                <c-vote-voters-skeleton />
                             </div>
                             <div x-ref="voterList" hx-get="{% url 'vote:recent_voters' %}?player={{ player.token|urlencode }}"
                                  hx-trigger="refresh-voters queue:last" hx-swap="innerHTML" hx-request='{"timeout":10000}'
-                                 :aria-busy="fetching"
+                                 x-show="!showLoader" :aria-busy="fetching"
                                  @htmx:before-request="startVoters()"
                                  @htmx:after-request="finishVoters($event.detail.successful)"></div>
                             <p x-cloak x-show="failed" class="text-center text-sm" role="alert">Couldn’t load recent voters. Select the tab to retry.</p>

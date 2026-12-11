@@ -11,6 +11,7 @@ export function voteInfoTabs(initial = 'description', discussionId = '', win = w
         tabs: ['description', 'comments', 'about'],
         panelPhase: 'shown',
         fetching: false,
+        votersLoaded: false,
         showLoader: false,
         failed: false,
 
@@ -68,13 +69,15 @@ export function voteInfoTabs(initial = 'description', discussionId = '', win = w
             win.clearTimeout(loaderTimer);
             this.fetching = true;
             this.failed = false;
-            loaderTimer = win.setTimeout(() => { this.showLoader = this.fetching; }, LOADER_DELAY_MS);
+            if (!this.votersLoaded) this.showLoader = true;
+            else loaderTimer = win.setTimeout(() => { this.showLoader = this.fetching; }, LOADER_DELAY_MS);
         },
 
         finishVoters(ok) {
             win.clearTimeout(loaderTimer);
             this.fetching = this.showLoader = false;
             this.failed = !ok;
+            if (ok) this.votersLoaded = true;
         },
 
         destroy() {

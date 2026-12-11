@@ -62,10 +62,14 @@ def recent_voters(request):
     rows = []
     for vote in votes:
         voter = vote.voter.user
-        show_profile = show_names and not voter.is_anonymous_account
+        anonymous = voter.is_anonymous_account
+        # Guest aliases and avatars are their CoSound persona. Keep the existing
+        # visibility rule for registered accounts and redact all profiles for signed-out visitors.
+        show_profile = request.user.is_authenticated if anonymous else show_names
         rows.append({
-            "name": voter.username if show_profile else "Anonymous voter" if voter.is_anonymous_account else "Listener",
+            "name": voter.username if show_profile else "Anonymous voter" if anonymous else "Listener",
             "avatar_url": voter.avatar_url if show_profile else "",
+            "anonymous": anonymous,
             "action": "Upvoted" if vote.pleasant == Vote.UPVOTE else "Downvoted",
             "voted_at": vote.created_at,
         })

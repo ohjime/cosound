@@ -20,9 +20,7 @@
         <!-- Deck stack -->
         <div data-home-stage="{{ home_tab }}" class="motion-safe:motion-preset-blur-down motion-duration-700 motion-delay-500 w-full flex flex-col items-center">
             <div class="h-fit w-full flex flex-col items-center -mt-5">
-                <!-- The tab bar is the page's primary navigation, so it is
-                     always on screen — no reveal, no crossfade, nothing gated
-                     on playback state. -->
+                <!-- Keep tabs outside the animated content so they remain usable while loading. -->
                 <div class="flex flex-col gap-1.5 pb-6 items-center justify-center w-full">
                     <c-app-navigation-tabs home_tab="{{ home_tab }}" />
                 </div>

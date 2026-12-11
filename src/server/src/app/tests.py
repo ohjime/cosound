@@ -52,7 +52,7 @@ class AppNavigationTabsTests(TestCase):
         self.assertContains(about, 'data-home-intro="motion-safe:motion-delay-200 motion-safe:motion-preset-fade"')
         self.assertContains(about, 'data-home-stage="about"')
 
-    def test_navigation_replaces_tab_content_without_a_tab_transition(self):
+    def test_navigation_marks_all_tabs_for_scoped_loading_feedback(self):
         response = self.client.get(reverse("app:home_initial"), HTTP_HX_REQUEST="true")
 
         self.assertNotContains(response, "data-swap-height")
@@ -60,7 +60,8 @@ class AppNavigationTabsTests(TestCase):
         self.assertContains(response, 'hx-target="#tab_content"', count=3)
         self.assertContains(response, 'hx-sync="#tab_content:replace"', count=3)
         self.assertContains(response, 'aria-controls="tab_content"', count=3)
-        self.assertNotContains(response, "htmx-swapping")
+        self.assertContains(response, 'data-home-tab-marker', count=1)
+        self.assertContains(response, 'data-home-tab-status', count=1)
 
 
 class AppTabBodyTests(TestCase):

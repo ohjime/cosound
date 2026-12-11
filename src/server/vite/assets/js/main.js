@@ -12,6 +12,7 @@ import { voteDisplay } from './vote-display.js';
 import { installVoteNavigation } from './vote-navigation.js';
 import { profileModalLayout } from './profile-modal-layout.js';
 import { showResponsiveModal } from './responsive-modal.js';
+import { installHomeTabMotion } from './home-tab-motion.js';
 import './explore-fonts.js';
 
 window.htmx = htmx;
@@ -21,6 +22,7 @@ installSoundscapeBridge();
 installSoundSelectorGuard();
 installExploreLayerLinks();
 installVoteNavigation();
+installHomeTabMotion();
 // Components have to be registered before start(), or the elements that use
 // them are already past initialisation by the time the name exists.
 Alpine.data('cardDemo', () => cardDemo([], new URL('../images/nfc-flavor.png', import.meta.url).href));

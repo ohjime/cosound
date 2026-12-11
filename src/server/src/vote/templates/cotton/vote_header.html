@@ -12,7 +12,7 @@
             <span>HOME</span>
         </a>
         <c-core-logo vote="true" />
-        <button type="button" data-vote-header-action x-data @click="document.getElementById('vote-help').showModal()"
+        <button type="button" data-vote-header-action x-data @click="window.showCoSoundModal(document.getElementById('vote-help'))"
                 aria-haspopup="dialog" aria-controls="vote-help"
                 class="btn btn-ghost h-9 min-h-0 w-fit max-w-full col-start-3 row-start-1 justify-self-start gap-1 px-1.5 text-sm font-light tracking-wide text-base-content/75 sm:text-base">
             <span>HELP</span>
@@ -21,7 +21,7 @@
             </svg>
         </button>
     </div>
-        <div data-vote-welcome class="flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 px-4 pb-4 pt-3 text-center">
+        <div data-vote-welcome class="flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 -mt-2 px-4 pb-4 pt-3 text-center">
             {% if user.is_authenticated %}
                 <p data-vote-greeting class="max-w-full text-sm font-semibold wrap-anywhere">Voting as</p>
                 <button type="button" data-vote-user-badge

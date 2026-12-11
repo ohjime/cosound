@@ -264,7 +264,9 @@
         </dialog>
         <script>
             document.addEventListener('show-modal', function() {
-                document.getElementById('core_modal').showModal();
+                const dialog = document.getElementById('core_modal');
+                if (window.showCoSoundModal) window.showCoSoundModal(dialog);
+                else dialog.showModal();
             });
             document.addEventListener('close-modal', function() {
                 document.getElementById('core_modal').close();

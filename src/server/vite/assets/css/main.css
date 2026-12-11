@@ -257,7 +257,13 @@
     --vote-glow: #ff466daa;
     --vote-ambient-glow: #ff466d66;
 }
+[data-vote-reaction] {
+    width: min(1.75rem, 100%);
+    max-width: 100%;
+    transition: width .24s ease-out, background-color .24s ease-out, border-color .24s ease-out, color .24s ease-out;
+}
 [data-vote-reaction][aria-pressed="true"] {
+    width: 100%;
     background-color: var(--vote-accent);
     border-color: var(--vote-thumb-border);
     color: var(--vote-thumb-ink);
@@ -373,6 +379,37 @@
   }
 }
 
+.modal.modal-bottom {
+  top: var(--dialog-viewport-top, 0px);
+  height: var(--dialog-viewport-height, 100dvh);
+}
+
+.modal.modal-bottom > .modal-box {
+  max-height: calc(var(--dialog-viewport-height, 100dvh) - .5rem);
+}
+
+/* Animate from below the top layer instead of using the centered scale-in. */
+@media (prefers-reduced-motion: no-preference) {
+  .modal:is(.modal-bottom, .profile-sheet)[open] > .modal-box {
+    animation: cosound-sheet-in .3s ease-out both;
+  }
+
+  @keyframes cosound-sheet-in {
+    from { translate: 0 100%; scale: 1; opacity: 1; }
+    to { translate: 0 0; scale: 1; opacity: 1; }
+  }
+}
+
+.modal:is(.modal-bottom, .profile-sheet) > .modal-box {
+  scale: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal > .modal-box, [data-vote-reaction] {
+    transition: none;
+  }
+}
+
 #core_modal:has([data-profile-panel]) {
   top: var(--profile-viewport-top, 0px);
   height: var(--profile-viewport-height, 100dvh);
@@ -384,11 +421,11 @@
   scroll-padding-block-start: 4rem;
 }
 
-#core_modal.profile-sheet {
+#core_modal:is(.profile-sheet, .modal-bottom):has([data-profile-panel]) {
   align-items: end;
 }
 
-#core_modal.profile-sheet > #core_modal_content {
+#core_modal:is(.profile-sheet, .modal-bottom) > #core_modal_content:has([data-profile-panel]) {
   width: 100%;
   max-width: none;
   height: 100%;

@@ -11,10 +11,12 @@ import { trimTrack } from './trim-track.js';
 import { voteDisplay } from './vote-display.js';
 import { installVoteNavigation } from './vote-navigation.js';
 import { profileModalLayout } from './profile-modal-layout.js';
+import { showResponsiveModal } from './responsive-modal.js';
 import './explore-fonts.js';
 
 window.htmx = htmx;
 window.Alpine = Alpine;
+window.showCoSoundModal = showResponsiveModal;
 installSoundscapeBridge();
 installSoundSelectorGuard();
 installExploreLayerLinks();

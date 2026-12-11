@@ -5,7 +5,7 @@ import { installVoteNavigation } from './vote-navigation.js';
 function fixture({ failing = false, reduceMotion = false } = {}) {
     const classes = new Set(), callbacks = {}, swaps = [], visits = [], history = [];
     const overlay = {}, stage = { setAttribute() {}, removeAttribute() {}, querySelector() { return null; } };
-    const status = { hidden: true }, buttons = [{}, {}, {}];
+    const status = { hidden: true, classList: {add() {}, remove() {}} }, buttons = [{}, {}, {}];
     const header = { querySelector: (selector) => selector === "[data-core-logo-overlay]" ? overlay : null, querySelectorAll: () => buttons };
     const help = { remove() { help.removed = true; } };
     const link = { href: '/?tab=about', dataset: { voteNavigation: '/app/initial/?tab=about' } };
@@ -31,8 +31,9 @@ function fixture({ failing = false, reduceMotion = false } = {}) {
         AbortSignal,
         DOMParser: class { parseFromString() {
             return { querySelector: (selector) => ({
-                '[data-home-stage]': { innerHTML: '<main>About</main>' },
-                '#core-header [data-core-logo-overlay]': { innerHTML: '<button>Avatar</button>' },
+                '[data-home-intro]': { dataset: { homeIntro: 'motion-safe:motion-preset-expand' } },
+                '[data-home-stage]': { outerHTML: '<main>About</main>' },
+                '#core-header [data-core-logo-overlay]': { innerHTML: '<button>Avatar</button>', querySelector: () => null },
             }[selector]) };
         } },
         location: { href: '/vote/', reload: () => visits.push('reload'), assign: href => visits.push(href) },

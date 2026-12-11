@@ -8,7 +8,7 @@
 {% partialdef initial %}
     <div class="min-h-dvh w-full flex flex-col items-center py-10" style="row-gap: {% if program %}{{ program.post.vote_profile_gap }}{% else %}8{% endif %}px">
         <c-vote-header />
-        <div data-vote-navigation-status hidden class="mt-5 text-sm text-base-content/70" role="status">Loading Home…</div>
+        <c-core-loader manual="true" />
         <div data-vote-stage class="w-full flex flex-col items-center">
             <div class="h-fit w-full flex flex-col items-center gap-6">
                 <div id="vote-tab-content" role="region" aria-label="Venue" class="flex w-full flex-col items-center">

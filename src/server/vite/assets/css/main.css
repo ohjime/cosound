@@ -427,6 +427,10 @@
   }
 }
 
+[data-vote-navigation-status][hidden], [data-vote-stage][hidden] {
+  display: none;
+}
+
 /* Only the body and voting controls leave; the logo keeps oscillating. */
 @media (prefers-reduced-motion: no-preference) {
   .vote-leaving :is([data-vote-stage], [data-vote-header-action], [data-vote-welcome]) {
@@ -436,12 +440,4 @@
     pointer-events: none;
   }
 
-  [data-vote-home-enter] {
-    animation: vote-home-enter 260ms ease-out both;
-  }
-
-  @keyframes vote-home-enter {
-    from { opacity: 0; translate: 0 0.35rem; }
-    to { opacity: 1; translate: 0 0; }
-  }
 }

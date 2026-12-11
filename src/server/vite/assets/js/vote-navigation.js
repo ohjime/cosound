@@ -4,6 +4,7 @@ export function installVoteNavigation(doc = document, win = window, htmx = win.h
     let navigating = false;
     let softHome = false;
     const root = doc.documentElement;
+    const delay = (ms) => new Promise((resolve) => win.setTimeout(resolve, ms));
 
     win.addEventListener('popstate', () => {
         if (softHome) win.location.reload();
@@ -32,7 +33,10 @@ export function installVoteNavigation(doc = document, win = window, htmx = win.h
         navigating = true;
         root.classList.add('vote-leaving');
         const reduceMotion = win.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        const spinner = win.setTimeout(() => { status.hidden = false; }, 220);
+        const spinner = reduceMotion ? null : win.setTimeout(() => {
+            stage.hidden = true;
+            status.hidden = false;
+        }, 180);
 
         try {
             const [home] = await Promise.all([
@@ -43,11 +47,20 @@ export function installVoteNavigation(doc = document, win = window, htmx = win.h
                     if (!response.ok) throw new Error('Home was unavailable');
                     return new win.DOMParser().parseFromString(await response.text(), 'text/html');
                 }),
-                new Promise((resolve) => win.setTimeout(resolve, reduceMotion ? 0 : 180)),
+                delay(reduceMotion ? 0 : 1000),
             ]);
+            const intro = home.querySelector('[data-home-intro]');
             const body = home.querySelector('[data-home-stage]');
             const homeOverlay = home.querySelector('#core-header [data-core-logo-overlay]');
-            if (!body || !homeOverlay) throw new Error('Home content was missing');
+            if (!intro || !body || !homeOverlay) throw new Error('Home content was missing');
+            if (!reduceMotion) {
+                status.classList.add('htmx-swapping');
+                await delay(300);
+            }
+
+            homeOverlay.querySelector('[data-core-avatar-pop]')?.classList.add(
+                'motion-safe:motion-preset-pop', 'motion-duration-300', 'motion-delay-700'
+            );
 
             // Keep the middle grid track and the logo itself in place. Only the
             // auth overlay and the content below the header are replaced.
@@ -62,8 +75,8 @@ export function installVoteNavigation(doc = document, win = window, htmx = win.h
             doc.querySelector('#vote-help')?.remove();
             htmx.swap(overlay, homeOverlay.innerHTML, { swapStyle: 'innerHTML' });
             stage.removeAttribute('data-vote-stage');
-            stage.setAttribute('data-vote-home-enter', '');
-            htmx.swap(stage, body.innerHTML, { swapStyle: 'innerHTML' });
+            stage.className = `w-full ${intro.dataset.homeIntro}`;
+            htmx.swap(stage, body.outerHTML, { swapStyle: 'innerHTML' });
             doc.title = 'Home | Cosound';
             win.scrollTo(0, 0);
             const tab = stage.querySelector('#home-tab-about');
@@ -73,7 +86,9 @@ export function installVoteNavigation(doc = document, win = window, htmx = win.h
             win.location.assign(link.href);
         } finally {
             win.clearTimeout(spinner);
+            stage.hidden = false;
             status.hidden = true;
+            status.classList.remove('htmx-swapping');
             root.classList.remove('vote-leaving');
             navigating = false;
         }

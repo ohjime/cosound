@@ -8,7 +8,7 @@
           class="pointer-events-none absolute -top-2.5 left-3 z-0 size-18 rounded-full bg-[repeating-conic-gradient(from_0deg,var(--color-warning)_0deg_8deg,transparent_8deg_22.5deg)] opacity-0 transition-opacity duration-200 ease-out group-hover/header:opacity-70 group-focus-within/header:opacity-70 animate-[spin_7s_linear_infinite] motion-reduce:animate-none"></span>
     <!-- Center the avatar in the cloud, and animate the avatar without moving its anchor. -->
     <div data-core-avatar-anchor class="pointer-events-none absolute inset-x-0 top-0.5 z-10 grid justify-items-center">
-        <div class="grid place-items-center motion-safe:motion-preset-pop motion-duration-300">
+        <div data-core-avatar-pop class="grid place-items-center">
             <c-core-avatar size="h-10 w-10" image_url="{{ user.avatar_url }}" image_class="scale-110" />
         </div>
     </div>

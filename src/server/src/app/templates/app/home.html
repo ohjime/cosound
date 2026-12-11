@@ -11,13 +11,14 @@
     {% endif %}
 {% endblock content %}
 {% partialdef initial %}
-    <div class="min-h-dvh w-full flex flex-col items-center justify-center gap-6 py-10 motion-delay-200 motion-preset-expand">
+    {% with entrance="motion-safe:motion-delay-200 motion-safe:motion-preset-expand" %}
+    <div data-home-intro="{{ entrance }}" class="min-h-dvh w-full flex flex-col items-center justify-center gap-6 py-10 {{ entrance }}">
         <!-- Header -->
-        <div class="motion-preset-blur-down-lg motion-duration-700 motion-delay-700 w-full flex justify-center">
+        <div class="motion-safe:motion-preset-blur-down-lg motion-duration-700 motion-delay-700 w-full flex justify-center">
             <c-core-header />
         </div>
         <!-- Deck stack -->
-        <div data-home-stage class="motion-preset-blur-down motion-duration-700 motion-delay-500 w-full flex flex-col items-center">
+        <div data-home-stage class="motion-safe:motion-preset-blur-down motion-duration-700 motion-delay-500 w-full flex flex-col items-center">
             <div class="h-fit w-full flex flex-col items-center -mt-5">
                 <!-- The tab bar is the page's primary navigation, so it is
                      always on screen — no reveal, no crossfade, nothing gated
@@ -40,6 +41,7 @@
             </div>
         </div>
     </div>
+    {% endwith %}
 {% endpartialdef %}
 <!-- The EXPLORE tab uses the same fragment as the standalone Explore page. -->
 {% partialdef tab_explore %}

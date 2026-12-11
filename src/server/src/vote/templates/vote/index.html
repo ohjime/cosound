@@ -1,15 +1,38 @@
 {% extends "core/base.html" %}
 {% block title %}Vote{% endblock title %}
+{% block page_entry %}
+    <script>
+        // Match Home's spinner hold and exit without a second NFC page request.
+        // Without JS, or when reduced motion is requested, the vote stays visible.
+        if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            document.documentElement.classList.add('vote-entry-pending');
+            window.addEventListener('DOMContentLoaded', () => {
+                const loader = document.querySelector('[data-vote-entry-loader]');
+                if (loader) loader.hidden = false;
+                window.setTimeout(() => {
+                    if (loader) loader.classList.add('htmx-swapping');
+                    window.setTimeout(() => {
+                        if (loader) loader.hidden = true;
+                        document.documentElement.classList.remove('vote-entry-pending');
+                    }, 300);
+                }, 1000);
+            }, { once: true });
+        }
+    </script>
+{% endblock page_entry %}
 {% block content %}
+    <c-core-loader manual="entry" />
     {% include "vote/index.html#initial" %}
     {% include "vote/index.html#vote_help" %}
 {% endblock content %}
 
 {% partialdef initial %}
-    <div class="min-h-dvh w-full flex flex-col items-center py-10" style="row-gap: {% if program %}{{ program.post.vote_profile_gap }}{% else %}8{% endif %}px">
-        <c-vote-header />
+    <div data-vote-entry class="min-h-dvh w-full flex flex-col items-center py-10 motion-safe:motion-preset-fade motion-delay-200" style="row-gap: {% if program %}{{ program.post.vote_profile_gap }}{% else %}8{% endif %}px">
+        <div data-vote-entry-header class="w-full flex justify-center motion-safe:motion-preset-blur-down-lg motion-duration-700 motion-delay-700">
+            <c-vote-header />
+        </div>
         <c-core-loader manual="true" />
-        <div data-vote-stage class="w-full flex flex-col items-center">
+        <div data-vote-stage class="w-full flex flex-col items-center motion-safe:motion-preset-blur-down motion-duration-700 motion-delay-500">
             <div class="h-fit w-full flex flex-col items-center gap-6">
                 <div id="vote-tab-content" role="region" aria-label="Venue" class="flex w-full flex-col items-center">
                     {% include "vote/index.html#tab_vote" %}

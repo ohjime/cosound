@@ -1,5 +1,6 @@
 <c-vars hx_get="#" hx_target="this" manual="" />
-<div {% if manual %}data-vote-navigation-status hidden role="status" aria-label="Loading Home"{% else %}hx-get="{{ hx_get }}"
+<div {% if manual == "entry" %}data-vote-entry-loader hidden role="status" aria-label="Loading voting page"
+     {% elif manual %}data-vote-navigation-status hidden role="status" aria-label="Loading Home"{% else %}hx-get="{{ hx_get }}"
      hx-trigger="revealed delay:1000ms"
      hx-target="{{ hx_target }}"
      hx-swap="outerHTML swap:300ms"{% endif %}

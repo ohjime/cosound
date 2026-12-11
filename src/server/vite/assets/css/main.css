@@ -427,14 +427,15 @@
   }
 }
 
-[data-vote-navigation-status][hidden], [data-vote-stage][hidden] {
+[data-vote-entry-loader][hidden], [data-vote-navigation-status][hidden],
+[data-vote-stage][hidden], .vote-entry-pending [data-vote-entry] {
   display: none;
 }
 
 /* Only the body and voting controls leave; the logo keeps oscillating. */
 @media (prefers-reduced-motion: no-preference) {
   /* The About article is thousands of pixels tall; the default 5% shift is excessive. */
-  [data-home-stage="about"] {
+  [data-home-stage="about"], [data-vote-stage] {
     --motion-origin-translate-y: -16px;
   }
 

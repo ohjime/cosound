@@ -16,7 +16,7 @@
                         const root = document.documentElement;
                         root.classList.replace('vote-entry-pending', 'vote-entry-revealing');
                         // Only the initial entrance should fade these controls, not a later account update.
-                        window.setTimeout(() => root.classList.remove('vote-entry-revealing'), 1500);
+                        window.setTimeout(() => root.classList.remove('vote-entry-revealing'), 1000);
                     }, 300);
                 }, 1000);
             }, { once: true });

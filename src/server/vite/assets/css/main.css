@@ -476,9 +476,9 @@
     --motion-origin-translate-y: -16px;
   }
 
-  /* The body drops in first. The header controls already occupy their final slots. */
+  /* The header follows the beginning of the body entrance, without moving. */
   .vote-entry-revealing:not(.vote-leaving) [data-vote-entry-header] :is([data-vote-header-action], [data-vote-welcome]) {
-    animation: vote-header-fade-in .2s ease-out 1.2s both;
+    animation: vote-header-fade-in .2s ease-out .68s both;
   }
 
   @keyframes vote-header-fade-in {

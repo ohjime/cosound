@@ -476,9 +476,9 @@
     --motion-origin-translate-y: -16px;
   }
 
-  /* The header follows the beginning of the body entrance, without moving. */
+  /* Reveal the header controls with the logo, without moving them. */
   .vote-entry-revealing:not(.vote-leaving) [data-vote-entry-header] :is([data-vote-header-action], [data-vote-welcome]) {
-    animation: vote-header-fade-in .2s ease-out .68s both;
+    animation: vote-header-fade-in .17s ease-out .2s both;
   }
 
   @keyframes vote-header-fade-in {

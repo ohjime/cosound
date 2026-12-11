@@ -13,7 +13,10 @@
                     if (loader) loader.classList.add('htmx-swapping');
                     window.setTimeout(() => {
                         if (loader) loader.hidden = true;
-                        document.documentElement.classList.remove('vote-entry-pending');
+                        const root = document.documentElement;
+                        root.classList.replace('vote-entry-pending', 'vote-entry-revealing');
+                        // Only the initial entrance should fade these controls, not a later account update.
+                        window.setTimeout(() => root.classList.remove('vote-entry-revealing'), 1500);
                     }, 300);
                 }, 1000);
             }, { once: true });
@@ -28,7 +31,7 @@
 
 {% partialdef initial %}
     <div data-vote-entry class="min-h-dvh w-full flex flex-col items-center py-10 motion-safe:motion-preset-fade motion-delay-200" style="row-gap: {% if program %}{{ program.post.vote_profile_gap }}{% else %}8{% endif %}px">
-        <div data-vote-entry-header class="w-full flex justify-center motion-safe:motion-preset-blur-down-lg motion-duration-700 motion-delay-700">
+        <div data-vote-entry-header class="w-full flex justify-center">
             <c-vote-header />
         </div>
         <c-core-loader manual="true" />

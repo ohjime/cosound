@@ -58,29 +58,7 @@
                 <div data-vote-card-spacing class="flex w-full flex-col items-center" style="{% if program %}margin-top: {{ program.post.vote_card_gap }}px; margin-bottom: {{ program.post.vote_tabs_gap }}px{% else %}margin-top: 24px; margin-bottom: 44px{% endif %}">
                     <c-vote-display :layers="layers" :program="program" :choice="choice" :sleeping="sleeping" :throttle_seconds_left="throttle_seconds_left" />
                 </div>
-                <div x-data="{
-                         active: {% if program %}'description'{% else %}'about'{% endif %},
-                         tabs: ['description', 'comments', 'about'],
-                         failed: false,
-                         init() {
-                             {% if program %}
-                             if (location.hash === '#{{ dom_id|escapejs }}') {
-                                 this.active = 'comments';
-                                 this.$nextTick(() => { this.refreshVoters(); document.getElementById('{{ dom_id|escapejs }}')?.scrollIntoView(); });
-                             }
-                             {% endif %}
-                         },
-                         openTab(tab, focus = false) {
-                             this.active = tab;
-                             if (focus) this.$nextTick(() => this.$refs[tab].focus());
-                             if (tab === 'comments') this.refreshVoters();
-                         },
-                         moveTab(direction) {
-                             const next = (this.tabs.indexOf(this.active) + direction + this.tabs.length) % this.tabs.length;
-                             this.openTab(this.tabs[next], true);
-                         },
-                         refreshVoters() { htmx.trigger(this.$refs.voterList, 'refresh-voters'); }
-                     }"
+                <div x-data="voteInfoTabs('{% if program %}description{% else %}about{% endif %}', '{% if program %}{{ dom_id|escapejs }}{% endif %}')"
                      @auth-success.window="if (active === 'comments') refreshVoters()"
                      @vote-success.window="if (active === 'comments') refreshVoters()"
                      class="vote-info mx-auto max-w-160">
@@ -91,54 +69,61 @@
                          @keydown.home.prevent="openTab('description', true)"
                          @keydown.end.prevent="openTab('about', true)">
                         <button type="button" role="tab" id="vote-description-tab" x-ref="description" aria-controls="vote-description" aria-selected="true"
-                                :aria-selected="active === 'description'" :tabindex="active === 'description' ? 0 : -1" @click="openTab('description')"
-                                :class="active === 'description' ? 'btn-neutral' : 'btn-ghost'" class="btn vote-info-tab">
+                                :aria-selected="selected === 'description'" :tabindex="selected === 'description' ? 0 : -1" @click="openTab('description')"
+                                :class="selected === 'description' ? 'btn-neutral' : 'btn-ghost'" class="btn vote-info-tab">
                             <span>Mix</span> <span>Description</span>
                         </button>
                         <button type="button" role="tab" id="vote-comments-tab" x-ref="comments" aria-controls="vote-comments" aria-selected="false" tabindex="-1"
-                                :aria-selected="active === 'comments'" :tabindex="active === 'comments' ? 0 : -1" @click="openTab('comments')"
-                                :class="active === 'comments' ? 'btn-neutral' : 'btn-ghost'" class="btn vote-info-tab">
+                                :aria-selected="selected === 'comments'" :tabindex="selected === 'comments' ? 0 : -1" @click="openTab('comments')"
+                                :class="selected === 'comments' ? 'btn-neutral' : 'btn-ghost'" class="btn vote-info-tab">
                             <span>Discussion</span>
                             {% include "vote/discussion.html#count" %}
                         </button>
                         <button type="button" role="tab" id="vote-about-tab" x-ref="about" aria-controls="vote-about" aria-selected="false" tabindex="-1"
-                                :aria-selected="active === 'about'" :tabindex="active === 'about' ? 0 : -1" @click="openTab('about')"
-                                :class="active === 'about' ? 'btn-neutral' : 'btn-ghost'" class="btn vote-info-tab">
+                                :aria-selected="selected === 'about'" :tabindex="selected === 'about' ? 0 : -1" @click="openTab('about')"
+                                :class="selected === 'about' ? 'btn-neutral' : 'btn-ghost'" class="btn vote-info-tab">
                             <span>About This</span> <span>Place</span>
                         </button>
                     </div>
-                    <section id="vote-description" role="tabpanel" aria-labelledby="vote-description-tab" tabindex="0" x-show="active === 'description'">
-                        {% if program.post.announcers_call != "Presenting" %}
-                            <p data-post-announcer style="font-family: {{ program.post.font_css_stack }}; font-size: {{ program.post.announcers_call_font_size }}px" class="explore-font mb-4 text-center italic text-base-content/60 wrap-anywhere">{{ program.post.announcers_call }}</p>
-                        {% endif %}
-                        <c-core-post-body :post="program.post" :body_html="body_html" />
-                    </section>
-                    <section id="vote-comments" role="tabpanel" aria-labelledby="vote-comments-tab" tabindex="0" x-cloak x-show="active === 'comments'">
-                        <h3 class="mb-4 text-xl font-semibold">Recent Voters</h3>
-                        <div x-ref="voterList" hx-get="{% url 'vote:recent_voters' %}?player={{ player.token|urlencode }}"
-                             hx-trigger="refresh-voters queue:last" hx-swap="innerHTML" hx-request='{"timeout":10000}'
-                             @htmx:before-request="failed = false"
-                             @htmx:after-request="failed = !$event.detail.successful">
-                            <p x-show="!failed" class="text-center text-sm opacity-70" role="status">Loading recent voters…</p>
-                        </div>
-                        <p x-cloak x-show="failed" class="text-center text-sm" role="alert">Couldn’t load recent voters. Select the tab to retry.</p>
-                        <div class="max-w-160 mx-auto mt-12">
-                            <c-core-discussion :comments_page="comments_page" :comment_body="comment_body" :comment_errors="comment_errors" :comment_count="comment_count" :has_commented="has_commented" :pagination_items="pagination_items" :discussion_url="discussion_url" :comment_url="comment_url" :dom_id="dom_id" />
-                        </div>
-                    </section>
                     {% endif %}
-                    <section id="vote-about" {% if program %}role="tabpanel" aria-labelledby="vote-about-tab" tabindex="0" x-cloak x-show="active === 'about'"{% endif %} class="font-sans text-[18px] leading-relaxed wrap-anywhere">
-                        {% if program %}<template x-if="active === 'about'">{% endif %}
-                            <div>
-                                <h2 class="mb-4 text-center text-[30px] font-semibold leading-[110%] sm:text-[44px]">{{ player.name }}</h2>
-                                {% if player_bio_html %}
-                                    <div data-player-bio class="[&_a]:underline [&_p]:mb-5 [&_img]:h-auto [&_img]:max-w-full [&_img]:rounded-xl [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6">{{ player_bio_html }}</div>
-                                {% else %}
-                                    <p class="opacity-75">This player doesn’t have a description yet.</p>
-                                {% endif %}
+                    <div data-vote-panels :data-vote-panel-phase="panelPhase">
+                        {% if program %}
+                        <section id="vote-description" role="tabpanel" aria-labelledby="vote-description-tab" tabindex="0" x-show="active === 'description'" :inert="selected !== 'description'">
+                            {% if program.post.announcers_call != "Presenting" %}
+                                <p data-post-announcer style="font-family: {{ program.post.font_css_stack }}; font-size: {{ program.post.announcers_call_font_size }}px" class="explore-font mb-4 text-center italic text-base-content/60 wrap-anywhere">{{ program.post.announcers_call }}</p>
+                            {% endif %}
+                            <c-core-post-body :post="program.post" :body_html="body_html" />
+                        </section>
+                        <section id="vote-comments" role="tabpanel" aria-labelledby="vote-comments-tab" tabindex="0" x-cloak x-show="active === 'comments'" :inert="selected !== 'comments'">
+                            <h3 class="mb-4 text-xl font-semibold">Recent Voters</h3>
+                            <div data-vote-voters-loading x-cloak x-show="showLoader" class="flex justify-center items-center gap-2 text-sm opacity-70" role="status">
+                                <span class="loading loading-spinner loading-xs motion-reduce:animate-none" aria-hidden="true"></span>
+                                Loading recent voters…
                             </div>
-                        {% if program %}</template>{% endif %}
-                    </section>
+                            <div x-ref="voterList" hx-get="{% url 'vote:recent_voters' %}?player={{ player.token|urlencode }}"
+                                 hx-trigger="refresh-voters queue:last" hx-swap="innerHTML" hx-request='{"timeout":10000}'
+                                 :aria-busy="fetching"
+                                 @htmx:before-request="startVoters()"
+                                 @htmx:after-request="finishVoters($event.detail.successful)"></div>
+                            <p x-cloak x-show="failed" class="text-center text-sm" role="alert">Couldn’t load recent voters. Select the tab to retry.</p>
+                            <div class="max-w-160 mx-auto mt-12">
+                                <c-core-discussion :comments_page="comments_page" :comment_body="comment_body" :comment_errors="comment_errors" :comment_count="comment_count" :has_commented="has_commented" :pagination_items="pagination_items" :discussion_url="discussion_url" :comment_url="comment_url" :dom_id="dom_id" />
+                            </div>
+                        </section>
+                        {% endif %}
+                        <section id="vote-about" {% if program %}role="tabpanel" aria-labelledby="vote-about-tab" tabindex="0" x-cloak x-show="active === 'about'" :inert="selected !== 'about'"{% endif %} class="font-sans text-[18px] leading-relaxed wrap-anywhere">
+                            {% if program %}<template x-if="active === 'about'">{% endif %}
+                                <div>
+                                    <h2 class="mb-4 text-center text-[30px] font-semibold leading-[110%] sm:text-[44px]">{{ player.name }}</h2>
+                                    {% if player_bio_html %}
+                                        <div data-player-bio class="[&_a]:underline [&_p]:mb-5 [&_img]:h-auto [&_img]:max-w-full [&_img]:rounded-xl [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6">{{ player_bio_html }}</div>
+                                    {% else %}
+                                        <p class="opacity-75">This player doesn’t have a description yet.</p>
+                                    {% endif %}
+                                </div>
+                            {% if program %}</template>{% endif %}
+                        </section>
+                    </div>
                 </div>
             </div>
         </article>

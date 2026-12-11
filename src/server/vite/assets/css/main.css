@@ -544,3 +544,18 @@
     to { opacity: 1; translate: 0 0; }
   }
 }
+
+[data-vote-panels][data-vote-panel-phase="leaving"] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-vote-panels] {
+    transition: opacity .13s ease-out, translate .13s ease-out;
+  }
+  [data-vote-panels][data-vote-panel-phase="leaving"] {
+    translate: 0 .2rem;
+    transition-duration: .085s;
+  }
+}

@@ -66,6 +66,7 @@ def main(
     channels: int = 0,
     output_device: str | None = None,
     headless: bool = False,
+    on_demand_assets: bool = False,
 ):
     api_key = token or os.environ.get("COSOUND_API_KEY")
     if not api_key and headless:
@@ -84,7 +85,14 @@ def main(
         note = f" (assumed stereo; '{device.name}' advertises {reported}ch routing max)"
     print(f"Output: {device.name} — {device.channels}ch @ {device.samplerate} Hz{note}")
 
-    manifest = setup(api_key, CONDITION_SAMPLE_RATE)
+    if on_demand_assets:
+        # The receiver refresh worker already fetches and conditions just the
+        # missing current/previous layer IDs. Start it with no in-memory index.
+        # Leave on-disk caches intact; cache hits are checked in that worker.
+        print("Preparing audio on demand; skipping collection-wide preload.")
+        manifest = {}
+    else:
+        manifest = setup(api_key, CONDITION_SAMPLE_RATE)
     player = SoundDevicePlayer(
         channels=channels,
         master_gain=master_gain,
@@ -145,6 +153,12 @@ if __name__ == "__main__":
         help="Run without the TUI, logging to stdout (for systemd). Also COSOUND_HEADLESS=1.",
     )
     parser.add_argument(
+        "--on-demand-assets",
+        action="store_true",
+        default=os.environ.get("COSOUND_ON_DEMAND_ASSETS", "").strip().lower() in ("1", "true", "yes"),
+        help="Skip collection-wide preload; prepare sounds requested by playback.",
+    )
+    parser.add_argument(
         "--list-output-devices",
         action="store_true",
         help="Print output devices and exit.",
@@ -159,4 +173,5 @@ if __name__ == "__main__":
         channels=args.channels,
         output_device=args.output_device,
         headless=args.headless,
+        on_demand_assets=args.on_demand_assets,
     )

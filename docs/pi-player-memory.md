@@ -6,6 +6,16 @@ of track length: the decoder, resampling step, spectral shelf and gated loudness
 meter still operate on a whole track. Do not assume a full library imports
 safely on the Pi just because a short eight-track fixture does.
 
+## Opt-in for the pilot
+
+Set `COSOUND_ON_DEMAND_ASSETS=1` in the receiver service environment (or
+pass `--on-demand-assets`). The receiver starts without scanning or preparing
+the entire collection. The existing refresh worker prepares the sounds
+referenced by the current mix and, where applicable, its previous mix. It
+reuses valid disk caches and does not prune them in this mode. First use of a
+cold track can still miss a transition; verify cache size and leave enough
+time to prepare newly selected assets. The default eager startup is unchanged.
+
 ## Deployment design
 
 - **Conditioning:** keep one background job per Pi. Prioritize assets for the

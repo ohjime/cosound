@@ -4,6 +4,7 @@ import subprocess
 import sys
 import unittest
 from threading import current_thread
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from app import receiver
@@ -87,6 +88,30 @@ class HeadlessReceiverTests(unittest.TestCase):
         self.assertIn("Now playing 1 layer(s): Rain @ 0.50", app.lines)
         self.assertIn("Live updates: Connected", app.lines)
 
+    def test_empty_startup_manifest_prepares_only_the_requested_layer(self):
+        info = {"name": "Bench", "layers": [{"sound_id": 2, "gain": 0.5}]}
+        player = FakePlayer()
+        app = QuietReceiver("key", {}, player)
+
+        def stop_after_first_mix(*_):
+            app.stop()
+
+        app._show_new_cosound = stop_after_first_mix
+        with (
+            patch.object(receiver, "get_player_info", return_value=info),
+            patch.object(receiver, "get_latest_manifest", return_value={"1": "unused", "2": "selected", "3": "unused"}),
+            patch.object(receiver, "get_sound", return_value="/assets/2") as download,
+            patch.object(receiver, "condition_manifest", return_value={"2": "/conditioned/2.wav"}) as condition,
+            patch.object(receiver, "watch_player_changes", _connected_then_idle),
+            patch.object(receiver.random, "uniform", return_value=3600),
+        ):
+            code = asyncio.run(asyncio.wait_for(app.run_async(), 5))
+
+        self.assertEqual(code, 0)
+        self.assertEqual(player.queued, [("/conditioned/2.wav", 0.5)])
+        download.assert_called_once_with("2", "selected")
+        self.assertEqual(condition.call_args.args[0], {"2": "/assets/2"})
+
     def test_device_clock_is_re_anchored_while_running(self):
         # Synchronized playback is silent until the player re-reads its stream
         # clock, which happens in get_sync_status. The TUI's meter timer called
@@ -161,6 +186,26 @@ class HeadlessReceiverTests(unittest.TestCase):
 
 
 class HeadlessStartupTests(unittest.TestCase):
+    def test_on_demand_startup_skips_eager_preload(self):
+        import main
+
+        device = SimpleNamespace(name="Pi", channels=2, samplerate=48000, channels_assumed=False)
+        player = FakePlayer()
+        player.device_obj = device
+        player.layout = SimpleNamespace(describe=lambda: "stereo")
+        with (
+            patch.object(main, "detect_output", return_value=device),
+            patch.object(main, "SoundDevicePlayer", return_value=player),
+            patch.object(main, "speaker_presence", side_effect=OSError),
+            patch.object(main, "setup") as preload,
+            patch.object(main.gc, "freeze"),
+            patch("app.headless.run_headless") as run,
+        ):
+            main.main(token="fixture", headless=True, on_demand_assets=True)
+
+        preload.assert_not_called()
+        run.assert_called_once_with("fixture", {}, player, None)
+
     def test_missing_token_exits_instead_of_prompting(self):
         import main
 

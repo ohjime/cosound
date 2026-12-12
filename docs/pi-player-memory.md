@@ -51,3 +51,26 @@ arrival. Finally use the Pi's actual sound device for a sustained run with
 reverb and spatial processing enabled. Record peak memory, swap, thermal
 throttling, callback misses, underruns and transition readiness. The Ubuntu
 or silent callback results do not certify the Pi's DAC, SD card, or Wi-Fi.
+
+## Block conditioner experiment
+
+Set `COSOUND_BLOCK_CONDITIONING=1` alongside on-demand asset loading to test
+conditioning entirely on the receiver. No transfer of prepared audio is
+involved. The receiver eventually downloads the same original URLs as before.
+For each requested file, it streams decoding and resampling onto local disk,
+applies a centered 513-tap shelf with periodic overlap, crossfades the loop seam,
+and measures gated loudness and the peak before writing the final WAV in blocks.
+Only a successfully completed WAV and signature are published. It uses a
+separate `.blocks-v1.wav` cache entry, keeping legacy results intact. Ensure
+space for about two decoded copies of the largest file during a render (plus
+the existing cache and compressed source). Temporary artifacts are cleaned up
+on normal completion or exceptions; hard kills may leave a temp directory.
+
+The shelf is an approximation, not bit-identical with the legacy full-file
+FFT. Tests check the exact canonical loop frame count, shelf gain, waveform
+RMS difference, loudness, peak limiting, failure cleanup, and cache reuse.
+Compare real assets and sync across receivers before enabling fleet-wide.
+This only bounds conditioning memory. The mixer still retains whole decoded
+loops during playback, so five long tracks and overlapping transitions must
+be tested separately. There is no new dependency and neither opt-in is
+required for other receivers.

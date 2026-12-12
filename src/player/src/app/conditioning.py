@@ -17,6 +17,7 @@ used and a note is printed. Results are cached and skipped on re-runs.
 
 import json
 import os
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import soundfile as sf
@@ -133,6 +134,9 @@ def condition_file(
     hf_shelf: bool = True,
 ) -> str:
     """Condition ``src_path`` into ``out_path`` (cached). Returns ``out_path``."""
+    bounded = os.environ.get("COSOUND_BLOCK_CONDITIONING", "").strip().lower() in ("1", "true", "yes")
+    if bounded:
+        out_path = os.path.splitext(out_path)[0] + (".blocks-v1.wav" if hf_shelf else ".blocks-v1-flat.wav")
     sidecar = out_path + ".json"
     sig = _signature(src_path, target_fs, target_lufs)
     if os.path.exists(out_path) and os.path.exists(sidecar):
@@ -141,6 +145,25 @@ def condition_file(
                 return out_path
         except Exception:
             pass
+
+    if bounded:
+        from app.conditioning_blocks import render
+
+        folder = os.path.dirname(out_path) or "."
+        os.makedirs(folder, exist_ok=True)
+        with TemporaryDirectory(prefix=".prepare-", dir=folder) as temp:
+            wav = os.path.join(temp, "conditioned.wav")
+            metadata = os.path.join(temp, "conditioned.json")
+            render(src_path, wav, target_fs, target_lufs, hf_shelf)
+            if _signature(src_path, target_fs, target_lufs) != sig:
+                raise ValueError("Source audio changed while conditioning")
+            with open(metadata, "w") as f:
+                json.dump({"signature": sig, "source": os.path.basename(src_path), "fs": target_fs}, f)
+            # Both paths are on the same filesystem. Only finished WAVs
+            # become visible; an interrupted temp render leaves no cache hit.
+            os.replace(wav, out_path)
+            os.replace(metadata, sidecar)
+        return out_path
 
     data, sr = sf.read(src_path, dtype="float32", always_2d=True)
     data = _resample(data, sr, target_fs)

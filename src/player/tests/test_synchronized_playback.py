@@ -76,9 +76,20 @@ class SynchronizedPlaybackTests(unittest.TestCase):
         player.schedule_calibration([0], [1010])
         audio = self.render(player, 1010.0, 3120)
         peak = float(np.max(np.abs(audio)))
-        self.assertGreater(peak, 0.27)
-        self.assertLessEqual(peak, 0.28)
+        self.assertGreater(peak, 0.48)
+        self.assertLessEqual(peak, 0.50)
         self.assertFalse(np.any(self.render(player, 1010.07)))
+
+    def test_calibration_auto_mutes_mix_even_on_the_receiver_without_chirps(self):
+        silent, target = self.player(), self.player()
+        for player in (silent, target):
+            self.install(player, timeline(fade=0))
+            self.assertGreater(float(np.max(self.render(player, 1010))), 0.4)
+            player.quiet_for_calibration(1010.1, 1010.9)
+        target.schedule_calibration([0], [1010.4])
+        self.assertFalse(np.any(self.render(silent, 1010.4, 3120)))
+        self.assertGreater(float(np.max(np.abs(self.render(target, 1010.4, 3120)))), 0.48)
+        self.assertGreater(float(np.max(self.render(silent, 1010.95))), 0.4)
 
     def test_different_start_times_output_latencies_and_device_clock_origins_align(self):
         signal = np.sin(np.arange(48000) * 2 * np.pi * 71 / 48000).astype(np.float32)[:, None] * 0.1

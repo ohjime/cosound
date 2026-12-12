@@ -207,6 +207,7 @@ class PlayerConsumer(AsyncJsonWebsocketConsumer):
         if await self._authorized():
             await self.send_json({
                 "type": "player.calibration", "schema_version": 1, "slots": event["slots"],
+                "quiet": event.get("quiet"),
             })
 
     async def player_test_output(self, event):

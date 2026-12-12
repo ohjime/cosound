@@ -219,6 +219,50 @@ class SpatialRoomTests(TestCase):
         self.client.force_login(viewer)
         self.assertEqual(self.client.get(url).status_code, 403)
 
+    def test_walk_calibration_chirps_one_receiver_five_times_and_corrects_drift(self):
+        from django.core.cache import cache
+        from core.speaker_calibration import PULSES_MS
+        url = reverse("admin:core_player_calibration", args=[self.player.pk])
+        others = [str(uuid4()), str(uuid4())]
+        self.register([0])
+        for instance in others:
+            self.register([0], instance=instance)
+        ids = [self.instance, *others]
+        def command(action, **kwargs):
+            response = self.client.post(url, {"action": action, **kwargs}, content_type="application/json")
+            self.assertEqual(response.status_code, 200, response.content)
+            return response.json()
+        session = command("walk_start", outputs=[i + ":0" for i in ids])["session"]
+        measurements = []
+        delays = [0, 23, -12, 0]
+        with patch("core.speaker_calibration.publish_calibration", return_value=True) as publish:
+            for idx, (delay, instant) in enumerate(zip(delays, [100.0, 110.0, 120.0, 130.0], strict=True)):
+                cache.delete(f"room-speaker-calibration:{self.player.pk}")
+                with patch("core.speaker_calibration.time", wraps=__import__("time")) as clock:
+                    clock.time.return_value = instant
+                    step = command("walk_play", session=session, index=idx)
+                slots, quiet = publish.call_args.args[1], publish.call_args.kwargs["quiet"]
+                self.assertEqual(len(slots), 1)
+                self.assertEqual(slots[0]["instance_id"], ids[idx % 3])
+                self.assertEqual(len(slots[0]["times"]), 5)
+                self.assertLess(quiet[0], slots[0]["times"][0])
+                self.assertGreater(quiet[1], slots[0]["times"][-1])
+                measurements.append({
+                    "ticket": step["ticket"],
+                    "arrivals": [2000 + 10000 * idx + delay + idx + gap for gap in PULSES_MS],
+                })
+        invalid = [{"ticket": m["ticket"], "arrivals": m["arrivals"][:]} for m in measurements]
+        invalid[1]["arrivals"][-1] += 24
+        bad = self.client.post(url, {"action": "walk_finish", "session": session, "measurements": invalid},
+                               content_type="application/json")
+        self.assertEqual(bad.status_code, 400)
+        report = command("walk_finish", session=session, measurements=measurements)
+        self.assertEqual(report["delays_ms"], [23, 0, 35])
+        self.assertEqual(self.state()["runtime"]["output_delays_ms"], {})
+        with self.captureOnCommitCallbacks(execute=False):
+            command("walk_save", ticket=report["ticket"])
+        self.assertEqual(self.state()["runtime"]["output_delays_ms"], {ids[0]: 23, ids[1]: 0, ids[2]: 35})
+
     def test_speaker_test_sounds_only_an_online_output_of_this_player(self):
         url = reverse("admin:core_player_room_test", args=[self.player.pk])
         self.register([0, 1])

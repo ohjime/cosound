@@ -32,3 +32,22 @@ test("rejects unstable delay and missing chirps", () => {
     assert.throws(() => estimate(...fixture([23, 45, 23, 45])), /consistent/);
     assert.throws(() => estimate(...fixture([23, 23, 23, 23], 4)), /heard/);
 });
+
+test("extracts five chirps in one stop of a longer phone recording", () => {
+    const {walkArrivals} = require("../../src/server/src/core/static/core/js/speaker_calibration.js");
+    const gaps = [0, 480, 1100, 1600, 2300];
+    const samples = new Float32Array(24 * RATE);
+    for (const gap of gaps) {
+        const from = (12240 + gap) * RATE / 1000;
+        const n = Math.round(.065 * RATE);
+        for (let i = 0; i < n; i++) {
+            const t = i / RATE;
+            samples[from + i] = .5 * Math.sin(2 * Math.PI * (800 * t + 800 / .065 * t * t))
+                * (.5 - .5 * Math.cos(2 * Math.PI * i / (n - 1)));
+        }
+    }
+    const arrivals = walkArrivals(samples, 9500, gaps);
+    for (const [i, gap] of gaps.entries()) assert.ok(Math.abs(arrivals[i] - (12240 + gap)) < 1);
+    samples.fill(0, 14540 * RATE / 1000);
+    assert.throws(() => walkArrivals(samples, 9500, gaps), /heard/);
+});

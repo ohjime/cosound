@@ -120,7 +120,7 @@ async def _clock_messages(websocket, clock: ServerClock, refresh):
 
 async def _receive_changes(websocket, refresh: Callable[[], None], status,
                            on_vote=None, seen_votes=None, clock=None,
-                           on_test_output=None, on_mix=None, on_calibration=None) -> None:
+                           on_test_output=None, on_mix=None, on_calibration=None, on_calibration_quiet=None) -> None:
     if seen_votes is None:
         seen_votes = deque(maxlen=512)
     # A successful handshake isn't sufficient: the server must have joined the
@@ -157,6 +157,10 @@ async def _receive_changes(websocket, refresh: Callable[[], None], status,
         elif event.get("type") in ("player.changed", "player.ready"):
             refresh()
         elif event.get("type") == "player.calibration" and on_calibration is not None and clock_enabled:
+            quiet = event.get("quiet")
+            if (on_calibration_quiet is not None and isinstance(quiet, list) and len(quiet) == 2
+                    and all(finite_number(t) for t in quiet)):
+                on_calibration_quiet(*quiet)
             slots = event.get("slots")
             if isinstance(slots, list) and len(slots) <= 2:
                 for slot in slots:
@@ -201,6 +205,7 @@ async def watch_player_changes(
     on_test_output: Callable[[str, list[int]], None] | None = None,
     on_mix: Callable[[dict], None] | None = None,
     on_calibration: Callable[[str, list[int], list[float]], None] | None = None,
+    on_calibration_quiet: Callable[[float, float], None] | None = None,
 ) -> None:
     """Listen until cancelled, reconnecting with bounded, jittered backoff.
 
@@ -239,6 +244,7 @@ async def watch_player_changes(
                 await _receive_changes(
                     websocket, refresh, status, on_vote, seen_votes, clock,
                     on_test_output=on_test_output, on_mix=on_mix, on_calibration=on_calibration,
+                    on_calibration_quiet=on_calibration_quiet,
                 )
         except asyncio.CancelledError:
             raise

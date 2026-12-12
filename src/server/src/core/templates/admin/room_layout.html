@@ -84,11 +84,12 @@
         <details>
             <summary>Calibrate speaker timing</summary>
             <div data-calibration-url="{% url 'admin:core_player_calibration' original.pk %}">
-                <p>Keep receivers awake. Place the phone evenly between these speakers, quiet the room, and record the test chirps. The recording stays in this browser.</p>
-                <label>Speaker A <select aria-label="Speaker A"></select></label>
-                <label>Speaker B <select aria-label="Speaker B"></select></label>
-                <button type="button" data-calibration-start disabled>Measure</button>
-                <button type="button" data-calibration-apply hidden>Apply delay</button>
+                <p>Walk up to each speaker with your phone. Hold the mic about 30 cm away each time. The room quiets automatically during each five-chirp test. Keep this page open; audio stays on your phone.</p>
+                <fieldset data-calibration-speakers><legend>Speakers to calibrate</legend></fieldset>
+                <button type="button" data-calibration-start disabled>Start walk-up calibration</button>
+                <button type="button" data-calibration-step hidden>Test this speaker</button>
+                <button type="button" data-calibration-cancel hidden>Cancel</button>
+                <button type="button" data-calibration-apply hidden>Apply delays</button>
                 <p data-calibration-status role="status"></p>
             </div>
         </details>

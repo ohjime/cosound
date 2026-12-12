@@ -27,6 +27,8 @@ def room_calibration(request, player):
         if not isinstance(data, dict):
             raise ValueError
         action = data.get("action")
+        if action in ("walk_start", "walk_play", "walk_finish", "walk_save"):
+            return walk_calibration(data, player, request.user, {s["id"] for s in online})
         if action == "play":
             ids = data.get("outputs")
             available = {s["id"] for s in online}
@@ -81,3 +83,121 @@ def room_calibration(request, player):
     except (ValueError, TypeError, OverflowError, signing.BadSignature):
         pass
     return JsonResponse({"error": "Invalid calibration request or result. Try again."}, status=400)
+
+
+WALK_SALT = SALT + ".walk"
+WALK_TTL = 240
+PULSES_MS = (0, 480, 1100, 1600, 2300)
+
+
+def walk_calibration(data, player, user, available):
+    """Use one phone sample clock, with a repeat of the first speaker to measure drift."""
+    action = data["action"]
+    uid = str(user.pk)
+    if action == "walk_start":
+        ids = data.get("outputs")
+        if not isinstance(ids, list) or not 2 <= len(ids) <= 12 or any(
+            type(i) is not str or i not in available for i in ids
+        ):
+            raise ValueError
+        endpoints = [online_channels(player.pk, output) for output in ids]
+        if not all(endpoints):
+            raise ValueError
+        instances = [str(endpoint[0]) for endpoint in endpoints]
+        if len(set(instances)) != len(instances):
+            return JsonResponse({"error": "Group channels of the same device and choose one speaker per receiver."}, status=400)
+        old = [float(player.output_delays_ms.get(i, 0)) for i in instances]
+        session = signing.dumps([player.pk, uid, ids, instances, old, time.time()], salt=WALK_SALT)
+        return JsonResponse({"session": session})
+
+    if action == "walk_save":
+        pid, uid, instances, old, delays = apply_ticket(data, player, uid)
+        return save_walk(pid, instances, old, delays)
+
+    session = data.get("session", "")
+    pid, owner, ids, instances, old, begun = signing.loads(session, salt=WALK_SALT, max_age=WALK_TTL)
+    if pid != player.pk or owner != uid:
+        raise ValueError
+    sequence = ids + ids[:1]
+    if action == "walk_play":
+        index = data.get("index")
+        if type(index) is not int or not 0 <= index < len(sequence):
+            raise ValueError
+        output = sequence[index]
+        endpoint = online_channels(pid, output)
+        if output not in available or not endpoint or str(endpoint[0]) != instances[index % len(ids)]:
+            return JsonResponse({"error": "This speaker is no longer online. Reconnect it and restart calibration."}, status=409)
+        if not cache.add(f"room-speaker-calibration:{pid}", 1, timeout=7):
+            return JsonResponse({"error": "A chirp test is already running. Retry shortly."}, status=429)
+        start = time.time() + 2
+        if not publish_calibration(pid, [{
+            "instance_id": str(endpoint[0]), "channels": endpoint[1],
+            "times": [start + ms / 1000 for ms in PULSES_MS],
+        }], quiet=[start - .3, start + 3.1]):
+            return JsonResponse({"error": "The receivers did not accept the test."}, status=503)
+        ticket = signing.dumps([pid, uid, begun, index, round(start * 1000, 3)], salt=WALK_SALT + ".pulse")
+        return JsonResponse({"ticket": ticket, "gaps_ms": PULSES_MS, "wait_ms": 7100})
+
+    if action == "walk_finish":
+        measurements = data.get("measurements")
+        if not isinstance(measurements, list) or len(measurements) != len(sequence):
+            raise ValueError
+        centres, starts, spreads = [], [], []
+        for index, sample in enumerate(measurements):
+            if not isinstance(sample, dict):
+                raise ValueError
+            record = signing.loads(sample.get("ticket", ""), salt=WALK_SALT + ".pulse", max_age=WALK_TTL)
+            sid, who, stamp, step, scheduled = record
+            arrivals = sample.get("arrivals")
+            if (sid, who, stamp, step) != (pid, uid, begun, index) or not isinstance(arrivals, list) or (
+                len(arrivals) != len(PULSES_MS) or any(
+                    type(t) not in (int, float) or not math.isfinite(t) or not 0 <= t <= WALK_TTL * 1000
+                    for t in arrivals
+                )
+            ):
+                raise ValueError
+            if starts and scheduled - starts[-1] < 4000:
+                raise ValueError
+            residuals = sorted(observed - scheduled - gap for observed, gap in zip(arrivals, PULSES_MS, strict=True))
+            # Five observations must agree; use the central three to resist one noisy detection.
+            spread = residuals[-1] - residuals[0]
+            if spread > 10:
+                return JsonResponse({"error": f"Chirps at stop {index + 1} varied by {spread:.1f} ms. Repeat the walk."}, status=400)
+            starts.append(scheduled)
+            centres.append(sum(residuals[1:-1]) / 3)
+            spreads.append(round(spread, 1))
+        duration = starts[-1] - starts[0]
+        drift = centres[-1] - centres[0]
+        if abs(drift) > min(45, 6 + duration * .00025):
+            return JsonResponse({"error": "The repeat at the first speaker did not agree. Keep the phone close and retry."}, status=400)
+        raw = [
+            measured - centres[0] - drift * (scheduled - starts[0]) / duration - previous
+            for measured, scheduled, previous in zip(centres[:-1], starts[:-1], old, strict=True)
+        ]
+        delays = [round(max(raw) - r, 2) for r in raw]
+        if max(delays) > MAX_DELAY_MS:
+            raise ValueError
+        ticket = signing.dumps([pid, uid, instances, old, delays], salt=WALK_SALT + ".save")
+        return JsonResponse({"ticket": ticket, "delays_ms": delays, "spreads_ms": spreads})
+
+    raise ValueError
+
+
+def apply_ticket(data, player, uid):
+    sid, who, instances, old, delays = signing.loads(data.get("ticket", ""), salt=WALK_SALT + ".save", max_age=180)
+    if sid != player.pk or who != uid:
+        raise ValueError
+    return sid, uid, instances, old, delays
+
+
+def save_walk(pid, instances, old, delays):
+    with transaction.atomic():
+        locked = Player.objects.select_for_update().get(pk=pid)
+        current = dict(locked.output_delays_ms)
+        if [float(current.get(i, 0)) for i in instances] != old:
+            return JsonResponse({"error": "Another calibration changed these delays. Start again."}, status=409)
+        current.update(zip(instances, delays, strict=True))
+        locked.output_delays_ms = current
+        locked.save(update_fields=["output_delays_ms"])
+        notify_players_changed([pid])
+    return JsonResponse({"delays_ms": delays})

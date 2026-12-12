@@ -2,7 +2,7 @@
     const RATE = 8000;
     const LENGTH = Math.round(0.065 * RATE);
 
-    function estimate(recording, plan) {
+    function findArrivals(recording, plan) {
         const tone = Float64Array.from({length: LENGTH}, (_, i) => {
             const t = i / RATE;
             return Math.sin(2 * Math.PI * (800 * t + 800 / 0.065 * t * t))
@@ -56,6 +56,11 @@
             }
             return position * 1000 / RATE;
         });
+        return arrivals;
+    }
+
+    function estimate(recording, plan) {
+        const arrivals = findArrivals(recording, plan);
         const offsets = [];
         for (let i = 0; i < plan.length; i += 2) {
             const pairDelta = arrivals[i + 1] - arrivals[i] - (plan[i + 1].when_ms - plan[i].when_ms);
@@ -70,18 +75,29 @@
         return {delta, spread};
     }
 
-    if (typeof module !== "undefined") module.exports = {estimate, RATE};
+    function walkArrivals(samples, windowMs, gaps) {
+        const first = Math.max(0, Math.floor(windowMs * RATE / 1000));
+        const last = Math.min(samples.length, first + 7 * RATE);
+        const plan = gaps.map(when_ms => ({when_ms}));
+        return findArrivals(samples.subarray(first, last), plan).map(ms => ms + first * 1000 / RATE);
+    }
+
+    if (typeof module !== "undefined") module.exports = {estimate, walkArrivals, RATE};
     if (typeof document === "undefined") return;
     const panel = document.querySelector("[data-calibration-url]");
     if (!panel) return;
     const start = panel.querySelector("[data-calibration-start]");
+    const stepButton = panel.querySelector("[data-calibration-step]");
+    const cancel = panel.querySelector("[data-calibration-cancel]");
     const apply = panel.querySelector("[data-calibration-apply]");
     const status = panel.querySelector("[data-calibration-status]");
-    const selects = Array.from(panel.querySelectorAll("select"));
+    const choices = panel.querySelector("[data-calibration-speakers]");
     const token = panel.closest("[data-room-layout]").querySelector("[name=csrfmiddlewaretoken]").value;
     const url = panel.dataset.calibrationUrl;
+    let walk = null;
     let result = null;
-    const post = async (data) => {
+
+    async function post(data) {
         const response = await fetch(url, {
             method: "POST", credentials: "same-origin", signal: AbortSignal.timeout(8000),
             headers: {"Content-Type": "application/json", "X-CSRFToken": token},
@@ -90,103 +106,178 @@
         const payload = await response.json();
         if (!response.ok) throw Error(payload.error || "Calibration request failed.");
         return payload;
-    };
+    }
+
     async function loadSpeakers() {
         const response = await fetch(url, {credentials: "same-origin"});
         if (!response.ok) throw Error("Could not load the room’s speakers.");
         const {speakers} = await response.json();
-        for (const [i, select] of selects.entries()) {
-            const old = select.value;
-            select.replaceChildren(...speakers.map(s => new Option(s.name, s.id)));
-            if (speakers.some(s => s.id === old)) select.value = old;
-            else select.selectedIndex = Math.min(i, speakers.length - 1);
-        }
+        const seen = new Set();
+        choices.replaceChildren(...speakers.map(s => {
+            const label = document.createElement("label");
+            const box = document.createElement("input");
+            box.type = "checkbox";
+            box.value = s.id;
+            const receiver = s.id.split(":")[0];
+            box.checked = !seen.has(receiver);
+            seen.add(receiver);
+            box.dataset.name = s.name;
+            label.append(box, " " + s.name);
+            return label;
+        }));
         start.disabled = speakers.length < 2;
-        if (start.disabled) status.textContent = "At least two online speaker outputs are needed.";
+        if (start.disabled) status.textContent = "At least two online speakers are needed.";
     }
+
+    function cleanup(w) {
+        if (!w) return;
+        clearTimeout(w.timeout);
+        if (w.recorder?.state === "recording") w.recorder.stop();
+        w.stream?.getTracks().forEach(track => track.stop());
+        w.context?.close().catch(() => {});
+        if (walk !== w) return;
+        walk = null;
+        choices.disabled = false;
+        start.disabled = false;
+        cancel.hidden = true;
+        stepButton.hidden = true;
+    }
+
+    function showNext(w) {
+        const index = w.steps.length;
+        const next = w.sequence[index];
+        const count = w.sequence.length - 1;
+        status.textContent = index === count
+            ? `Return to ${next.name}. Hold your phone the same distance as before, then check it again.`
+            : `Speaker ${index + 1} of ${count}: stand about 30 cm from ${next.name}, then tap Test this speaker.`;
+        stepButton.hidden = false;
+        stepButton.disabled = false;
+    }
+
     panel.closest("details").addEventListener("toggle", () => {
-        if (panel.closest("details").open && !start.dataset.busy) {
+        if (panel.closest("details").open && !walk) {
             loadSpeakers().catch(e => { status.textContent = e.message; });
         }
     });
-    for (const select of selects) select.addEventListener("change", () => { result = null; apply.hidden = true; });
+
+    cancel.addEventListener("click", () => {
+        cleanup(walk);
+        status.textContent = "Calibration canceled. The soundscape resumes automatically.";
+    });
+
+    document.addEventListener("visibilitychange", () => {
+        if (document.hidden && walk) {
+            cleanup(walk);
+            status.textContent = "Recording stopped when you left the page. Start the walk again.";
+        }
+    });
+
     start.addEventListener("click", async () => {
-        if (selects[0].value === selects[1].value) {
-            status.textContent = "Choose two different receivers.";
+        const selected = Array.from(choices.querySelectorAll("input:checked"))
+            .map(box => ({id: box.value, name: box.dataset.name}));
+        if (selected.length < 2) {
+            status.textContent = "Choose at least two speakers on different receivers.";
             return;
         }
-        start.disabled = true;
-        start.dataset.busy = "1";
+        if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder || !window.AudioContext) {
+            status.textContent = "Open this secure admin page in a browser with microphone access.";
+            return;
+        }
         result = null;
         apply.hidden = true;
-        selects.forEach(s => { s.disabled = true; });
-        let stream, context, recorder, recordingLimit;
+        const w = {sequence: [...selected, selected[0]], steps: []};
+        walk = w;
+        start.disabled = true;
+        choices.disabled = true;
         try {
-            if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder || !window.AudioContext) {
-                throw Error("This browser cannot record on this page. Open the secure room admin in a current browser.");
-            }
-            context = new AudioContext();
-            await context.resume();
-            stream = await navigator.mediaDevices.getUserMedia({audio: {
+            w.context = new AudioContext();
+            await w.context.resume();
+            w.stream = await navigator.mediaDevices.getUserMedia({audio: {
                 echoCancellation: false, autoGainControl: false, noiseSuppression: false,
             }});
+            if (walk !== w) { cleanup(w); return; }
+            const {session} = await post({action: "walk_start", outputs: selected.map(s => s.id)});
+            if (walk !== w) { cleanup(w); return; }
+            w.session = session;
+            w.recorder = new MediaRecorder(w.stream);
             const chunks = [];
-            recorder = new MediaRecorder(stream);
-            const recording = new Promise((resolve, reject) => {
-                recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-                recorder.onstop = () => resolve(new Blob(chunks, {type: recorder.mimeType}));
-                recorder.onerror = reject;
+            w.recording = new Promise((resolve, reject) => {
+                w.recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+                w.recorder.onstop = () => resolve(new Blob(chunks, {type: w.recorder.mimeType}));
+                w.recorder.onerror = () => reject(Error("The microphone recording was interrupted."));
             });
-            // Attach a handler immediately, including while the request is in flight.
-            recording.catch(() => {});
-            recorder.start();
-            recordingLimit = setTimeout(() => {
-                if (recorder.state === "recording") recorder.stop();
-                stream.getTracks().forEach(t => t.stop());
-            }, 16000);
-            status.textContent = "Listening for the test chirps…";
-            const response = await post({action: "play", outputs: selects.map(s => s.value)});
-            await new Promise(resolve => setTimeout(resolve, response.duration_ms));
-            if (recorder.state === "recording") recorder.stop();
-            const clip = await recording;
-            stream.getTracks().forEach(t => t.stop());
-            const decoded = await context.decodeAudioData(await clip.arrayBuffer());
+            w.recording.catch(() => {});
+            w.recorder.onstart = () => {
+                if (walk !== w) return;
+                w.zero = performance.now();
+                cancel.hidden = false;
+                showNext(w);
+            };
+            w.recorder.start();
+            w.timeout = setTimeout(() => {
+                if (walk !== w) return;
+                cleanup(w);
+                status.textContent = "The four-minute microphone limit was reached. Start again.";
+            }, 230000);
+        } catch (e) {
+            if (walk === w) status.textContent = e.message;
+            cleanup(w);
+        }
+    });
+
+    stepButton.addEventListener("click", async () => {
+        const w = walk;
+        if (!w || stepButton.disabled) return;
+        const index = w.steps.length;
+        const windowMs = Math.max(0, performance.now() - w.zero - 700);
+        stepButton.disabled = true;
+        status.textContent = `Testing ${w.sequence[index].name}: stay still for five chirps…`;
+        try {
+            const scheduled = await post({action: "walk_play", session: w.session, index});
+            await new Promise(resolve => setTimeout(resolve, scheduled.wait_ms));
+            if (walk !== w) return;
+            w.steps.push({...scheduled, windowMs});
+            if (w.steps.length < w.sequence.length) { showNext(w); return; }
+            stepButton.hidden = true;
+            status.textContent = "Checking the chirps and calculating speaker delays…";
+            w.recorder.stop();
+            const clip = await w.recording;
+            w.stream.getTracks().forEach(track => track.stop());
+            const decoded = await w.context.decodeAudioData(await clip.arrayBuffer());
             const raw = decoded.getChannelData(0);
-            const step = decoded.sampleRate / RATE;
-            const samples = Float32Array.from({length: Math.floor(raw.length / step)}, (_, i) => {
-                const at = i * step;
+            const stride = decoded.sampleRate / RATE;
+            const samples = Float32Array.from({length: Math.floor(raw.length / stride)}, (_, i) => {
+                const at = i * stride;
                 const lo = Math.floor(at);
                 return raw[lo] * (1 - (at - lo)) + (raw[lo + 1] || 0) * (at - lo);
             });
-            const {delta, spread} = estimate(samples, response.plan);
-            result = {ticket: response.ticket, relative_ms: delta};
-            const earlier = selects[delta >= 0 ? 0 : 1].selectedOptions[0].text;
-            status.textContent = Math.abs(delta) <= 2
-                ? "Residual measured offset is within 2 ms."
-                : `${earlier} led by ${Math.abs(delta).toFixed(1)} ms (spread ${spread.toFixed(1)} ms across chirp pairs).`;
-            apply.hidden = Math.abs(delta) <= 2;
+            const measurements = w.steps.map(({ticket, windowMs, gaps_ms}) => ({
+                ticket, arrivals: walkArrivals(samples, windowMs, gaps_ms),
+            }));
+            if (walk !== w) return;
+            const report = await post({action: "walk_finish", session: w.session, measurements});
+            if (walk !== w) return;
+            result = report.ticket;
+            const names = w.sequence.slice(0, -1).map((speaker, i) => `${speaker.name}: ${report.delays_ms[i]} ms`);
+            status.textContent = `Suggested delays: ${names.join(" · ")}. Largest variation across the five chirps: ${Math.max(...report.spreads_ms)} ms.`;
+            apply.hidden = false;
+            cleanup(w);
         } catch (e) {
-            status.textContent = e.message || "Could not complete calibration.";
-        } finally {
-            clearTimeout(recordingLimit);
-            if (recorder?.state === "recording") recorder.stop();
-            stream?.getTracks().forEach(t => t.stop());
-            context?.close().catch(() => {});
-            start.disabled = false;
-            finishCapture();
+            if (walk !== w) return;
+            status.textContent = e.message;
+            if (w.recorder.state === "recording" && w.steps.length === index) {
+                stepButton.disabled = false;
+            } else cleanup(w);
         }
     });
-    function finishCapture() {
-        delete start.dataset.busy;
-        selects.forEach(s => { s.disabled = false; });
-    }
+
     apply.addEventListener("click", async () => {
         if (!result) return;
         start.disabled = true;
         apply.disabled = true;
         try {
-            const saved = await post({action: "save", ...result});
-            status.textContent = `Saved delays: ${saved.delays_ms.join(" ms / ")} ms. Measure again to verify.`;
+            await post({action: "walk_save", ticket: result});
+            status.textContent = "Speaker delays saved. Walk the room again to verify.";
             result = null;
             apply.hidden = true;
         } catch (e) {

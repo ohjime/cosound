@@ -203,6 +203,7 @@ class ReceiverCore:
             on_vote=self.player.play_vote_chime,
             on_test_output=self._test_output,
             on_calibration=self._calibrate_output,
+            on_calibration_quiet=getattr(self.player, "quiet_for_calibration", None),
             on_mix=self.refresh_cosound,
             **timing,
         )

@@ -40,8 +40,8 @@ LOCAL_ENTRY_FADE_SECONDS = 15.0
 # Longer than any normal buffer interval, short enough that a real outage is
 # caught on the first buffer back.
 RESUME_GAP_SECONDS = 1.0
-# About 11 dB above the original chirp, while still below full scale.
-CALIBRATION_CHIRP_PEAK = 0.28
+# 16 dB above the original chirp, still with 6 dB of digital headroom.
+CALIBRATION_CHIRP_PEAK = 0.50
 
 
 def _levels_of(buffers, sample_rate):
@@ -213,6 +213,12 @@ class SoundDevicePlayer(CommunalPlayer):
     def set_output_delay(self, milliseconds):
         if type(milliseconds) in (float, int) and 0 <= milliseconds <= 150:
             self._calibration_delay_s = milliseconds / 1000.0
+
+    def quiet_for_calibration(self, start, end):
+        """Duck only the program audio for a bounded server-clock window."""
+        now = self.clock.server_time()
+        if now is not None and now - 1 <= start < end <= now + 20 and end - start <= 8:
+            self._calibration_quiet = (start, end)
 
     def schedule_calibration(self, channels, times):
         """Generate matched chirps off the audio thread."""
@@ -790,6 +796,14 @@ class SoundDevicePlayer(CommunalPlayer):
                     OUTPUT_TEST_PEAK_CEILING / test_peak,
                 ) / np.sqrt(len(channels))
                 mix[:len(samples), channels] += samples[:, np.newaxis] * test_gain
+        quiet = getattr(self, "_calibration_quiet", None)
+        if quiet and server_time is not None:
+            # Fade on the shared clock without stopping the receiver or its timeline.
+            clock = server_time + getattr(self, "_calibration_delay_s", 0.0)
+            if clock < quiet[1] and clock + frames / self.fs > quiet[0]:
+                sample_time = clock + np.arange(frames) / self.fs
+                silence = np.clip(np.minimum(sample_time - quiet[0], quiet[1] - sample_time) / 0.04, 0, 1)
+                mix *= (1 - silence)[:, np.newaxis]
         for start, end, channels, tone in calibration:
             mix[start:end, channels] += tone[:, np.newaxis] / np.sqrt(len(channels))
         mix *= output_gain

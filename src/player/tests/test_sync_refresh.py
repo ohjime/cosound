@@ -4,7 +4,7 @@ from copy import deepcopy
 import unittest
 from unittest.mock import Mock, patch
 
-from app import tui
+from app import receiver, tui
 from app.playback import PlaybackPlan
 from app.sync import ServerClock
 
@@ -66,14 +66,14 @@ class SyncRefreshTests(unittest.TestCase):
             self.initial["playback_sync"], self.initial["layers"]
         )
         self.app._cosound_signature = self.app._signature_of(self.initial)
-        self.get_info = self.patch(tui, "get_player_info")
-        self.get_manifest = self.patch(tui, "get_latest_manifest", return_value={})
+        self.get_info = self.patch(receiver, "get_player_info")
+        self.get_manifest = self.patch(receiver, "get_latest_manifest", return_value={})
         self.get_sound = self.patch(
-            tui, "get_sound",
+            receiver, "get_sound",
             side_effect=lambda sound_id, _url: f"/downloaded/{sound_id}",
         )
         self.condition = self.patch(
-            tui, "condition_manifest",
+            receiver, "condition_manifest",
             side_effect=lambda files, _directory, _rate, **_options: {
                 sound_id: f"/conditioned/{sound_id}.wav" for sound_id in files
             },
@@ -152,7 +152,7 @@ class SyncRefreshTests(unittest.TestCase):
 
         self.get_sound.assert_called_once_with("2", "https://sounds.example/2")
         self.condition.assert_called_once_with(
-            {"2": "/downloaded/2"}, tui.CONDITIONED_DIR, 48_000, strict=True
+            {"2": "/downloaded/2"}, receiver.CONDITIONED_DIR, 48_000, strict=True
         )
         manifest, plan = self.player.scheduled[0]
         self.assertEqual(manifest["2"], "/conditioned/2.wav")
@@ -246,7 +246,7 @@ class SyncRefreshTests(unittest.TestCase):
         self.refresh(info)
 
         self.condition.assert_called_once_with(
-            {"99": "/downloaded/99"}, tui.CONDITIONED_DIR, 48_000, strict=True
+            {"99": "/downloaded/99"}, receiver.CONDITIONED_DIR, 48_000, strict=True
         )
         self.assertEqual(self.player.current_plan.revision, "second")
         self.assertEqual(self.player.current_plan.target, {"1": 0.5})

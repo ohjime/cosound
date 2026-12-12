@@ -111,6 +111,12 @@ else
 		&& uv run src/main.py $(if $(token),--token=$(token)) $(if $(master_gain),--master-gain=$(master_gain))
 endif
 
+# --- Raspberry Pi receiver ---
+# Flash a microSD card as a headless receiver. Interactive: run it in your own terminal.
+.PHONY: player-os
+player-os:
+	@python3 -I bin/player_os.py
+
 # --- Docker / production ---
 DC = docker compose -f docker/docker-compose.yml --project-directory . --env-file env/.env
 

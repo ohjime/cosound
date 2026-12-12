@@ -1,0 +1,16 @@
+[Unit]
+Description=CoSound receiver install (first boot; retries until it succeeds)
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=!/var/lib/cosound/setup-done
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /var/lib/cosound-setup/setup.sh
+Restart=on-failure
+RestartSec=30
+TimeoutStartSec=30min
+
+[Install]
+WantedBy=multi-user.target

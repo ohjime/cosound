@@ -61,14 +61,17 @@ def print_header():
     console.print()
 
 
-def get_or_read_api_key():
+def read_saved_api_key() -> str | None:
+    """The key a previous run saved in cosound.json, if any."""
     try:
         with open(CONFIG_PATH, "r") as f:
-            config = json.load(f)
-            return config["API_KEY"]
-    except:
-        api_key = input("Enter Player API Key:")
-        return api_key
+            return json.load(f)["API_KEY"] or None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def get_or_read_api_key():
+    return read_saved_api_key() or input("Enter Player API Key:")
 
 
 def read_current_manifest() -> dict:

@@ -11,7 +11,7 @@ from websockets.exceptions import ConnectionClosedError, InvalidStatus
 from websockets.frames import Close
 from websockets.http11 import Response
 
-from app import client, live, tui
+from app import client, live, receiver, tui
 
 
 READY = json.dumps({"type": "player.ready", "schema_version": 1})
@@ -149,8 +149,8 @@ class SocketTests(unittest.IsolatedAsyncioTestCase):
         async with serve(handler, "127.0.0.1", 0) as server:
             url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/ws/player/"
             with (patch.dict(live.os.environ, {"COSOUND_WS_URL": url}),
-                  patch.object(tui, "get_player_info", return_value={"name": "Hall", "layers": []}) as get,
-                  patch.object(tui, "get_latest_manifest") as manifest):
+                  patch.object(receiver, "get_player_info", return_value={"name": "Hall", "layers": []}) as get,
+                  patch.object(receiver, "get_latest_manifest") as manifest):
                 async with app.run_test():
                     async with asyncio.timeout(3):
                         await connected.wait()
@@ -290,7 +290,7 @@ class PlayerUIUpdateTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(app, "_watch_live_updates"),
             patch.object(app, "_refresh_cosound_worker"),
-            patch.object(tui, "get_player_info", side_effect=[before, after]),
+            patch.object(receiver, "get_player_info", side_effect=[before, after]),
         ):
             async with app.run_test(size=(140, 45)) as pilot:
                 await asyncio.to_thread(app._run_refresh)
@@ -335,7 +335,7 @@ class PlayerUIUpdateTests(unittest.IsolatedAsyncioTestCase):
                 cancelled.set()
 
         with (
-            patch.object(tui, "watch_player_changes", side_effect=listen),
+            patch.object(receiver, "watch_player_changes", side_effect=listen),
             patch.object(app, "_refresh_cosound_worker") as start_refresh,
         ):
             async with app.run_test(size=(140, 45)):

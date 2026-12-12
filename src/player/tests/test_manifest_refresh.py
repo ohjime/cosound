@@ -4,7 +4,7 @@ from unittest.mock import Mock, call, patch
 
 import numpy as np
 
-from app import tui
+from app import receiver, tui
 
 
 class FakePlayer:
@@ -51,11 +51,11 @@ class ManifestRefreshTests(unittest.TestCase):
         player = FakePlayer()
 
         with (
-            patch.object(tui, "get_latest_manifest") as get_manifest,
-            patch.object(tui, "get_sound") as get_sound,
-            patch.object(tui, "condition_manifest") as condition_manifest,
+            patch.object(receiver, "get_latest_manifest") as get_manifest,
+            patch.object(receiver, "get_sound") as get_sound,
+            patch.object(receiver, "condition_manifest") as condition_manifest,
         ):
-            tui._refresh_missing_manifest_entries(
+            receiver._refresh_missing_manifest_entries(
                 "player-key", manifest, layers, player.fs
             )
 
@@ -63,7 +63,7 @@ class ManifestRefreshTests(unittest.TestCase):
         get_sound.assert_not_called()
         condition_manifest.assert_not_called()
 
-        tui._queue_manifest_layers(manifest, layers, player)
+        receiver._queue_manifest_layers(manifest, layers, player)
         self.assertEqual(player.queued, [("/conditioned/1.wav", 0.75)])
         self.assertEqual(player.dequeue_count, 1)
 
@@ -85,15 +85,15 @@ class ManifestRefreshTests(unittest.TestCase):
 
         with (
             patch.object(
-                tui, "get_latest_manifest", return_value=remote_manifest
+                receiver, "get_latest_manifest", return_value=remote_manifest
             ) as get_manifest,
             patch.object(
-                tui,
+                receiver,
                 "get_sound",
                 side_effect=lambda sound_id, _url: f"/downloaded/{sound_id}",
             ) as get_sound,
             patch.object(
-                tui,
+                receiver,
                 "condition_manifest",
                 return_value={
                     "2": "/conditioned/2.wav",
@@ -101,7 +101,7 @@ class ManifestRefreshTests(unittest.TestCase):
                 },
             ) as condition_manifest,
         ):
-            tui._refresh_missing_manifest_entries(
+            receiver._refresh_missing_manifest_entries(
                 "player-key", manifest, layers, player.fs
             )
 
@@ -115,7 +115,7 @@ class ManifestRefreshTests(unittest.TestCase):
         )
         condition_manifest.assert_called_once_with(
             {"2": "/downloaded/2", "3": "/downloaded/3"},
-            tui.CONDITIONED_DIR,
+            receiver.CONDITIONED_DIR,
             48_000,
         )
         self.assertEqual(
@@ -127,7 +127,7 @@ class ManifestRefreshTests(unittest.TestCase):
             },
         )
 
-        tui._queue_manifest_layers(manifest, layers, player)
+        receiver._queue_manifest_layers(manifest, layers, player)
         self.assertEqual(
             player.queued,
             [
@@ -145,13 +145,13 @@ class ManifestRefreshTests(unittest.TestCase):
 
         with (
             patch.object(
-                tui, "get_latest_manifest", side_effect=OSError("offline")
+                receiver, "get_latest_manifest", side_effect=OSError("offline")
             ),
-            patch.object(tui, "get_sound") as get_sound,
-            patch.object(tui, "condition_manifest") as condition_manifest,
+            patch.object(receiver, "get_sound") as get_sound,
+            patch.object(receiver, "condition_manifest") as condition_manifest,
         ):
             with self.assertRaisesRegex(OSError, "offline"):
-                tui._refresh_missing_manifest_entries(
+                receiver._refresh_missing_manifest_entries(
                     "player-key", manifest, layers, 48_000
                 )
 
@@ -165,11 +165,11 @@ class ManifestRefreshTests(unittest.TestCase):
         player = FakePlayer()
 
         with (
-            patch.object(tui, "get_latest_manifest", return_value={"1": "known"}),
-            patch.object(tui, "get_sound") as get_sound,
-            patch.object(tui, "condition_manifest") as condition_manifest,
+            patch.object(receiver, "get_latest_manifest", return_value={"1": "known"}),
+            patch.object(receiver, "get_sound") as get_sound,
+            patch.object(receiver, "condition_manifest") as condition_manifest,
         ):
-            unavailable = tui._refresh_missing_manifest_entries(
+            unavailable = receiver._refresh_missing_manifest_entries(
                 "player-key", manifest, layers, player.fs
             )
 
@@ -207,7 +207,7 @@ class ManifestRefreshTests(unittest.TestCase):
             patch.object(app, "_show_volume"),
             patch.object(app, "set_interval") as repeating,
             patch.object(app, "set_timer") as first,
-            patch.object(tui.random, "uniform", return_value=21) as choose_delay,
+            patch.object(receiver.random, "uniform", return_value=21) as choose_delay,
             patch.object(app, "refresh_cosound") as refresh,
             patch.object(app, "_watch_live_updates"),
         ):
@@ -276,7 +276,7 @@ class ManifestRefreshTests(unittest.TestCase):
 
         with (
             patch.object(app, "set_timer", return_value=new_timer),
-            patch.object(tui.random, "uniform", return_value=12) as choose_delay,
+            patch.object(receiver.random, "uniform", return_value=12) as choose_delay,
         ):
             app._sync_state_refresh_interval(info)
             choose_delay.assert_called_once_with(7.5, 22.5)
@@ -291,7 +291,7 @@ class ManifestRefreshTests(unittest.TestCase):
             patch.object(app, "set_timer", side_effect=[Mock(), Mock()]) as timer,
             patch.object(app, "set_interval") as repeating,
             patch.object(app, "refresh_cosound") as refresh,
-            patch.object(tui.random, "uniform", return_value=5) as choose_delay,
+            patch.object(receiver.random, "uniform", return_value=5) as choose_delay,
         ):
             app._schedule_state_poll(30)
             stale_callback = timer.call_args.args[1]
@@ -314,9 +314,9 @@ class ManifestRefreshTests(unittest.TestCase):
         }
 
         with (
-            patch.object(tui, "get_player_info", return_value=info),
+            patch.object(receiver, "get_player_info", return_value=info),
             patch.object(
-                tui, "get_latest_manifest", side_effect=OSError("offline")
+                receiver, "get_latest_manifest", side_effect=OSError("offline")
             ),
             patch.object(app, "set_timer", return_value=new_timer),
             patch.object(
@@ -342,9 +342,9 @@ class ManifestRefreshTests(unittest.TestCase):
             "chime": {"url": "", "version": "", "volume": 0.4},
         }
         with (
-            patch.object(tui, "get_player_info", return_value=info),
-            patch.object(tui, "get_latest_manifest", side_effect=OSError("offline")),
-            patch.object(tui, "prune_vote_chimes"),
+            patch.object(receiver, "get_player_info", return_value=info),
+            patch.object(receiver, "get_latest_manifest", side_effect=OSError("offline")),
+            patch.object(receiver, "prune_vote_chimes"),
             patch.object(app, "call_from_thread"),
         ):
             with self.assertRaisesRegex(OSError, "offline"):
@@ -397,21 +397,21 @@ class ManifestRefreshTests(unittest.TestCase):
 
         with (
             patch.object(
-                tui,
+                receiver,
                 "get_player_info",
                 side_effect=[old_info, new_info],
             ),
             patch.object(
-                tui,
+                receiver,
                 "get_latest_manifest",
                 return_value={"2": "remote-2", "3": "remote-3"},
             ),
             patch.object(
-                tui,
+                receiver,
                 "get_sound",
                 side_effect=lambda sound_id, _path: f"/downloaded/{sound_id}",
             ),
-            patch.object(tui, "condition_manifest", side_effect=condition),
+            patch.object(receiver, "condition_manifest", side_effect=condition),
             patch.object(app, "call_from_thread", side_effect=apply_immediately),
             patch.object(
                 app, "_apply_state", side_effect=track_applied_state
@@ -486,12 +486,12 @@ class ManifestRefreshTests(unittest.TestCase):
         prepared = np.full(20, 0.05, dtype=np.float32)
 
         with (
-            patch.object(tui, "get_player_info", return_value=info),
+            patch.object(receiver, "get_player_info", return_value=info),
             patch.object(
-                tui, "get_vote_chime", return_value="/vote-chimes/version"
+                receiver, "get_vote_chime", return_value="/vote-chimes/version"
             ) as download,
-            patch.object(tui, "load_vote_chime", return_value=prepared) as decode,
-            patch.object(tui, "prune_vote_chimes") as prune,
+            patch.object(receiver, "load_vote_chime", return_value=prepared) as decode,
+            patch.object(receiver, "prune_vote_chimes") as prune,
             patch.object(app, "call_from_thread") as call_from_thread,
         ):
             app._run_refresh()
@@ -517,9 +517,9 @@ class ManifestRefreshTests(unittest.TestCase):
         app._vote_chime_version = "old-version"
 
         with (
-            patch.object(tui, "get_vote_chime") as download,
-            patch.object(tui, "load_vote_chime") as decode,
-            patch.object(tui, "prune_vote_chimes") as prune,
+            patch.object(receiver, "get_vote_chime") as download,
+            patch.object(receiver, "load_vote_chime") as decode,
+            patch.object(receiver, "prune_vote_chimes") as prune,
         ):
             app._sync_vote_chime({"chime": {"url": "", "version": ""}})
 
@@ -540,8 +540,8 @@ class ManifestRefreshTests(unittest.TestCase):
         }
 
         with (
-            patch.object(tui, "get_vote_chime") as download,
-            patch.object(tui, "load_vote_chime") as decode,
+            patch.object(receiver, "get_vote_chime") as download,
+            patch.object(receiver, "load_vote_chime") as decode,
         ):
             app._sync_vote_chime({"chime": descriptor})
             # The built-in tone takes the same setting, with no file involved.
@@ -601,12 +601,12 @@ class ManifestRefreshTests(unittest.TestCase):
 
         with (
             patch.object(
-                tui, "get_vote_chime", return_value="/vote-chimes/new-version"
+                receiver, "get_vote_chime", return_value="/vote-chimes/new-version"
             ) as download,
             patch.object(
-                tui, "load_vote_chime", side_effect=ValueError("corrupt audio")
+                receiver, "load_vote_chime", side_effect=ValueError("corrupt audio")
             ) as decode,
-            patch.object(tui, "discard_vote_chime") as discard,
+            patch.object(receiver, "discard_vote_chime") as discard,
         ):
             for _ in range(2):
                 with self.assertRaisesRegex(ValueError, "corrupt audio"):
@@ -632,8 +632,8 @@ class ManifestRefreshTests(unittest.TestCase):
         app._vote_chime_version = "last-good-version"
 
         with (
-            patch.object(tui, "get_player_info", return_value=info),
-            patch.object(tui, "get_vote_chime", side_effect=OSError("offline")),
+            patch.object(receiver, "get_player_info", return_value=info),
+            patch.object(receiver, "get_vote_chime", side_effect=OSError("offline")),
             patch.object(app, "call_from_thread") as call_from_thread,
         ):
             app._run_refresh()

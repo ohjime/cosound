@@ -10,8 +10,7 @@ from app.client import (
 )
 from app.devices import detect_output
 from app.conditioning import CONDITION_SAMPLE_RATE, condition_manifest
-from app.tui import CosoundPlayerApp
-from app.utils import get_or_read_api_key
+from app.utils import get_or_read_api_key, read_saved_api_key
 
 ROOT_DIR = os.path.join(os.path.dirname(__file__), "..")
 ASSETS_DIR = os.path.join(ROOT_DIR, "assets")
@@ -66,8 +65,15 @@ def main(
     master_gain: float = 0.7,
     channels: int = 0,
     output_device: str | None = None,
+    headless: bool = False,
 ):
-    api_key = token or os.environ.get("COSOUND_API_KEY") or get_or_read_api_key()
+    api_key = token or os.environ.get("COSOUND_API_KEY")
+    if not api_key and headless:
+        # There is nobody to answer a prompt; fail clearly so the service log says why.
+        api_key = read_saved_api_key()
+        if not api_key:
+            raise SystemExit("No player token: set COSOUND_API_KEY (headless mode cannot prompt).")
+    api_key = api_key or get_or_read_api_key()
 
     # Probe the output; loops are conditioned at a shared rate, then adapted
     # to this device during loading without changing their canonical duration.
@@ -92,10 +98,21 @@ def main(
         presence = None
     else:
         print(f"Room outputs: {presence['name']} ({presence['instance_id']})")
-    app = CosoundPlayerApp(api_key=api_key, manifest=manifest, player=player, presence=presence)
     # A full collection holds the GIL throughout, and it was measured at 28–45 ms,
     # longer than the audio thread can wait. Everything loaded so far lives for
     # the whole run, so move it out of the collector's reach.
+    if headless:
+        # Textual is never imported here: no event loop redraws, no terminal needed.
+        from app.headless import run_headless
+
+        gc.collect()
+        gc.freeze()
+        run_headless(api_key, manifest, player, presence)
+        return
+
+    from app.tui import CosoundPlayerApp
+
+    app = CosoundPlayerApp(api_key=api_key, manifest=manifest, player=player, presence=presence)
     gc.collect()
     gc.freeze()
     app.run()
@@ -122,6 +139,12 @@ if __name__ == "__main__":
         help="Output device index or name substring. Default uses system default output.",
     )
     parser.add_argument(
+        "--headless",
+        action="store_true",
+        default=os.environ.get("COSOUND_HEADLESS", "").strip().lower() in ("1", "true", "yes"),
+        help="Run without the TUI, logging to stdout (for systemd). Also COSOUND_HEADLESS=1.",
+    )
+    parser.add_argument(
         "--list-output-devices",
         action="store_true",
         help="Print output devices and exit.",
@@ -135,4 +158,5 @@ if __name__ == "__main__":
         master_gain=args.master_gain,
         channels=args.channels,
         output_device=args.output_device,
+        headless=args.headless,
     )

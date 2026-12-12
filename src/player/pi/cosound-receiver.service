@@ -1,0 +1,33 @@
+[Unit]
+Description=CoSound receiver (headless player)
+Wants=network-online.target
+After=network-online.target sound.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=cosound-player
+Group=cosound-player
+SupplementaryGroups=audio
+WorkingDirectory=/opt/cosound/player
+EnvironmentFile=/etc/cosound/receiver.env
+# Read by systemd as root, so the token file can stay root-only.
+EnvironmentFile=/etc/cosound/player.env
+Environment=COSOUND_HEADLESS=1
+Environment=PYTHONUNBUFFERED=1
+# Stable speaker identity (installation-id) inside the one writable path.
+Environment=XDG_CONFIG_HOME=/opt/cosound/player/.config
+ExecStart=/opt/cosound/venv/bin/python src/main.py
+Restart=always
+RestartSec=10
+# The player saves its key in cosound.json; keep that and its caches private.
+UMask=0077
+Nice=-5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/cosound/player
+
+[Install]
+WantedBy=multi-user.target

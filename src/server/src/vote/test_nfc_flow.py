@@ -163,10 +163,10 @@ class NFCVoteFlowTests(TestCase):
         self.player.update(playing)
         response = self.client.get(reverse("vote:vote"), self.params())
         html = response.content.decode()
-        self.assertIn('data-vote-active="false"', html)
-        self.assertIn('data-open-vote', html)
-        self.assertIn('x-if="activeVote"', html)
-        self.assertIn('data-vote-prompt-card', html)
+        self.assertIn("data-vote-reactions", html)
+        self.assertIn("data-submit-vote", html)
+        self.assertNotIn("data-vote-prompt-card", html)
+        self.assertEqual(VoteButtonParser(html).core_cards, 1)
 
     def test_player_only_check_in_url_can_open_and_submit_a_vote(self):
         self.client.force_login(self.user)
@@ -177,11 +177,8 @@ class NFCVoteFlowTests(TestCase):
         page = self.client.get(reverse("vote:vote"), params)
         html = page.content.decode()
         self.assertIn('data-vote-choice="1"', html)
-        self.assertIn('data-open-vote', html)
-        self.assertIn('x-if="activeVote"', html)
-        self.assertIn(
-            ':disabled="voted || secondsLeft > 0 || playerSleeping"', html
-        )
+        self.assertIn('data-submit-vote', html)
+        self.assertIn(':disabled="secondsLeft > 0 || playerSleeping"', html)
         response = self.client.post(
             reverse("vote:submit_vote") + "?" + urlencode(params),
             {"pleasant": "1"},
@@ -254,7 +251,7 @@ class NFCVoteFlowTests(TestCase):
         )
 
         trigger = json.loads(response["HX-Trigger"])
-        self.assertIn("vote-success", trigger)
+        self.assertEqual(set(trigger["vote-success"]), {"seconds_left"})
         self.assertNotIn("player-activated", trigger)
         self.assertTrue(response.wsgi_request.user.is_authenticated)
         self.assertTrue(response.wsgi_request.user.email.endswith("@anon.cosound.ca"))
@@ -305,11 +302,11 @@ class NFCVoteFlowTests(TestCase):
         self.assertGreater(json.loads(response["HX-Trigger"])["vote-throttled"]["seconds_left"], 0)
         page = self.client.get(reverse("vote:vote"), self.params())
         self.assertGreater(page.context["throttle_seconds_left"], 0)
-        self.assertEqual(self.page_buttons(page), [])
+        self.assertIn("disabled", self.page_button(page))
         self.assertNotIn("data-vote-prompt-card", page.content.decode())
         self.assertIn("Next vote in", page.content.decode())
         self.assertIn('class="countdown"', page.content.decode())
-        self.assertIn('style="display: none" class="text-sm">Now voting', page.content.decode())
+        self.assertIn("data-vote-cooldown", page.content.decode())
 
     def test_guest_login_allows_the_original_button_post_to_resume_with_rotated_csrf(self):
         client = Client(enforce_csrf_checks=True)
@@ -333,7 +330,9 @@ class NFCVoteFlowTests(TestCase):
         )
         self.assertEqual(login.status_code, 200)
         self.assertTrue(json.loads(login["HX-Trigger"])["auth-success"])
-        self.assertContains(login, 'id="core-header"')
+        self.assertContains(login, 'id="vote-header"')
+        self.assertContains(login, "data-vote-anonymous-icon", count=1)
+        self.assertContains(login, 'stroke="currentColor"')
         self.assertNotEqual(client.cookies["csrftoken"].value, original_csrf)
         resumed = client.post(
             button_url,

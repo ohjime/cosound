@@ -1,0 +1,34 @@
+const {test} = require("node:test");
+const assert = require("node:assert/strict");
+const {estimate, RATE} = require("../../src/server/src/core/static/core/js/speaker_calibration.js");
+
+function fixture(delays, missing = -1) {
+    let cursor = 0;
+    const samples = new Float32Array(8 * RATE);
+    const plan = [];
+    for (const [pair, gap] of [800, 1100, 800, 1100].entries()) {
+        for (const [receiver, ms] of [[pair % 2, cursor], [1 - pair % 2, cursor + gap]]) {
+            plan.push({receiver, when_ms: ms});
+            if (plan.length - 1 === missing) continue;
+            const from = Math.round((900 + ms + (receiver ? delays[pair] : 0)) * RATE / 1000);
+            const n = Math.round(.065 * RATE);
+            for (let i = 0; i < n; i++) {
+                const t = i / RATE;
+                samples[from + i] = .08 * Math.sin(2 * Math.PI * (800 * t + 800 / .065 * t * t))
+                    * (.5 - .5 * Math.cos(2 * Math.PI * i / (n - 1)));
+            }
+        }
+        cursor += gap + 500;
+    }
+    return [samples, plan];
+}
+
+test("recovers a signed delay from both playback orders", () => {
+    assert.ok(Math.abs(estimate(...fixture([23, 23, 23, 23])).delta - 23) < 1);
+    assert.ok(Math.abs(estimate(...fixture([-31, -31, -31, -31])).delta + 31) < 1);
+});
+
+test("rejects unstable delay and missing chirps", () => {
+    assert.throws(() => estimate(...fixture([23, 45, 23, 45])), /consistent/);
+    assert.throws(() => estimate(...fixture([23, 23, 23, 23], 4)), /heard/);
+});

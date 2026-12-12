@@ -3,14 +3,24 @@
 <div
     x-data="{
         loaded: false,
-        {% if bind_src %}get _src() { return {{ bind_src }}; },{% endif %}
+        {% if bind_src %}get _src() { return {{ bind_src }}; },
+        lastSrc: undefined,
+        syncSource(src) {
+            if (src === this.lastSrc) return;
+            this.lastSrc = src;
+            this.loaded = false;
+            this.$nextTick(() => {
+                const img = this.$el.querySelector('img');
+                if (this.lastSrc === src && img?.complete && img.naturalWidth > 0) this.loaded = true;
+            });
+        },{% endif %}
         init() {
             const img = this.$el.querySelector('img');
             if (img?.complete && img.naturalWidth > 0) this.loaded = true;
         },
     }"
     {% if bind_src %}
-    x-effect="void _src; loaded = false; $nextTick(() => { const img = $el.querySelector('img'); if (img?.complete && img.naturalWidth > 0) loaded = true; });"
+    x-effect="syncSource(_src)"
     {% endif %}
     class="relative overflow-hidden {{ class }}">
     <!-- djlint:on -->

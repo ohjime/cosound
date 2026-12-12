@@ -38,7 +38,7 @@ MIN_ALGORITHM_REFRESH_SECONDS = 5
 MIN_PLAYER_STATE_REFRESH_SECONDS = 5
 MAX_ALGORITHM_LAYERS = 5
 PLAYBACK_SYNC_LEAD_SECONDS = 2.0
-PLAYBACK_SYNC_FADE_SECONDS = 8.0
+DEFAULT_MIX_TRANSITION_SECONDS = 8.0
 
 
 def chime_upload_path(instance, filename):
@@ -547,6 +547,14 @@ class Player(DjangoDB.Model):
     )
     playing: Prediction = SchemaField(default=Prediction)
     playback_sync = DjangoDB.JSONField(default=dict, editable=False)
+    output_delays_ms = DjangoDB.JSONField(default=dict, editable=False)
+    mix_transition_seconds = DjangoDB.FloatField(
+        default=DEFAULT_MIX_TRANSITION_SECONDS,
+        db_default=DEFAULT_MIX_TRANSITION_SECONDS,
+        validators=[MinValueValidator(0), MaxValueValidator(60)],
+        verbose_name="mix transition duration (seconds)",
+        help_text="How long this room fades to its next mix. Set 0 for an instant change, or up to 60 seconds.",
+    )
     sleeping = DjangoDB.BooleanField(default=True)
     activated_at = DjangoDB.DateTimeField(blank=True, null=True)
     manager = DjangoDB.ForeignKey(Manager, on_delete=DjangoDB.CASCADE)
@@ -555,7 +563,7 @@ class Player(DjangoDB.Model):
     photo = DjangoDB.ImageField(
         upload_to="photos/", blank=True, null=True, max_length=255
     )
-    bio = DjangoDB.TextField(blank=True, max_length=200)
+    bio = DjangoDB.TextField(blank=True)
     location = DjangoDB.CharField(max_length=255, blank=True)
     state_refresh_interval_seconds = DjangoDB.PositiveIntegerField(
         default=settings.PLAYER_STATE_REFRESH_INTERVAL_SECONDS,
@@ -579,6 +587,10 @@ class Player(DjangoDB.Model):
             DjangoDB.CheckConstraint(
                 condition=DjangoDB.Q(state_refresh_interval_seconds__gte=5),
                 name="player_state_refresh_at_least_5",
+            ),
+            DjangoDB.CheckConstraint(
+                condition=DjangoDB.Q(mix_transition_seconds__gte=0, mix_transition_seconds__lte=60),
+                name="player_mix_transition_0_to_60",
             ),
         ]
 
@@ -605,7 +617,7 @@ class Player(DjangoDB.Model):
         with transaction.atomic(using=using):
             previous = (
                 type(self).objects.using(using).select_for_update()
-                .only("playing", "program_id", "playback_sync")
+                .only("playing", "program_id", "playback_sync", "mix_transition_seconds")
                 .filter(pk=self.pk).first()
                 if self.pk else None
             )
@@ -640,9 +652,9 @@ class Player(DjangoDB.Model):
                 layer["sound_id"]: layer["gain"]
                 for layer in prior.get("previous_layers", [])
             }
-            fraction = min(1.0, max(0.0, (
-                effective_at - prior["effective_at"]
-            ) / prior["fade_seconds"]))
+            elapsed = effective_at - prior["effective_at"]
+            duration = prior["fade_seconds"]
+            fraction = min(1.0, max(0.0, elapsed / duration)) if duration else float(elapsed >= 0)
             for sound_id in sorted(starts.keys() | before.keys()):
                 start = starts.get(sound_id, 0.0)
                 gain = start + (before.get(sound_id, 0.0) - start) * fraction
@@ -653,7 +665,11 @@ class Player(DjangoDB.Model):
             "revision": str(uuid.uuid4()),
             "epoch": prior.get("epoch", effective_at),
             "effective_at": effective_at,
-            "fade_seconds": PLAYBACK_SYNC_FADE_SECONDS,
+            "fade_seconds": (
+                previous.mix_transition_seconds
+                if previous is not None and update_fields is not None and "mix_transition_seconds" not in update_fields
+                else self.mix_transition_seconds
+            ),
             "previous_layers": previous_layers,
         }
         return True
@@ -906,6 +922,11 @@ class Post(DjangoDB.Model):
 
     announcers_call = DjangoDB.CharField(max_length=100, default="Presenting")
     title = DjangoDB.CharField(max_length=255)
+    title_font = DjangoDB.CharField(max_length=100, blank=True, default="", db_default="", verbose_name="post title font")
+    title_size = DjangoDB.PositiveSmallIntegerField(
+        default=44, db_default=44, validators=[MinValueValidator(24), MaxValueValidator(72)],
+        verbose_name="post title size (px)", help_text="Desktop size. The title scales down on smaller screens.",
+    )
     greeting_style = DjangoDB.CharField(max_length=100, default="Dear Listener")
     font_family = DjangoDB.CharField(
         max_length=100,
@@ -914,6 +935,66 @@ class Post(DjangoDB.Model):
         help_text="Typography available to selected elements in the post template.",
     )
     article = DjangoDB.TextField(blank=True)
+    class TextAlignment(DjangoDB.TextChoices):
+        LEFT = "left", "Left"
+        CENTER = "center", "Center"
+        RIGHT = "right", "Right"
+
+    article_alignment = DjangoDB.CharField(
+        max_length=6, choices=TextAlignment.choices, default=TextAlignment.LEFT,
+        db_default="left", verbose_name="post content alignment",
+    )
+    greeting_alignment = DjangoDB.CharField(
+        max_length=6, choices=[("left", "Greeting left, date right"), ("right", "Greeting right, date left")],
+        default="left", db_default="left", verbose_name="greeting and date placement",
+    )
+    article_font_size = DjangoDB.PositiveSmallIntegerField(
+        default=20, db_default=20, validators=[MinValueValidator(12), MaxValueValidator(48)],
+        verbose_name="post content size (px)",
+    )
+    announcers_call_font_size = DjangoDB.PositiveSmallIntegerField(
+        default=18, db_default=18, validators=[MinValueValidator(10), MaxValueValidator(40)],
+        verbose_name="announcer line size (px)",
+    )
+
+    vote_heading_text = DjangoDB.CharField(max_length=100, blank=True, default="Playing now", db_default="Playing now")
+    vote_heading_font = DjangoDB.CharField(max_length=100, blank=True, default="", db_default="")
+    vote_heading_size = DjangoDB.PositiveSmallIntegerField(
+        blank=True, null=True, validators=[MinValueValidator(10), MaxValueValidator(48)],
+        verbose_name="vote heading size (px)",
+        help_text="Leave blank to use the post’s announcer size.",
+    )
+    vote_heading_style = DjangoDB.CharField(
+        max_length=6, choices=[("italic", "Italic"), ("normal", "Regular")],
+        default="italic", db_default="italic",
+    )
+
+    vote_hide_playing = DjangoDB.BooleanField(
+        default=False, db_default=False, verbose_name="Hide the Playing now line",
+    )
+    vote_hide_room_name = DjangoDB.BooleanField(
+        default=False, db_default=False, verbose_name="Hide the player name under the post title",
+    )
+    vote_room_label = DjangoDB.CharField(
+        max_length=100, blank=True, default="", db_default="", verbose_name="Custom player subtitle",
+        help_text="Leave blank to use the player name. This does not change the post title.",
+    )
+    vote_profile_gap = DjangoDB.PositiveSmallIntegerField(
+        default=8, db_default=8, validators=[MaxValueValidator(96)], verbose_name="Extra space below the sign-in row (px)",
+    )
+    vote_presenter_gap = DjangoDB.PositiveSmallIntegerField(
+        default=8, db_default=8, validators=[MaxValueValidator(96)], verbose_name="Space from Playing now to the post title (px)",
+    )
+    vote_room_gap = DjangoDB.PositiveSmallIntegerField(
+        default=12, db_default=12, validators=[MaxValueValidator(96)], verbose_name="Space from the post title to the player name (px)",
+    )
+    vote_card_gap = DjangoDB.PositiveSmallIntegerField(
+        default=20, db_default=20, validators=[MaxValueValidator(96)], verbose_name="Space from the heading to the card (px)",
+    )
+    vote_tabs_gap = DjangoDB.PositiveSmallIntegerField(
+        default=44, db_default=44, validators=[MaxValueValidator(96)], verbose_name="Space from the card to the tabs (px)",
+    )
+
     authors = DjangoDB.JSONField(
         default=list,
         blank=True,
@@ -939,6 +1020,18 @@ class Post(DjangoDB.Model):
     @property
     def font_css_stack(self):
         return article_font_css_stack(self.font_family)
+
+    @property
+    def title_font_css_stack(self):
+        return article_font_css_stack(self.title_font)
+
+    @property
+    def vote_heading_font_css_stack(self):
+        return article_font_css_stack(self.vote_heading_font) if self.vote_heading_font else self.font_css_stack
+
+    @property
+    def vote_heading_display_size(self):
+        return self.vote_heading_size or self.announcers_call_font_size
 
 
 class PlayerProgram(DjangoDB.Model):

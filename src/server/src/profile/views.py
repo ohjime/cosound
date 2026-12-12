@@ -1,4 +1,5 @@
 from django.http import HttpResponse, HttpResponseNotAllowed
+from django.urls import reverse
 
 from core.utils import close_modal, get_random_avatar_url, show_modal
 from profile.forms import ProfileForm
@@ -10,6 +11,7 @@ def profile_modal(request):
     if request.method not in {"GET", "POST"}:
         return HttpResponseNotAllowed(["GET", "POST"])
 
+    vote_surface = request.GET.get("surface") == "vote"
     default_avatar_url = get_random_avatar_url(request.user.pk)
     current_avatar_url = request.user.avatar_url
     has_custom_avatar = bool(request.user.avatar)
@@ -21,13 +23,14 @@ def profile_modal(request):
     )
     if request.method == "POST" and form.is_valid():
         form.save()
-        return close_modal(request, "profile/index.html#post_update")
+        return close_modal(request, "vote/index.html#post_login" if vote_surface else "profile/index.html#post_update")
 
     return show_modal(
         request,
         "profile/index.html#modal",
         {
             "form": form,
+            "profile_action": reverse("profile:profile_modal") + ("?surface=vote" if vote_surface else ""),
             "avatar_url": current_avatar_url,
             "preview_avatar_url": (
                 default_avatar_url if clear_avatar_requested else current_avatar_url

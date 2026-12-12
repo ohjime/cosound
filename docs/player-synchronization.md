@@ -168,7 +168,8 @@ It also reconciles through the REST endpoint on join, reconnect, and periodic po
 
 The server persists `Player.playback_sync`, containing a common playback epoch
 and the gain-transition timeline. Changed mixes receive a shared transition
-time two seconds ahead and an eight-second fade. The previous gain envelope is
+time two seconds ahead and a fade set by the Player’s **Mix transition duration (seconds)**.
+The default is eight seconds. Edits apply to the next mix change. The previous gain envelope is
 projected to the new transition time and those starting gains are retained, so
 an update during a fade continues from the gain that the old timeline reaches
 at the new transition. Connected instances retain their current envelope until

@@ -1,32 +1,20 @@
 <c-vars layers="" program="" choice="" sleeping="" throttle_seconds_left="0" />
-<div class="w-full max-w-80"
+<div class="w-full max-w-[var(--vote-card-width,20rem)]"
      x-data="voteDisplay"
      data-vote-display
+     data-vote-tone="neutral" :data-vote-tone="voteTone"
      data-vote-choice="{{ choice }}"
-     data-authenticated="{% if request.user.is_authenticated %}true{% else %}false{% endif %}"
      data-player-sleeping="{% if sleeping %}true{% else %}false{% endif %}"
-     data-vote-active="false"
      data-throttle-seconds-left="{{ throttle_seconds_left|default:0 }}"
      data-post-title="{% if program %}{{ program.post.title }}{% endif %}"
-     @vote-success.window="handleVoteSuccess()"
+     @vote-success.window="handleVoteSuccess($event.detail)"
      @vote-throttled.window="handleThrottle($event.detail?.seconds_left)"
      @vote-auth-unavailable.window="handleVoteAuthUnavailable($event.detail)"
      @player-activated.window="handlePlayerActivated($event.detail)"
      @player-activation-unavailable.window="handleActivationUnavailable($event.detail)"
-     @card:removed="handleCardRemoved($event.detail)"
      @layer-saved.window="onLayerSaved($event.detail)">
     <div data-vote-layers hidden>{{ layers|json_script:"vote-display-layers" }}</div>
-    <!-- The 44px top space covers the 34px card offset and leaves 10px above the visible stack. -->
-    <div class="w-full transition-[padding-top] duration-700 ease-out motion-reduce:transition-none"
-         style="padding-top: 0px"
-         :style="`padding-top: ${activeVote ? 44 : 0}px`">
-        <c-core-deck id="deck" depth_translate_y="34" depth_transition_ms="700">
-            <c-vote-card :layers="layers" :sleeping="sleeping" />
-            {% if not sleeping and not throttle_seconds_left %}
-                <template x-if="activeVote">
-                    <c-vote-prompt-card :choice="choice" :throttle_seconds_left="throttle_seconds_left" />
-                </template>
-            {% endif %}
-        </c-core-deck>
-    </div>
+    <c-core-deck id="deck">
+        <c-vote-card :layers="layers" :sleeping="sleeping" :throttle_seconds_left="throttle_seconds_left" />
+    </c-core-deck>
 </div>

@@ -53,6 +53,27 @@ class PlaybackSyncTests(TestCase):
         self.assertNotEqual(other.token, self.player.token)
         self.assertNotEqual(other.playback_sync["revision"], timeline["revision"])
 
+    def test_saved_room_duration_starts_with_next_mix_even_for_stale_worker(self):
+        stale = Player.objects.get(pk=self.player.pk)
+        original = deepcopy(self.player.playback_sync)
+        self.player.mix_transition_seconds = 2.5
+        self.player.save(update_fields=["mix_transition_seconds"])
+        self.player.refresh_from_db()
+        self.assertEqual(self.player.playback_sync, original)
+        stale.update(prediction((11, 0.25)))
+        self.assertEqual(stale.playback_sync["fade_seconds"], 2.5)
+
+    def test_instant_transition_and_subsequent_fade(self):
+        self.player.mix_transition_seconds = 0
+        self.player.playing = prediction((12, 0.75))
+        self.player.save(update_fields=["playing", "mix_transition_seconds"])
+        self.assertEqual(self.player.playback_sync["fade_seconds"], 0)
+        self.player.mix_transition_seconds = 60
+        self.player.playing = prediction((13, 1))
+        self.player.save()
+        self.assertEqual(self.player.playback_sync["fade_seconds"], 60)
+        self.assertEqual(self.player.playback_sync["previous_layers"], [{"sound_id": 12, "gain": 0.75}])
+
     def test_metadata_same_mix_and_layer_reordering_keep_timeline(self):
         self.player.update(prediction((11, 0.5), (12, 0.8)))
         original = deepcopy(self.player.playback_sync)

@@ -20,6 +20,8 @@ Pipeline (order matters):
 import re
 import secrets
 from dataclasses import dataclass
+from collections.abc import Callable
+from urllib.parse import urlsplit
 
 import markdown as md
 import nh3
@@ -74,9 +76,37 @@ EXTERNAL_LINK_RE = re.compile(r'<a\b(?=[^>]*\shref="https?://)', re.IGNORECASE)
 class Shortcode:
     template: str
     allowed_attrs: frozenset[str]
+    is_valid: Callable[[dict[str, str]], bool] | None = None
 
 
 # Adding a component = one cotton-using template file + one entry here.
+def _https_url(value):
+    try:
+        url = urlsplit(value)
+        return url if url.scheme == "https" and url.hostname and not url.username and not url.password else None
+    except ValueError:
+        return None
+
+
+def _valid_video(attrs):
+    url = _https_url(attrs.get("url", ""))
+    return bool(url and url.path.lower().endswith((".mp4", ".webm")))
+
+
+PLAYER_BIO_SHORTCODES = {
+    "youtube": Shortcode(
+        template="core/post_shortcodes/youtube.html",
+        allowed_attrs=frozenset({"id", "caption"}),
+        is_valid=lambda attrs: bool(re.fullmatch(r"[A-Za-z0-9_-]{11}", attrs.get("id", ""))),
+    ),
+    "video": Shortcode(
+        template="core/post_shortcodes/video.html",
+        allowed_attrs=frozenset({"url", "caption"}),
+        is_valid=_valid_video,
+    ),
+}
+
+
 SHORTCODES = {
     "youtube": Shortcode(
         template="core/post_shortcodes/youtube.html",
@@ -85,14 +115,14 @@ SHORTCODES = {
 }
 
 
-def _extract_shortcodes(body):
+def _extract_shortcodes(body, allowed_shortcodes):
     """Replace known shortcode lines with placeholders; return (text, {placeholder: html})."""
     nonce = secrets.token_hex(4)
     rendered = {}
     lines = []
     for line in body.splitlines():
         match = SHORTCODE_LINE_RE.match(line.strip())
-        shortcode = SHORTCODES.get(match.group(1)) if match else None
+        shortcode = allowed_shortcodes.get(match.group(1)) if match else None
         if not shortcode:
             lines.append(line)
             continue
@@ -101,6 +131,9 @@ def _extract_shortcodes(body):
             for key, value in ATTR_RE.findall(match.group(2))
             if key in shortcode.allowed_attrs
         }
+        if shortcode.is_valid and not shortcode.is_valid(attrs):
+            lines.append(line)
+            continue
         token = f"@@sc-{nonce}-{len(rendered)}@@"
         rendered[token] = render_to_string(shortcode.template, attrs)
         # Blank lines guarantee the placeholder becomes its own paragraph.
@@ -182,19 +215,36 @@ def _link_layers(html, layers, card_anchor):
     return LAYER_LINK_RE.sub(replace, html)
 
 
-def render_markdown(body: str, layers=(), card_anchor="") -> SafeString:
+def render_player_bio(body: str) -> SafeString:
+    """Render public player information with images and trusted video embeds."""
+    return render_markdown(body, preserve_line_breaks=True, player_bio=True)
+
+
+def _bio_media_attribute(tag, attr, value):
+    if tag == "img" and attr == "src" and not _https_url(value):
+        return None
+    return value
+
+
+def render_markdown(body: str, layers=(), card_anchor="", *, preserve_line_breaks=False, player_bio=False) -> SafeString:
     """Render a post body.
 
     `layers` must be the very list the page mounts the soundscape store with —
     a layer link carries an index into it — and `card_anchor` the id of the
     element holding that mix's card, which is where a link scrolls to.
+    Set preserve_line_breaks for writing where single newlines are deliberate.
     """
-    text, shortcodes = _extract_shortcodes(body)
-    html = md.markdown(text, extensions=["fenced_code", "tables"])
+    text, shortcodes = _extract_shortcodes(body, PLAYER_BIO_SHORTCODES if player_bio else SHORTCODES)
+    extensions = ["fenced_code", "tables"]
+    if preserve_line_breaks:
+        extensions.append("nl2br")
+    html = md.markdown(text, extensions=extensions)
     html = nh3.clean(
         html,
-        tags=ALLOWED_TAGS,
-        attributes=ALLOWED_ATTRIBUTES,
+        tags=ALLOWED_TAGS | {"img"} if player_bio else ALLOWED_TAGS,
+        attributes={**ALLOWED_ATTRIBUTES, "img": {"src", "alt", "title"}} if player_bio else ALLOWED_ATTRIBUTES,
+        attribute_filter=_bio_media_attribute if player_bio else None,
+        set_tag_attribute_values={"img": {"loading": "lazy", "decoding": "async"}} if player_bio else None,
         url_schemes=ALLOWED_URL_SCHEMES,
         link_rel="noopener noreferrer",
     )

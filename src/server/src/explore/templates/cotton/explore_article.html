@@ -15,7 +15,7 @@
     <div class="px-6 sm:px-12 pb-20">
         <!-- Add `explore-font` to any element that should use the font chosen
              in the admin. Elements without it keep the standard page font. -->
-        <c-core-post-heading :post="post.post" />
+        <c-core-post-heading :post="post.post" hideDate="true" />
         <div class="mb-12 mt-8 flex w-full flex-col items-center">
             <c-core-sound-player :sounds="sounds" disable_add="true" />
             <!-- The id is what a layer link in the writing below points at, so

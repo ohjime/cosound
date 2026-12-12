@@ -19,7 +19,40 @@ class AppNavigationTabsTests(TestCase):
             content.index('aria-label="LIBRARY"'),
         )
 
-    def test_navigation_replaces_tab_content_without_a_tab_transition(self):
+    def test_home_library_link_opens_library_without_loading_explore_first(self):
+        home = self.client.get(reverse("app:home_page"), {"tab": "library"})
+        initial_url = reverse("app:home_initial")
+        self.assertContains(home, f'hx-get="{initial_url}?tab=library"')
+        self.assertContains(home, 'id="page-loader"')
+
+        library = self.client.get(initial_url, {"tab": "library"}, HTTP_HX_REQUEST="true")
+        self.assertContains(library, 'id="core-header"')
+        self.assertContains(library, 'id="home-library-create"')
+        self.assertNotContains(library, 'id="vote-header"')
+        self.assertRegex(library.content.decode(), r'id="home-tab-library"[^>]+\bchecked\b')
+        self.assertNotRegex(library.content.decode(), r'id="home-tab-explore"[^>]+\bchecked\b')
+
+    def test_home_about_link_opens_the_about_tab_directly(self):
+        home = self.client.get(reverse("app:home_page"), {"tab": "about"})
+        initial_url = reverse("app:home_initial")
+        self.assertContains(home, f'hx-get="{initial_url}?tab=about"')
+
+        about = self.client.get(initial_url, {"tab": "about"}, HTTP_HX_REQUEST="true")
+        self.assertContains(about, 'id="core-header"')
+        self.assertRegex(about.content.decode(), r'id="home-tab-about"[^>]+\bchecked\b')
+        self.assertNotRegex(about.content.decode(), r'id="home-tab-explore"[^>]+\bchecked\b')
+        self.assertNotContains(about, 'id="home-library-create"')
+
+    def test_about_uses_a_fade_instead_of_scaling_its_full_height(self):
+        initial_url = reverse("app:home_initial")
+        explore = self.client.get(initial_url, HTTP_HX_REQUEST="true")
+        about = self.client.get(initial_url, {"tab": "about"}, HTTP_HX_REQUEST="true")
+
+        self.assertContains(explore, 'data-home-intro="motion-safe:motion-delay-200 motion-safe:motion-preset-expand"')
+        self.assertContains(about, 'data-home-intro="motion-safe:motion-delay-200 motion-safe:motion-preset-fade"')
+        self.assertContains(about, 'data-home-stage="about"')
+
+    def test_navigation_marks_all_tabs_for_scoped_loading_feedback(self):
         response = self.client.get(reverse("app:home_initial"), HTTP_HX_REQUEST="true")
 
         self.assertNotContains(response, "data-swap-height")
@@ -27,7 +60,8 @@ class AppNavigationTabsTests(TestCase):
         self.assertContains(response, 'hx-target="#tab_content"', count=3)
         self.assertContains(response, 'hx-sync="#tab_content:replace"', count=3)
         self.assertContains(response, 'aria-controls="tab_content"', count=3)
-        self.assertNotContains(response, "htmx-swapping")
+        self.assertContains(response, 'data-home-tab-marker', count=1)
+        self.assertContains(response, 'data-home-tab-status', count=1)
 
 
 class AppTabBodyTests(TestCase):

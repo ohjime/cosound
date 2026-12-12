@@ -1,4 +1,4 @@
-<c-vars target="#tab_content" />
+<c-vars target="#tab_content" home_tab="explore" />
 <!--
 The home page's tab bar: three daisyUI radio tabs that decide what the main
 body region shows. Each radio carries its own hx-get and swaps the fetched
@@ -6,41 +6,51 @@ fragment into `target` (app/home.html's #tab_content) on change — a radio only
 fires change when it becomes checked, so re-clicking the active tab fetches
 nothing.
 
-Each response replaces #tab_content directly. Tab changes have no content-level
-transition or delayed swap.
+The feedback follows only these tab requests. With JS enhancement unavailable,
+HTMX still replaces #tab_content directly.
 -->
 <!-- Explicit widths and a single flex row avoid daisyUI's radio-tab sizing bug
      in iOS WebKit. -->
-<div class="tabs tabs-lift flex-nowrap" role="radiogroup" aria-label="Home sections">
+<div class="relative tabs tabs-lift flex-nowrap" data-home-tabs data-home-tab-loaded="{{ home_tab }}" role="radiogroup" aria-label="Home sections">
     <input type="radio"
            id="home-tab-about"
            name="home_tabs"
+           data-home-tab
            class="tab w-auto"
            aria-label="ABOUT"
+           {% if home_tab == "about" %}checked{% endif %}
            aria-controls="tab_content"
            hx-get="{% url 'app:home_tab_about' %}"
            hx-target="{{ target }}"
            hx-sync="{{ target }}:replace"
+           hx-request='{"timeout":12000}'
            hx-swap="innerHTML" />
     <input type="radio"
            id="home-tab-explore"
            name="home_tabs"
+           data-home-tab
            class="tab w-auto"
            aria-label="EXPLORE"
            aria-controls="tab_content"
-           checked="checked"
+           {% if home_tab == "explore" %}checked{% endif %}
            hx-get="{% url 'explore:index' %}"
            hx-target="{{ target }}"
            hx-sync="{{ target }}:replace"
+           hx-request='{"timeout":12000}'
            hx-swap="innerHTML" />
     <input type="radio"
            id="home-tab-library"
            name="home_tabs"
+           data-home-tab
            class="tab w-auto"
            aria-label="LIBRARY"
+           {% if home_tab == "library" %}checked{% endif %}
            aria-controls="tab_content"
            hx-get="{% url 'app:home_tab_library' %}"
            hx-target="{{ target }}"
            hx-sync="{{ target }}:replace"
+           hx-request='{"timeout":12000}'
            hx-swap="innerHTML" />
+    <span data-home-tab-marker aria-hidden="true"></span>
 </div>
+<p data-home-tab-status role="status" class="sr-only mt-2 text-sm text-base-content/75"></p>

@@ -1,16 +1,42 @@
 {% extends "core/base.html" %}
 {% block title %}Vote{% endblock title %}
+{% block page_entry %}
+    <script>
+        // Match Home's spinner hold and exit without a second NFC page request.
+        // Without JS, or when reduced motion is requested, the vote stays visible.
+        if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            document.documentElement.classList.add('vote-entry-pending');
+            window.addEventListener('DOMContentLoaded', () => {
+                const loader = document.querySelector('[data-vote-entry-loader]');
+                if (loader) loader.hidden = false;
+                window.setTimeout(() => {
+                    if (loader) loader.classList.add('htmx-swapping');
+                    window.setTimeout(() => {
+                        if (loader) loader.hidden = true;
+                        const root = document.documentElement;
+                        root.classList.replace('vote-entry-pending', 'vote-entry-revealing');
+                        // Only the initial entrance should fade these controls, not a later account update.
+                        window.setTimeout(() => root.classList.remove('vote-entry-revealing'), 250);
+                    }, 300);
+                }, 1000);
+            }, { once: true });
+        }
+    </script>
+{% endblock page_entry %}
 {% block content %}
+    <c-core-loader manual="entry" />
     {% include "vote/index.html#initial" %}
+    {% include "vote/index.html#vote_help" %}
 {% endblock content %}
 
 {% partialdef initial %}
-    <div class="min-h-dvh w-full flex flex-col items-center justify-center gap-6 py-10 motion-delay-200 motion-preset-expand">
-        <div class="motion-preset-blur-down-lg motion-duration-700 motion-delay-700 w-full flex justify-center">
-            <c-core-header />
+    <div data-vote-entry class="min-h-dvh w-full flex flex-col items-center py-10 motion-safe:motion-preset-fade motion-delay-75" style="row-gap: {% if program %}{{ program.post.vote_profile_gap }}{% else %}8{% endif %}px">
+        <div data-vote-entry-header class="w-full flex justify-center">
+            <c-vote-header />
         </div>
-        <div class="motion-preset-blur-down motion-duration-700 motion-delay-500 w-full flex flex-col items-center">
-            <div class="h-fit w-full flex flex-col items-center gap-6 -mt-5">
+        <c-core-loader manual="true" />
+        <div data-vote-stage class="w-full flex flex-col items-center motion-safe:motion-preset-blur-down motion-duration-700 motion-delay-500">
+            <div class="h-fit w-full flex flex-col items-center gap-6">
                 <div id="vote-tab-content" role="region" aria-label="Venue" class="flex w-full flex-col items-center">
                     {% include "vote/index.html#tab_vote" %}
                 </div>
@@ -21,40 +47,87 @@
 
 {% partialdef tab_vote %}
     {% if player %}
-        <article class="w-full max-w-200 text-base-content rounded-3xl overflow-hidden text-left">
+        <article class="vote-page w-full max-w-200 text-base-content rounded-3xl overflow-hidden text-left">
             <div class="px-6 sm:px-12 pb-20">
                 {% if program %}
-                    <c-core-post-heading :post="program.post" :announcersCall="player.name" hideDate="true" />
-                    <div class="mx-auto -mt-2 max-w-160 text-center font-sans text-base-content/70"
-                         x-data="voteCountdown({{ throttle_seconds_left|default:0 }}, {% if sleeping %}true{% else %}false{% endif %})"
-                         @vote-success.window="onVoteSuccess($event.detail)"
-                         @vote-throttled.window="onThrottle($event.detail)"
-                         @player-activated.window="onPlayerActivated()">
-                        <p x-show="sleeping" {% if not sleeping %}style="display: none"{% endif %} class="text-sm">Room resting</p>
-                        <p x-show="!sleeping && secondsLeft === 0 && !readyToRefresh" {% if sleeping or throttle_seconds_left %}style="display: none"{% endif %} class="text-sm">Now voting</p>
-                        <div x-cloak x-show="!sleeping && secondsLeft > 0" {% if sleeping or not throttle_seconds_left %}style="display: none"{% endif %}>
-                            <p class="text-sm">Next vote in</p>
-                            <div class="mt-1 font-mono text-2xl tabular-nums" role="timer" :aria-label="`Next vote in ${minutes} minutes ${seconds} seconds`">
-                                <span class="countdown"><span :style="`--value:${minutes};--digits:2`" x-text="String(minutes).padStart(2, '0')">00</span></span>:<span class="countdown"><span :style="`--value:${seconds};--digits:2`" x-text="String(seconds).padStart(2, '0')">00</span></span>
-                            </div>
-                        </div>
-                        <div x-cloak x-show="!sleeping && readyToRefresh"
-                             x-transition:enter="transition duration-300 ease-out motion-reduce:transition-none"
-                             x-transition:enter-start="translate-y-1 opacity-0"
-                             x-transition:enter-end="translate-y-0 opacity-100">
-                            <button type="button" class="btn btn-sm btn-ghost rounded-full border border-base-content/15 px-5 text-base-content/80 hover:bg-base-content/5" @click="refresh()">Refresh</button>
-                        </div>
-                    </div>
+                    {% if not program.post.vote_hide_playing %}
+                    <p data-vote-playing-label style="font-family: {{ program.post.vote_heading_font_css_stack }}; font-size: {{ program.post.vote_heading_display_size }}px; font-style: {{ program.post.vote_heading_style }}; margin-bottom: {{ program.post.vote_presenter_gap }}px" class="explore-font text-center text-base-content/60 wrap-anywhere">{{ program.post.vote_heading_text|default:"Playing now" }}</p>
+                    {% endif %}
+                    <h1 data-vote-post-title class="post-display-title text-center font-semibold leading-[110%] tracking-[-0.02em] wrap-anywhere" style="--post-title-size: {{ program.post.title_size }}px; font-family: {{ program.post.title_font_css_stack }}">{{ program.post.title }}</h1>
+                    {% if not program.post.vote_hide_room_name %}
+                    <p data-vote-room-name style="margin-top: {{ program.post.vote_room_gap }}px" class="vote-room-subtitle text-center font-sans text-[14px] text-base-content/60 wrap-anywhere">{{ program.post.vote_room_label|default:player.name }}</p>
+                    {% endif %}
                 {% endif %}
-                <div class="mb-12 mt-6 flex w-full flex-col items-center">
+                <div data-vote-card-spacing class="flex w-full flex-col items-center" style="{% if program %}margin-top: {{ program.post.vote_card_gap }}px; margin-bottom: {{ program.post.vote_tabs_gap }}px{% else %}margin-top: 24px; margin-bottom: 44px{% endif %}">
                     <c-vote-display :layers="layers" :program="program" :choice="choice" :sleeping="sleeping" :throttle_seconds_left="throttle_seconds_left" />
                 </div>
-                {% if program %}
-                    <c-core-post-body :post="program.post" :body_html="body_html" />
-                    <div class="max-w-160 mx-auto mt-12">
-                        <c-core-discussion :comments_page="comments_page" :comment_body="comment_body" :comment_errors="comment_errors" :comment_count="comment_count" :has_commented="has_commented" :pagination_items="pagination_items" :discussion_url="discussion_url" :comment_url="comment_url" :dom_id="dom_id" />
+                <div x-data="voteInfoTabs('{% if program %}description{% else %}about{% endif %}', '{% if program %}{{ dom_id|escapejs }}{% endif %}')"
+                     @auth-success.window="if (active === 'comments') refreshVoters()"
+                     @vote-success.window="if (active === 'comments') refreshVoters()"
+                     class="vote-info mx-auto max-w-160">
+                    {% if program %}
+                    <div role="tablist" aria-label="Venue information" class="vote-info-tabs"
+                         @keydown.left.prevent="moveTab(-1)"
+                         @keydown.right.prevent="moveTab(1)"
+                         @keydown.home.prevent="openTab('description', true)"
+                         @keydown.end.prevent="openTab('about', true)">
+                        <button type="button" role="tab" id="vote-description-tab" x-ref="description" aria-controls="vote-description" aria-selected="true"
+                                :aria-selected="selected === 'description'" :tabindex="selected === 'description' ? 0 : -1" @click="openTab('description')"
+                                :class="selected === 'description' ? 'btn-neutral' : 'btn-ghost'" class="btn vote-info-tab">
+                            <span>Mix</span> <span>Description</span>
+                        </button>
+                        <button type="button" role="tab" id="vote-comments-tab" x-ref="comments" aria-controls="vote-comments" aria-selected="false" tabindex="-1"
+                                :aria-selected="selected === 'comments'" :tabindex="selected === 'comments' ? 0 : -1" @click="openTab('comments')"
+                                :class="selected === 'comments' ? 'btn-neutral' : 'btn-ghost'" class="btn vote-info-tab">
+                            <span>Discussion</span>
+                            {% include "vote/discussion.html#count" %}
+                        </button>
+                        <button type="button" role="tab" id="vote-about-tab" x-ref="about" aria-controls="vote-about" aria-selected="false" tabindex="-1"
+                                :aria-selected="selected === 'about'" :tabindex="selected === 'about' ? 0 : -1" @click="openTab('about')"
+                                :class="selected === 'about' ? 'btn-neutral' : 'btn-ghost'" class="btn vote-info-tab">
+                            <span>About This</span> <span>Place</span>
+                        </button>
                     </div>
-                {% endif %}
+                    {% endif %}
+                    <div data-vote-panels :data-vote-panel-phase="panelPhase">
+                        {% if program %}
+                        <section id="vote-description" role="tabpanel" aria-labelledby="vote-description-tab" tabindex="0" x-show="active === 'description'" :inert="selected !== 'description'">
+                            {% if program.post.announcers_call != "Presenting" %}
+                                <p data-post-announcer style="font-family: {{ program.post.font_css_stack }}; font-size: {{ program.post.announcers_call_font_size }}px" class="explore-font mb-4 text-center italic text-base-content/60 wrap-anywhere">{{ program.post.announcers_call }}</p>
+                            {% endif %}
+                            <c-core-post-body :post="program.post" :body_html="body_html" />
+                        </section>
+                        <section id="vote-comments" role="tabpanel" aria-labelledby="vote-comments-tab" tabindex="0" x-cloak x-show="active === 'comments'" :inert="selected !== 'comments'">
+                            <h3 class="mb-4 text-xl font-semibold">Recent Voters</h3>
+                            <div data-vote-voters-loading x-cloak x-show="showLoader" role="status">
+                                <span class="sr-only">Loading recent voters…</span>
+                                <c-vote-voters-skeleton />
+                            </div>
+                            <div x-ref="voterList" hx-get="{% url 'vote:recent_voters' %}?player={{ player.token|urlencode }}"
+                                 hx-trigger="refresh-voters queue:last" hx-swap="innerHTML" hx-request='{"timeout":10000}'
+                                 x-show="!showLoader" :data-vote-voters-animate="animateVoters" :aria-busy="fetching || showLoader"
+                                 @htmx:before-request="startVoters()"
+                                 @htmx:after-request="finishVoters($event.detail.successful)"></div>
+                            <p x-cloak x-show="failed" class="text-center text-sm" role="alert">Couldn’t load recent voters. Select the tab to retry.</p>
+                            <div class="max-w-160 mx-auto mt-12">
+                                <c-core-discussion :comments_page="comments_page" :comment_body="comment_body" :comment_errors="comment_errors" :comment_count="comment_count" :has_commented="has_commented" :pagination_items="pagination_items" :discussion_url="discussion_url" :comment_url="comment_url" :dom_id="dom_id" />
+                            </div>
+                        </section>
+                        {% endif %}
+                        <section id="vote-about" {% if program %}role="tabpanel" aria-labelledby="vote-about-tab" tabindex="0" x-cloak x-show="active === 'about'" :inert="selected !== 'about'"{% endif %} class="font-sans text-[18px] leading-relaxed wrap-anywhere">
+                            {% if program %}<template x-if="active === 'about'">{% endif %}
+                                <div>
+                                    <h2 class="mb-4 text-center text-[30px] font-semibold leading-[110%] sm:text-[44px]">{{ player.name }}</h2>
+                                    {% if player_bio_html %}
+                                        <div data-player-bio class="[&_a]:underline [&_p]:mb-5 [&_img]:h-auto [&_img]:max-w-full [&_img]:rounded-xl [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6">{{ player_bio_html }}</div>
+                                    {% else %}
+                                        <p class="opacity-75">This player doesn’t have a description yet.</p>
+                                    {% endif %}
+                                </div>
+                            {% if program %}</template>{% endif %}
+                        </section>
+                    </div>
+                </div>
             </div>
         </article>
     {% else %}
@@ -67,7 +140,22 @@
 {% endpartialdef %}
 
 {% partialdef post_login %}
-    <c-core-header oob="true" />
+    <c-vote-header oob="true" />
+{% endpartialdef %}
+
+{% partialdef vote_help %}
+    <dialog id="vote-help" class="modal" aria-labelledby="vote-help-title">
+        <div class="modal-box max-w-sm">
+            <h2 id="vote-help-title" class="text-2xl font-semibold">Voting help</h2>
+            <p class="mt-3 text-base-content/75">To vote on the soundscape playing here, choose like or dislike, then tap Submit Vote.</p>
+            <form method="dialog" class="modal-action">
+                <button type="submit" class="btn btn-ghost" autofocus>Close</button>
+            </form>
+        </div>
+        <form method="dialog" class="modal-backdrop">
+            <button type="submit" aria-label="Close voting help"></button>
+        </form>
+    </dialog>
 {% endpartialdef %}
 
 {% partialdef help %}

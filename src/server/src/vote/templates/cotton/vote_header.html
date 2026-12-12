@@ -1,0 +1,36 @@
+<c-vars oob="" />
+<div id="vote-header"
+     {% if oob %}hx-swap-oob="outerHTML"{% endif %}
+     class="mx-auto flex w-full max-w-72 min-w-0 flex-col items-center">
+    {% url 'app:home_initial' as home_initial_url %}
+    <div role="navigation" aria-label="CoSound navigation" class="grid w-full gap-x-6 sm:gap-x-7 grid-cols-[minmax(0,1fr)_6rem_minmax(0,1fr)] items-center">
+        <a href="{% url 'app:home_page' %}?tab=about" data-vote-navigation="{{ home_initial_url }}?tab=about" data-vote-header-action
+           aria-label="Home" title="Home"
+           class="btn btn-ghost size-10 min-h-0 min-w-0 p-0 col-start-1 row-start-1 justify-self-end rounded-full border border-base-content/15 text-base-content/85">
+            <svg data-vote-home-icon aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="size-5 shrink-0">
+                <path d="m3 10 9-7 9 7m-2-1v11h-5v-5h-4v5H5V9" />
+            </svg>
+        </a>
+        <c-core-logo vote="true" />
+        <button type="button" data-vote-header-action x-data @click="window.showCoSoundModal(document.getElementById('vote-help'))"
+                aria-label="Help" title="Help" aria-haspopup="dialog" aria-controls="vote-help"
+                class="btn btn-ghost size-10 min-h-0 min-w-0 p-0 col-start-3 row-start-1 justify-self-start rounded-full border border-base-content/15 text-base-content/85">
+            <svg data-vote-help-icon aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="size-5 shrink-0">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M9.75 9a2.25 2.25 0 1 1 3.86 1.57c-.97.85-1.61 1.18-1.61 2.43m0 3h.01" />
+            </svg>
+        </button>
+    </div>
+        <div data-vote-welcome class="flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 -mt-2 px-4 pb-4 pt-3 text-center">
+            {% if user.is_authenticated %}
+                <p data-vote-greeting class="max-w-full text-sm font-semibold wrap-anywhere">Voting as</p>
+                <button type="button" data-vote-user-badge
+                        hx-get="{% url 'profile:profile_modal' %}?surface=vote" hx-swap="none" aria-haspopup="dialog"
+                        class="badge {% if user.is_anonymous_account %}border-black bg-black text-white{% else %}badge-secondary{% endif %} h-auto min-h-8 max-w-full cursor-pointer whitespace-normal wrap-anywhere px-3 py-1 hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"><c-vote-badge-label name="{{ user.username }}" :anonymous="user.is_anonymous_account" /></button>
+            {% else %}
+                <p data-vote-greeting class="text-sm font-semibold">Not logged in</p>
+                <button type="button" data-vote-sign-in class="badge badge-neutral min-h-8 cursor-pointer px-3 hover:badge-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                        hx-get="{% url 'login:login_modal' %}" hx-swap="none">Sign in</button>
+            {% endif %}
+        </div>
+</div>

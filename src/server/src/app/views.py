@@ -57,18 +57,27 @@ def example_card_swap_multiple(request):
     )
 
 
+def _home_tab(request):
+    tab = request.GET.get("tab")
+    return tab if tab in {"about", "library"} else "explore"
+
+
 def home_page(request):
-    return render(request, "app/home.html")
+    return render(request, "app/home.html", {"home_tab": _home_tab(request)})
 
 
 def home_initial(request):
     if not request.htmx:
         return HttpResponse("Request Denied.")
-    return render(
-        request,
-        "app/home.html#initial",
-        get_explore_context(request.user),
-    )
+    tab = _home_tab(request)
+    # The long About article should fade rather than scale around its midpoint.
+    entrance = "motion-safe:motion-preset-fade" if tab == "about" else "motion-safe:motion-preset-expand"
+    context = {"home_tab": tab, "home_intro_motion": entrance}
+    if tab == "library":
+        context.update(_library_context(request.user))
+    elif tab == "explore":
+        context.update(get_explore_context(request.user))
+    return render(request, "app/home.html#initial", context)
 
 
 def home_tab_library(request):
@@ -81,24 +90,24 @@ def home_tab_library(request):
     if not request.htmx:
         return HttpResponse("Request Denied.")
 
+    return render(request, "app/home.html#tab_library", _library_context(request.user))
+
+
+def _library_context(user):
     liked_sound_count = 0
     saved_mix_count = 0
-    if request.user.is_authenticated:
-        listener = Listener.objects.filter(user=request.user).first()
+    if user.is_authenticated:
+        listener = Listener.objects.filter(user=user).first()
         if listener is not None:
-            liked_sound_count = listener.collection.visible_to(request.user).count()
-        saved_mix_count = SoundMix.objects.filter(creator=request.user).count()
+            liked_sound_count = listener.collection.visible_to(user).count()
+        saved_mix_count = SoundMix.objects.filter(creator=user).count()
 
-    return render(
-        request,
-        "app/home.html#tab_library",
-        {
-            "sounds": [get_empty_layer()],
-            "liked_sound_count": liked_sound_count,
-            "saved_mix_count": saved_mix_count,
-            "artist": get_artist(request.user),
-        },
-    )
+    return {
+        "sounds": [get_empty_layer()],
+        "liked_sound_count": liked_sound_count,
+        "saved_mix_count": saved_mix_count,
+        "artist": get_artist(user),
+    }
 
 
 def home_tab_about(request):

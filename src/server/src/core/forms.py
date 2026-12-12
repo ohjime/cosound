@@ -2,10 +2,11 @@ from django_file_form.model_admin import FileFormAdmin
 from django_file_form.forms import FileFormMixin, UploadedFileField
 from django import forms
 from django.forms import ModelForm
+from django.urls import reverse_lazy
 from taggit.models import Tag
 from unfold.widgets import UnfoldAdminSelect2MultipleWidget
 from core.widgets import AudioUploadWidget, ReverbPercentWidget
-from core.models import Comment, PlayerProgram, Post, ProgramTrackReverb, Sound, User
+from core.models import Comment, Player, PlayerProgram, Post, ProgramTrackReverb, Sound, User
 from core.fonts import article_font_choices
 from core.post_widgets import AuthorsWidget, EasyMDEWidget
 
@@ -49,12 +50,33 @@ class UserAvatarForm(FileFormMixin, ModelForm):
         super().__init__(*args, s3_upload_dir="avatars", **kwargs)
 
 
+class PlayerForm(ModelForm):
+    class Meta:
+        model = Player
+        fields = "__all__"
+        widgets = {"bio": EasyMDEWidget({"data-player-bio": "true"})}
+        help_texts = {
+            "bio": "Shown in the voting page’s About tab. Use the editor buttons to add an image by HTTPS URL, a YouTube video, or a direct MP4/WebM link.",
+        }
+
+
+POST_TYPOGRAPHY_FIELDS = (
+    "title_font", "title_size", "article_alignment", "greeting_alignment", "article_font_size", "announcers_call_font_size",
+)
+
+
+VOTE_SPACING_FIELDS = (
+    "vote_profile_gap", "vote_presenter_gap", "vote_room_gap", "vote_card_gap", "vote_tabs_gap",
+)
+
 class PostForm(forms.ModelForm):
     font_family = forms.ChoiceField(
         label="Post font",
         required=False,
         help_text="Used for selected elements in the article layout.",
     )
+    title_font = forms.ChoiceField(label="Post title font", required=False)
+    vote_heading_font = forms.ChoiceField(label="Vote heading font", required=False)
     authors = forms.JSONField(
         required=False,
         initial=list,
@@ -70,8 +92,9 @@ class PostForm(forms.ModelForm):
     class Meta:
         model = Post
         fields = "__all__"
-        widgets = {"article": EasyMDEWidget()}
+        widgets = {"article": EasyMDEWidget({"data-post-preview-url": reverse_lazy("admin:core_post_preview")})}
         help_texts = {
+            "vote_heading_text": "Shown above the post title on the voting page. Leave blank to use Playing now.",
             "article": (
                 "Markdown. External links open in a new tab. In Explore, link "
                 "to a featured layer using [the rain](#layer-2) or "
@@ -82,6 +105,14 @@ class PostForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        for field in (*POST_TYPOGRAPHY_FIELDS, *VOTE_SPACING_FIELDS):
+            self.fields[field].required = False
+        greeting = self.fields["greeting_alignment"]
+        greeting.choices = self.instance._meta.get_field("greeting_alignment").choices
+        if self.instance.greeting_alignment not in {"left", "right"}:
+            self.initial["greeting_alignment"] = "left"
+        if self.instance.publication_date:
+            self.fields["article"].widget.attrs["data-post-preview-date"] = self.instance.publication_date.isoformat()
         choices = article_font_choices()
         selected_font = (
             self.data.get("font_family")
@@ -96,9 +127,51 @@ class PostForm(forms.ModelForm):
                 )
             )
         self.fields["font_family"].choices = choices
+        title_choices = article_font_choices()
+        title_font = self.data.get("title_font") if self.is_bound else self.instance.title_font
+        if title_font and title_font not in dict(title_choices):
+            title_choices.append((title_font, f"{title_font} (missing — using Tailwind Sans)"))
+        self.fields["title_font"].choices = title_choices
+        vote_font = self.data.get("vote_heading_font") if self.is_bound else self.instance.vote_heading_font
+        vote_choices = [("", "Same as post font")] + [(key, label) for key, label in choices if key]
+        if vote_font and vote_font not in dict(vote_choices):
+            vote_choices.append((vote_font, f"{vote_font} (missing — using Tailwind Sans)"))
+        self.fields["vote_heading_font"].choices = vote_choices
+        self.fields["vote_heading_style"].required = False
+
+
+    def clean(self):
+        cleaned = super().clean()
+        for field in (*POST_TYPOGRAPHY_FIELDS, *VOTE_SPACING_FIELDS):
+            if field in cleaned and (cleaned[field] is None or (cleaned[field] == "" and field != "title_font")):
+                cleaned[field] = getattr(self.instance, field)
+        if "title_font" not in self.data:
+            cleaned["title_font"] = self.instance.title_font
+        if cleaned.get("greeting_alignment") not in {"left", "right"}:
+            cleaned["greeting_alignment"] = "left"
+        if "vote_heading_text" not in self.data and not cleaned.get("vote_heading_text"):
+            cleaned["vote_heading_text"] = self.instance.vote_heading_text
+        if not cleaned.get("vote_heading_style"):
+            cleaned["vote_heading_style"] = self.instance.vote_heading_style
+        return cleaned
 
     def clean_authors(self):
         return self.cleaned_data.get("authors") or []
+
+
+class PostPreviewForm(forms.ModelForm):
+    class Meta:
+        model = Post
+        fields = ["title", "title_font", "title_size", "article", "font_family", "greeting_style", "article_alignment",
+                  "greeting_alignment", "article_font_size", "publication_date"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in ("greeting_style", "title", "title_size"):
+            self.fields[field].required = False
+
+    def clean_title_size(self):
+        return self.cleaned_data.get("title_size") or 44
 
 
 class ProgramTrackReverbForm(forms.ModelForm):

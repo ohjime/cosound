@@ -1,0 +1,4 @@
+<figure class="my-6">
+    <video class="w-full rounded-xl bg-black" controls playsinline preload="none" src="{{ url }}" aria-label="{{ caption|default:'Player video' }}"></video>
+    {% if caption %}<figcaption class="mt-2 text-sm">{{ caption }}</figcaption>{% endif %}
+</figure>

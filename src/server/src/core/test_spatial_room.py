@@ -193,6 +193,32 @@ class SpatialRoomTests(TestCase):
         self.assertEqual(self.client.get(self.url).status_code, 200)
         self.assertEqual(self.save().status_code, 403)
 
+    def test_calibration_schedules_both_orders_and_saves_relative_delay(self):
+        url = reverse("admin:core_player_calibration", args=[self.player.pk])
+        self.register([0, 1])
+        other = str(uuid4())
+        self.register([0], instance=other)
+        with patch("core.speaker_calibration.publish_calibration", return_value=True) as publish:
+            response = self.client.post(url, {
+                "action": "play", "outputs": [self.instance + ":0", other + ":0"],
+            }, content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        result = response.json()
+        self.assertEqual([p["receiver"] for p in result["plan"][:4]], [0, 1, 1, 0])
+        self.assertEqual(len(publish.call_args.args[1][0]["times"]), 4)
+        with self.captureOnCommitCallbacks(execute=False):
+            saved = self.client.post(url, {"action": "save", "ticket": result["ticket"], "relative_ms": 23},
+                                     content_type="application/json")
+        self.assertEqual(saved.json()["delays_ms"], [23, 0])
+        self.assertEqual(self.state()["runtime"]["output_delays_ms"], {self.instance: 23, other: 0})
+        stale = self.client.post(url, {"action": "save", "ticket": result["ticket"], "relative_ms": 23},
+                                 content_type="application/json")
+        self.assertEqual(stale.status_code, 409)
+        viewer = User.objects.create_user(username="cal-viewer", email="cal-viewer@example.com", is_staff=True)
+        viewer.user_permissions.add(Permission.objects.get(content_type__app_label="core", codename="view_player"))
+        self.client.force_login(viewer)
+        self.assertEqual(self.client.get(url).status_code, 403)
+
     def test_speaker_test_sounds_only_an_online_output_of_this_player(self):
         url = reverse("admin:core_player_room_test", args=[self.player.pk])
         self.register([0, 1])

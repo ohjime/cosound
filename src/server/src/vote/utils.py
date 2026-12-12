@@ -163,7 +163,7 @@ def local_discussion_context(request, program, page_number=1, form=None):
 
 
 def build_vote_page_context(request):
-    from core.renderer import render_markdown
+    from core.renderer import render_markdown, render_player_bio
 
     context = build_vote_context(request)
     player = context["player"]
@@ -176,7 +176,11 @@ def build_vote_page_context(request):
     )
     context.update(
         program=program,
-        body_html=render_markdown(program.post.article) if program else "",
+        player_bio_html=render_player_bio(player.bio) if player and player.bio.strip() else "",
+        body_html=(
+            render_markdown(program.post.article, preserve_line_breaks=True)
+            if program else ""
+        ),
     )
     if program:
         context.update(local_discussion_context(request, program))
@@ -204,34 +208,6 @@ def get_throttle_seconds_left(listener, window: timedelta = VOTE_THROTTLE_WINDOW
     if now - last_vote_at >= window:
         return 0
     return math.ceil((last_vote_at + window - now).total_seconds())
-
-
-def serialize_recent_votes(player, limit=10):
-    """Most recent votes at this player, newest first."""
-    from vote.models import Vote
-
-    if player is None:
-        return []
-    votes = (
-        Vote.objects.filter(player=player)
-        .select_related("voter__user", "player")
-        .order_by("-created_at")[:limit]
-    )
-    now = timezone.now()
-    out = []
-    for v in votes:
-        out.append(
-            {
-                "id": v.id,
-                "voter_username": v.voter.user.username,
-                "voter_avatar_url": v.voter.user.avatar_url,
-                "player_name": v.player.name,
-                "pleasant": v.pleasant,
-                "section": v.section or "",
-                "seconds_ago": int((now - v.created_at).total_seconds()),
-            }
-        )
-    return out
 
 
 def _last_vote_at(listener):

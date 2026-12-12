@@ -93,6 +93,7 @@ def get_player(request) -> dict:
         "photo": request.build_absolute_uri(player.photo.url) if player.photo else "",
         "runtime": {
             "state_refresh_interval_seconds": player.state_refresh_interval_seconds,
+            "output_delays_ms": player.output_delays_ms,
         },
         "chime": {
             "url": request.build_absolute_uri(chime.url) if chime else "",

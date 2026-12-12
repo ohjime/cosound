@@ -322,7 +322,7 @@ class PlayerUIUpdateTests(unittest.IsolatedAsyncioTestCase):
         listening = asyncio.Event()
         cancelled = asyncio.Event()
 
-        async def listen(api_key, refresh, status, *, on_vote, on_test_output, on_mix):
+        async def listen(api_key, refresh, status, *, on_vote, on_test_output, on_mix, on_calibration):
             self.assertEqual(api_key, "key")
             status("Connected")
             on_vote()

@@ -12,6 +12,7 @@ from django.db import transaction
 from django.http import Http404, HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse
 from django.urls import path, reverse
 from django.utils.safestring import mark_safe
+from django.utils.text import Truncator
 from django.utils.html import format_html
 from django.template.loader import render_to_string
 from django_file_form.model_admin import FileFormAdmin, FileFormAdminMixin
@@ -23,9 +24,10 @@ from unfold.forms import AdminPasswordChangeForm, UserChangeForm, UserCreationFo
 from taggit.models import Tag
 
 from core.models import Manager, User, Sound, Player, Listener, Cosound, Artist, Set, Comment, PlayerProgram, ProgramTrackReverb, Post, Prediction
-from core.forms import PlayerProgramForm, ProgramTrackReverbForm, SoundForm
+from core.forms import PlayerForm, PlayerProgramForm, ProgramTrackReverbForm, SoundForm
 from core.post_admin import PostAdmin, PostLinkAdmin
 from core.player_events import publish_output_test
+from core.speaker_calibration import room_calibration
 from core.spatial_room import (
     InvalidGroup, LayoutConflict, LayoutEdit, OutputTest, SpeakerEdit,
     apply_layout, edit_speakers, online_channels, room_snapshot,
@@ -367,6 +369,7 @@ class PlayerProgramAdmin(FileFormAdminMixin, PostLinkAdmin):
 
 @admin.register(Player)
 class PlayerAdmin(ModelAdmin):
+    form = PlayerForm
     change_form_outer_before_template = "admin/room_layout.html"
     list_display = ["name", "manager", "sleeping", "activated_at"]
     list_filter = [("name", FieldTextFilter), "sleeping"]
@@ -400,6 +403,7 @@ class PlayerAdmin(ModelAdmin):
                     "program",
                     "program_edit_link",
                     "program_effects_enabled",
+                    "mix_transition_seconds",
                     "playing_display",
                 ],
             },
@@ -480,6 +484,8 @@ class PlayerAdmin(ModelAdmin):
     def get_urls(self):
         urls = super().get_urls()
         custom = [
+            path("<int:object_id>/room-layout/calibration/",
+                 self.admin_site.admin_view(self.room_calibration_view), name="core_player_calibration"),
             path(
                 "<int:object_id>/room-layout/",
                 self.admin_site.admin_view(self.room_layout_view),
@@ -524,6 +530,14 @@ class PlayerAdmin(ModelAdmin):
             return JsonResponse({"error": str(exc)}, status=409)
         except ValueError:
             return JsonResponse({"error": "Invalid room edit. Check the node IDs and coordinates."}, status=400)
+
+    def room_calibration_view(self, request, object_id):
+        player = self.get_object(request, object_id)
+        if player is None:
+            raise Http404
+        if not self.has_change_permission(request, player):
+            raise PermissionDenied
+        return room_calibration(request, player)
 
     def room_test_view(self, request, object_id):
         """Sound one output alone so an operator can find it in the room."""
@@ -860,7 +874,23 @@ class CosoundAdmin(ModelAdmin):
 
 @admin.register(Comment)
 class CommentAdmin(ModelAdmin):
-    list_display = ["user", "post", "created_at"]
+    list_display = ["comment_preview", "post", "username", "created_at"]
+    list_select_related = ["post", "user"]
     list_filter = ["created_at"]
     search_fields = ["user__username", "post__title", "body"]
     readonly_fields = ["post", "user", "body", "created_at"]
+
+    @admin.display(description="Comment")
+    def comment_preview(self, obj):
+        return Truncator(" ".join(obj.body.split())).chars(100)
+
+    @admin.display(description="Username", ordering="user__username")
+    def username(self, obj):
+        if not obj.user.is_anonymous_account:
+            return obj.user.username
+        return format_html(
+            '<span class="inline-flex items-center gap-1.5">{}'
+            '<span class="material-symbols-outlined" role="img" '
+            'aria-label="Anonymous account" title="Anonymous account">person_off</span></span>',
+            obj.user.username,
+        )

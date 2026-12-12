@@ -3,30 +3,43 @@
     Home
 {% endblock title %}
 {% block content %}
-    <c-core-loader hx_get="{% url 'app:home_initial' %}" />
+    {% url 'app:home_initial' as initial_url %}
+    {% if home_tab != "explore" %}
+        <c-core-loader hx_get="{{ initial_url }}?tab={{ home_tab }}" />
+    {% else %}
+        <c-core-loader hx_get="{{ initial_url }}" />
+    {% endif %}
 {% endblock content %}
 {% partialdef initial %}
-    <div class="min-h-dvh w-full flex flex-col items-center justify-center gap-6 py-10 motion-delay-200 motion-preset-expand">
+    {% with delay="motion-safe:motion-delay-200" %}
+    <div data-home-intro="{{ delay }} {{ home_intro_motion }}" class="min-h-dvh w-full flex flex-col items-center justify-center gap-6 py-10 {{ delay }} {{ home_intro_motion }}">
         <!-- Header -->
-        <div class="motion-preset-blur-down-lg motion-duration-700 motion-delay-700 w-full flex justify-center">
+        <div class="motion-safe:motion-preset-blur-down-lg motion-duration-700 motion-delay-700 w-full flex justify-center">
             <c-core-header />
         </div>
         <!-- Deck stack -->
-        <div class="motion-preset-blur-down motion-duration-700 motion-delay-500 w-full flex flex-col items-center">
+        <div data-home-stage="{{ home_tab }}" class="motion-safe:motion-preset-blur-down motion-duration-700 motion-delay-500 w-full flex flex-col items-center">
             <div class="h-fit w-full flex flex-col items-center -mt-5">
-                <!-- The tab bar is the page's primary navigation, so it is
-                     always on screen — no reveal, no crossfade, nothing gated
-                     on playback state. -->
+                <!-- Keep tabs outside the animated content so they remain usable while loading. -->
                 <div class="flex flex-col gap-1.5 pb-6 items-center justify-center w-full">
-                    <c-app-navigation-tabs />
+                    <c-app-navigation-tabs home_tab="{{ home_tab }}" />
                 </div>
                 <div id="tab_content"
                      role="region"
                      aria-label="Selected home section"
-                     class="flex w-full flex-col items-center">{% include "app/home.html#tab_explore" %}</div>
+                     class="flex w-full flex-col items-center">
+                    {% if home_tab == "about" %}
+                        {% include "app/home.html#tab_about" %}
+                    {% elif home_tab == "library" %}
+                        {% include "app/home.html#tab_library" %}
+                    {% else %}
+                        {% include "app/home.html#tab_explore" %}
+                    {% endif %}
+                </div>
             </div>
         </div>
     </div>
+    {% endwith %}
 {% endpartialdef %}
 <!-- The EXPLORE tab uses the same fragment as the standalone Explore page. -->
 {% partialdef tab_explore %}

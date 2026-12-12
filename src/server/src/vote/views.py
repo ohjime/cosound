@@ -1,9 +1,11 @@
 import json
 
 from django.db import IntegrityError, transaction
+from django.db.models import OuterRef, Subquery
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from core.forms import CommentForm
@@ -20,7 +22,6 @@ from vote.utils import (
     record_listener_presence,
     resolve_vote_attribution,
     serialize_player_for_carousel,
-    serialize_recent_votes,
 )
 
 
@@ -44,6 +45,40 @@ def vote_tab(request):
 @require_GET
 def vote_about(request):
     return render(request, "app/home.html#tab_about")
+
+
+@never_cache
+@require_GET
+def recent_voters(request):
+    player = get_object_or_404(
+        Player, token=request.GET.get("player", ""),
+        program__post__publication_date__isnull=False,
+    )
+    room_votes = Vote.objects.filter(player=player)
+    newest_vote = room_votes.filter(voter_id=OuterRef("voter_id")).order_by(
+        "-created_at", "-pk"
+    ).values("pk")[:1]
+    votes = (
+        room_votes.filter(pk=Subquery(newest_vote))
+        .select_related("voter__user")
+        .order_by("-created_at", "-pk")[:3]
+    )
+    show_names = request.user.is_authenticated and not request.user.is_anonymous_account
+    rows = []
+    for vote in votes:
+        voter = vote.voter.user
+        anonymous = voter.is_anonymous_account
+        # Guest aliases and avatars are their CoSound persona. Keep the existing
+        # visibility rule for registered accounts and redact all profiles for signed-out visitors.
+        show_profile = request.user.is_authenticated if anonymous else show_names
+        rows.append({
+            "name": voter.username if show_profile else "Anonymous voter" if anonymous else "Listener",
+            "avatar_url": voter.avatar_url if show_profile else "",
+            "anonymous": anonymous,
+            "action": "Upvoted" if vote.pleasant == Vote.UPVOTE else "Downvoted",
+            "voted_at": vote.created_at,
+        })
+    return render(request, "vote/recent_voters.html", {"recent_voters": rows})
 
 
 def get_player_program(request, slug):
@@ -229,7 +264,6 @@ def submit_vote(request):
             response["HX-Trigger"] = json.dumps(
                 {
                     "vote-success": {
-                        "voters": serialize_recent_votes(player),
                         "seconds_left": get_throttle_seconds_left(listener),
                     }
                 }

@@ -1,11 +1,16 @@
 from django.contrib import admin, messages
+from django.core.exceptions import PermissionDenied
+from django.http import HttpResponseBadRequest, HttpResponseNotAllowed
+from django.shortcuts import render
+from django.urls import path
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from unfold.admin import ModelAdmin
 
-from core.forms import PostForm
+from core.forms import POST_TYPOGRAPHY_FIELDS, VOTE_SPACING_FIELDS, PostForm, PostPreviewForm
+from core.renderer import render_markdown
 
 
 class PostAdmin(ModelAdmin):
@@ -31,8 +36,36 @@ class PostAdmin(ModelAdmin):
     def get_fieldsets(self, request, obj=None):
         return [
             (None, {"fields": self.content_fields}),
+            ("Typography", {"fields": POST_TYPOGRAPHY_FIELDS}),
+            ("Voting page heading", {"fields": ("vote_hide_playing", "vote_hide_room_name", "vote_room_label", "vote_heading_text", "vote_heading_font", "vote_heading_size", "vote_heading_style")}),
+            ("Voting page spacing", {"fields": VOTE_SPACING_FIELDS}),
             ("Publishing", {"fields": ["publication_control"]}),
         ]
+
+    def get_urls(self):
+        return [
+            path("preview/", self.admin_site.admin_view(self.preview), name="core_post_preview"),
+            *super().get_urls(),
+        ]
+
+    def preview(self, request):
+        if request.method != "POST":
+            return HttpResponseNotAllowed(["POST"])
+        if not (self.has_change_permission(request) or self.has_add_permission(request)):
+            raise PermissionDenied
+        form = PostPreviewForm(request.POST)
+        if not form.is_valid():
+            return HttpResponseBadRequest("Enter a valid text size and alignment.")
+        post = form.instance
+        if not post.publication_date:
+            post.publication_date = timezone.now()
+        return render(request, "admin/core/post_preview.html", {
+            "post": post,
+            "body_html": render_markdown(
+                post.article or "Your post description will appear here.\nTry another font to compare.",
+                preserve_line_breaks=True,
+            ),
+        })
 
     @admin.display(description="Publication")
     def publication_control(self, obj):

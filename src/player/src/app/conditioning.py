@@ -56,19 +56,25 @@ def _hf_shelf(data: np.ndarray, fs: int) -> np.ndarray:
     n = data.shape[0]
     if n < 16:
         return data
-    freqs = np.fft.rfftfreq(n, 1.0 / fs)
-    shelf = 10 ** (HF_SHELF_DB / 20.0)
-    gain = np.ones_like(freqs)
-    ramp = (freqs - HF_SHELF_LO) / (HF_SHELF_HI - HF_SHELF_LO)
-    ramp = np.clip(ramp, 0.0, 1.0)
-    # Smooth cosine transition from 1.0 down to the shelf gain.
-    gain = 1.0 + (shelf - 1.0) * (0.5 - 0.5 * np.cos(np.pi * ramp))
-    out = np.empty_like(data)
+    # Build the response in one float64 array. Preserve arithmetic order and
+    # FFT precision to keep existing conditioned caches compatible.
+    gain = np.fft.rfftfreq(n, 1.0 / fs)
+    gain -= HF_SHELF_LO
+    gain /= HF_SHELF_HI - HF_SHELF_LO
+    np.clip(gain, 0.0, 1.0, out=gain)
+    gain *= np.pi
+    np.cos(gain, out=gain)
+    gain *= -0.5
+    gain += 0.5
+    gain *= 10 ** (HF_SHELF_DB / 20.0) - 1.0
+    gain += 1.0
+    # Reuse our owned input as output. Drop the forward spectrum before the
+    # inverse transform instead of retaining both spectra across channels.
     for c in range(data.shape[1]):
-        spec = np.fft.rfft(data[:, c])
-        out[:, c] = np.fft.irfft(spec * gain, n)
-    return out.astype(np.float32)
-
+        weighted = np.fft.rfft(data[:, c]) * gain
+        data[:, c] = np.fft.irfft(weighted, n)
+        del weighted
+    return data
 
 def _loop_crossfade(data: np.ndarray, fs: int) -> np.ndarray:
     """Fold the tail into the head so the loop point is seamless."""
@@ -79,7 +85,8 @@ def _loop_crossfade(data: np.ndarray, fs: int) -> np.ndarray:
     fade_in = np.linspace(0.0, 1.0, x, dtype=np.float32)[:, None]
     fade_out = 1.0 - fade_in
     blended = data[-x:] * fade_out + data[:x] * fade_in
-    return np.concatenate([blended, data[x:-x]], axis=0).astype(np.float32)
+    data[:x] = blended
+    return data[:-x]
 
 
 def _normalize(data: np.ndarray, fs: int, target_lufs: float) -> np.ndarray:
@@ -95,11 +102,22 @@ def _normalize(data: np.ndarray, fs: int, target_lufs: float) -> np.ndarray:
     if gain is None:
         rms = float(np.sqrt(np.mean(np.square(data)))) or 1e-9
         gain = (10 ** (target_lufs / 20.0)) / rms
-    data = data * gain
-    peak = float(np.max(np.abs(data))) if data.size else 0.0
-    if peak > PEAK_CEILING:
-        data = data * (PEAK_CEILING / peak)
-    return data.astype(np.float32)
+    # Scaling by positive gain preserves the extrema. Compute the limiter
+    # from just those samples, then apply the original operations in blocks
+    # so a float64 loudness gain does not allocate a full float64 track.
+    limiter = None
+    if data.size:
+        extrema = np.array([data.min(), data.max()], dtype=data.dtype) * gain
+        peak = float(np.max(np.abs(extrema)))
+        if peak > PEAK_CEILING:
+            limiter = PEAK_CEILING / peak
+    for start in range(0, len(data), 65536):
+        block = data[start : start + 65536]
+        scaled = block * gain
+        if limiter is not None:
+            scaled *= limiter
+        block[:] = scaled
+    return data
 
 
 def _signature(src_path: str, target_fs: int, target_lufs: float) -> str:

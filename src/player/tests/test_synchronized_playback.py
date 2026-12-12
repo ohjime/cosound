@@ -61,6 +61,16 @@ class SynchronizedPlaybackTests(unittest.TestCase):
         player._audio_callback(output, frames, timing, None)
         return output[:, 0]
 
+    def test_calibration_chirp_uses_the_same_output_delay_as_the_mix(self):
+        first, corrected = self.player(), self.player()
+        corrected.set_output_delay(23)
+        first.schedule_calibration([0], [1010])
+        corrected.schedule_calibration([0], [1010])
+        baseline = self.render(first, 1010.01, 256)
+        self.assertGreater(float(np.max(np.abs(baseline))), 0.001)
+        self.assertFalse(np.any(self.render(corrected, 1010.01, 256)))
+        np.testing.assert_allclose(self.render(corrected, 1010.033, 256), baseline, atol=1e-7)
+
     def test_different_start_times_output_latencies_and_device_clock_origins_align(self):
         signal = np.sin(np.arange(48000) * 2 * np.pi * 71 / 48000).astype(np.float32)[:, None] * 0.1
         first, late = self.player(), self.player(anchor=(800, 100))

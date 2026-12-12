@@ -234,7 +234,7 @@ class SpatialRoomTests(TestCase):
             return response.json()
         session = command("walk_start", outputs=[i + ":0" for i in ids])["session"]
         measurements = []
-        delays = [0, 23, -12, 0]
+        delays = [0, 156, -12, 0]
         with patch("core.speaker_calibration.publish_calibration", return_value=True) as publish:
             for idx, (delay, instant) in enumerate(zip(delays, [100.0, 110.0, 120.0, 130.0], strict=True)):
                 cache.delete(f"room-speaker-calibration:{self.player.pk}")
@@ -258,11 +258,11 @@ class SpatialRoomTests(TestCase):
         self.assertEqual(bad.status_code, 400)
         measurements[1]["arrivals"][-1] = None
         report = command("walk_finish", session=session, measurements=measurements)
-        self.assertEqual(report["delays_ms"], [23, 0, 35])
+        self.assertEqual(report["delays_ms"], [156, 0, 168])
         self.assertEqual(self.state()["runtime"]["output_delays_ms"], {})
         with self.captureOnCommitCallbacks(execute=False):
             command("walk_save", ticket=report["ticket"])
-        self.assertEqual(self.state()["runtime"]["output_delays_ms"], {ids[0]: 23, ids[1]: 0, ids[2]: 35})
+        self.assertEqual(self.state()["runtime"]["output_delays_ms"], {ids[0]: 156, ids[1]: 0, ids[2]: 168})
 
     def test_speaker_test_sounds_only_an_online_output_of_this_player(self):
         url = reverse("admin:core_player_room_test", args=[self.player.pk])

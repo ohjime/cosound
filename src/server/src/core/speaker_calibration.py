@@ -13,7 +13,8 @@ from core.player_events import notify_players_changed, publish_calibration
 from core.spatial_room import online_channels, room_snapshot
 
 SALT = "cosound.room.calibration.v1"
-MAX_DELAY_MS = 150
+MAX_DELAY_MS = 250
+LEGACY_MAX_DELAY_MS = 150
 
 
 def room_calibration(request, player):
@@ -62,7 +63,7 @@ def room_calibration(request, player):
             pid, uid, instances, old = signing.loads(data.get("ticket", ""), salt=SALT, max_age=180)
             delta = data.get("relative_ms")
             if (pid != player.pk or uid != str(request.user.pk) or type(delta) not in (int, float)
-                    or not math.isfinite(delta) or abs(delta) > MAX_DELAY_MS):
+                    or not math.isfinite(delta) or abs(delta) > LEGACY_MAX_DELAY_MS):
                 raise ValueError
             with transaction.atomic():
                 locked = Player.objects.select_for_update().get(pk=player.pk)
@@ -73,7 +74,7 @@ def room_calibration(request, player):
                 # including their existing corrections. Remove those first.
                 raw = delta - (old[1] - old[0])
                 new = [round(max(0, raw), 2), round(max(0, -raw), 2)]
-                if max(new) > MAX_DELAY_MS:
+                if max(new) > LEGACY_MAX_DELAY_MS:
                     raise ValueError
                 current.update(zip(instances, new, strict=True))
                 locked.output_delays_ms = current

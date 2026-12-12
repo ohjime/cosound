@@ -71,6 +71,17 @@ class SynchronizedPlaybackTests(unittest.TestCase):
         self.assertFalse(np.any(self.render(corrected, 1010.01, 256)))
         np.testing.assert_allclose(self.render(corrected, 1010.033, 256), baseline, atol=1e-7)
 
+    def test_walk_calibration_applies_a_156_ms_correction_without_clamping(self):
+        first, corrected = self.player(), self.player()
+        corrected.set_output_delay(156)
+        corrected.set_output_delay(251)
+        first.schedule_calibration([0], [1010])
+        corrected.schedule_calibration([0], [1010])
+        expected = self.render(first, 1010.02, 256)
+        self.assertGreater(float(np.max(np.abs(expected))), 0.1)
+        self.assertFalse(np.any(self.render(corrected, 1010.020, 256)))
+        np.testing.assert_allclose(self.render(corrected, 1010.176, 256), expected, atol=1e-7)
+
     def test_calibration_chirp_is_audible_and_below_full_scale(self):
         player = self.player()
         player.schedule_calibration([0], [1010])

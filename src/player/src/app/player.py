@@ -42,6 +42,7 @@ LOCAL_ENTRY_FADE_SECONDS = 15.0
 RESUME_GAP_SECONDS = 1.0
 # 16 dB above the original chirp, still with 6 dB of digital headroom.
 CALIBRATION_CHIRP_PEAK = 0.50
+MAX_CALIBRATION_DELAY_MS = 250
 
 
 def _levels_of(buffers, sample_rate):
@@ -211,7 +212,7 @@ class SoundDevicePlayer(CommunalPlayer):
             ]
 
     def set_output_delay(self, milliseconds):
-        if type(milliseconds) in (float, int) and 0 <= milliseconds <= 150:
+        if type(milliseconds) in (float, int) and 0 <= milliseconds <= MAX_CALIBRATION_DELAY_MS:
             self._calibration_delay_s = milliseconds / 1000.0
 
     def quiet_for_calibration(self, start, end):

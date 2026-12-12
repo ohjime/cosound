@@ -40,6 +40,8 @@ LOCAL_ENTRY_FADE_SECONDS = 15.0
 # Longer than any normal buffer interval, short enough that a real outage is
 # caught on the first buffer back.
 RESUME_GAP_SECONDS = 1.0
+# About 11 dB above the original chirp, while still below full scale.
+CALIBRATION_CHIRP_PEAK = 0.28
 
 
 def _levels_of(buffers, sample_rate):
@@ -213,13 +215,13 @@ class SoundDevicePlayer(CommunalPlayer):
             self._calibration_delay_s = milliseconds / 1000.0
 
     def schedule_calibration(self, channels, times):
-        """Generate quiet matched chirps off the audio thread."""
+        """Generate matched chirps off the audio thread."""
         now = self.clock.server_time()
         if now is None or not getattr(self, "_dac_timing_available", False):
             return
         end = 0.065
         t = np.arange(round(self.fs * end)) / self.fs
-        tone = (0.08 * np.sin(2 * np.pi * (800 * t + 800 / end * t**2))
+        tone = (CALIBRATION_CHIRP_PEAK * np.sin(2 * np.pi * (800 * t + 800 / end * t**2))
                 * np.hanning(len(t))).astype(np.float32)
         active = [t for t in times if now + 0.12 < t < now + 20]
         if not active:

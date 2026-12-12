@@ -71,6 +71,15 @@ class SynchronizedPlaybackTests(unittest.TestCase):
         self.assertFalse(np.any(self.render(corrected, 1010.01, 256)))
         np.testing.assert_allclose(self.render(corrected, 1010.033, 256), baseline, atol=1e-7)
 
+    def test_calibration_chirp_is_audible_and_below_full_scale(self):
+        player = self.player()
+        player.schedule_calibration([0], [1010])
+        audio = self.render(player, 1010.0, 3120)
+        peak = float(np.max(np.abs(audio)))
+        self.assertGreater(peak, 0.27)
+        self.assertLessEqual(peak, 0.28)
+        self.assertFalse(np.any(self.render(player, 1010.07)))
+
     def test_different_start_times_output_latencies_and_device_clock_origins_align(self):
         signal = np.sin(np.arange(48000) * 2 * np.pi * 71 / 48000).astype(np.float32)[:, None] * 0.1
         first, late = self.player(), self.player(anchor=(800, 100))

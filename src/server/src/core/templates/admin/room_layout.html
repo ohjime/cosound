@@ -81,6 +81,17 @@
             </div>
         </div>
         <p class="room-layout__help" id="room-layout-help">Drag a node, or select one from the list and click the map. Arrow keys move the selected node. Test plays four short bursts of noise from that speaker alone. Off silences a channel with nothing attached.</p>
+        <details>
+            <summary>Calibrate speaker timing</summary>
+            <div data-calibration-url="{% url 'admin:core_player_calibration' original.pk %}">
+                <p>Keep receivers awake. Place the phone evenly between these speakers, quiet the room, and record the test chirps. The recording stays in this browser.</p>
+                <label>Speaker A <select aria-label="Speaker A"></select></label>
+                <label>Speaker B <select aria-label="Speaker B"></select></label>
+                <button type="button" data-calibration-start disabled>Measure</button>
+                <button type="button" data-calibration-apply hidden>Apply delay</button>
+                <p data-calibration-status role="status"></p>
+            </div>
+        </details>
         <footer class="room-layout__footer">
             <span data-status role="status">Loading room…</span>
             <div>
@@ -90,4 +101,5 @@
         </footer>
     </section>
     <script src="{% static 'core/js/room_layout.js' %}" defer></script>
+    <script src="{% static 'core/js/speaker_calibration.js' %}" defer></script>
 {% endif %}

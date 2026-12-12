@@ -120,7 +120,7 @@ async def _clock_messages(websocket, clock: ServerClock, refresh):
 
 async def _receive_changes(websocket, refresh: Callable[[], None], status,
                            on_vote=None, seen_votes=None, clock=None,
-                           on_test_output=None, on_mix=None) -> None:
+                           on_test_output=None, on_mix=None, on_calibration=None) -> None:
     if seen_votes is None:
         seen_votes = deque(maxlen=512)
     # A successful handshake isn't sufficient: the server must have joined the
@@ -156,6 +156,18 @@ async def _receive_changes(websocket, refresh: Callable[[], None], status,
                     refresh()
         elif event.get("type") in ("player.changed", "player.ready"):
             refresh()
+        elif event.get("type") == "player.calibration" and on_calibration is not None and clock_enabled:
+            slots = event.get("slots")
+            if isinstance(slots, list) and len(slots) <= 2:
+                for slot in slots:
+                    if not isinstance(slot, dict):
+                        continue
+                    instance, channels, times = (slot.get(key) for key in ("instance_id", "channels", "times"))
+                    if (type(instance) is str and type(channels) is list and 1 <= len(channels) <= 64
+                            and all(type(c) is int and c >= 0 for c in channels)
+                            and type(times) is list and 1 <= len(times) <= 8
+                            and all(finite_number(t) for t in times)):
+                        on_calibration(instance, channels, times)
         elif event.get("type") == "player.test_output" and on_test_output is not None:
             # Every instance on the token hears it; only the named one plays.
             instance_id = event.get("instance_id")
@@ -188,6 +200,7 @@ async def watch_player_changes(
     clock: ServerClock | None = None,
     on_test_output: Callable[[str, list[int]], None] | None = None,
     on_mix: Callable[[dict], None] | None = None,
+    on_calibration: Callable[[str, list[int], list[float]], None] | None = None,
 ) -> None:
     """Listen until cancelled, reconnecting with bounded, jittered backoff.
 
@@ -225,7 +238,7 @@ async def watch_player_changes(
             ) as websocket:
                 await _receive_changes(
                     websocket, refresh, status, on_vote, seen_votes, clock,
-                    on_test_output=on_test_output, on_mix=on_mix,
+                    on_test_output=on_test_output, on_mix=on_mix, on_calibration=on_calibration,
                 )
         except asyncio.CancelledError:
             raise

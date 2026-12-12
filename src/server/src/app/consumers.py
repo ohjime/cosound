@@ -202,6 +202,13 @@ class PlayerConsumer(AsyncJsonWebsocketConsumer):
                 message["play_at"] = play_at
             await self.send_json(message)
 
+    async def player_calibration(self, event):
+        # Produced only by the authenticated room-admin endpoint.
+        if await self._authorized():
+            await self.send_json({
+                "type": "player.calibration", "schema_version": 1, "slots": event["slots"],
+            })
+
     async def player_test_output(self, event):
         instance_id = event.get("instance_id")
         channels = event.get("channels")

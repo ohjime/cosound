@@ -132,3 +132,14 @@ def publish_output_test(player_id, instance_id, channels):
         logger.warning("Could not publish speaker test", exc_info=True)
         return False
     return True
+
+
+def publish_calibration(player_id, slots):
+    try:
+        async_to_sync(_send_player_changes)((player_id,), {
+            "type": "player.calibration", "schema_version": 1, "slots": slots,
+        })
+    except Exception:
+        logger.warning("Could not send speaker calibration", exc_info=True)
+        return False
+    return True

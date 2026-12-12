@@ -688,9 +688,16 @@ class CosoundPlayerApp(App):
             self.api_key, self.refresh_cosound, self._show_live_status,
             on_vote=self.player.play_vote_chime,
             on_test_output=self._test_output,
+            on_calibration=self._calibrate_output,
             on_mix=self.refresh_cosound,
             **timing,
         )
+
+    def _calibrate_output(self, instance_id, channels, times):
+        if self.presence is None or instance_id != self.presence["instance_id"]:
+            return
+        if all(channel in self.presence["channels"] for channel in channels):
+            self.player.schedule_calibration(channels, times)
 
     def _test_output(self, instance_id: str, channels: list[int]) -> None:
         """Play the room map's Test burst if it names this player's outputs."""
@@ -833,6 +840,10 @@ class CosoundPlayerApp(App):
             # as soon as the authoritative snapshot arrives so a missing or corrupt
             # layer cannot indefinitely delay a changed fallback poll interval.
             self.call_from_thread(self._sync_state_refresh_interval, info)
+            if self.presence and hasattr(self.player, "set_output_delay"):
+                delays = (info.get("runtime") or {}).get("output_delays_ms") or {}
+                self.player.set_output_delay(delays.get(self.presence["instance_id"], 0))
+
             # Program changes can bring a new chime even when a sound download
             # fails. Install it independently of the layer transition.
             try:

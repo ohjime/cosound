@@ -27,6 +27,7 @@ from core.models import Manager, User, Sound, Player, Listener, Cosound, Artist,
 from core.forms import PlayerForm, PlayerProgramForm, ProgramTrackReverbForm, SoundForm
 from core.post_admin import PostAdmin, PostLinkAdmin
 from core.player_events import publish_output_test
+from core.speaker_calibration import room_calibration
 from core.spatial_room import (
     InvalidGroup, LayoutConflict, LayoutEdit, OutputTest, SpeakerEdit,
     apply_layout, edit_speakers, online_channels, room_snapshot,
@@ -483,6 +484,8 @@ class PlayerAdmin(ModelAdmin):
     def get_urls(self):
         urls = super().get_urls()
         custom = [
+            path("<int:object_id>/room-layout/calibration/",
+                 self.admin_site.admin_view(self.room_calibration_view), name="core_player_calibration"),
             path(
                 "<int:object_id>/room-layout/",
                 self.admin_site.admin_view(self.room_layout_view),
@@ -527,6 +530,14 @@ class PlayerAdmin(ModelAdmin):
             return JsonResponse({"error": str(exc)}, status=409)
         except ValueError:
             return JsonResponse({"error": "Invalid room edit. Check the node IDs and coordinates."}, status=400)
+
+    def room_calibration_view(self, request, object_id):
+        player = self.get_object(request, object_id)
+        if player is None:
+            raise Http404
+        if not self.has_change_permission(request, player):
+            raise PermissionDenied
+        return room_calibration(request, player)
 
     def room_test_view(self, request, object_id):
         """Sound one output alone so an operator can find it in the room."""

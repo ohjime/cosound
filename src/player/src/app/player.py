@@ -208,6 +208,25 @@ class SoundDevicePlayer(CommunalPlayer):
                 (self._vote_chime_degree, 0)
             ]
 
+    def set_output_delay(self, milliseconds):
+        if type(milliseconds) in (float, int) and 0 <= milliseconds <= 150:
+            self._calibration_delay_s = milliseconds / 1000.0
+
+    def schedule_calibration(self, channels, times):
+        """Generate quiet matched chirps off the audio thread."""
+        now = self.clock.server_time()
+        if now is None or not getattr(self, "_dac_timing_available", False):
+            return
+        end = 0.065
+        t = np.arange(round(self.fs * end)) / self.fs
+        tone = (0.08 * np.sin(2 * np.pi * (800 * t + 800 / end * t**2))
+                * np.hanning(len(t))).astype(np.float32)
+        active = [t for t in times if now + 0.12 < t < now + 20]
+        if not active:
+            return
+        with self.lock:
+            self._calibration_queue = [(t, tuple(dict.fromkeys(channels)), tone) for t in active]
+
     def test_output(self, channels):
         """Sound the identification burst on one speaker's channels, alone.
 
@@ -602,6 +621,8 @@ class SoundDevicePlayer(CommunalPlayer):
         self._last_callback_at = arrived
 
         server_time = self._server_output_time(time)
+        if server_time is not None:
+            server_time -= getattr(self, "_calibration_delay_s", 0.0)
 
         sources = []
         levels = {}
@@ -628,6 +649,18 @@ class SoundDevicePlayer(CommunalPlayer):
                     if position + frames < len(voice):
                         scheduled.append((degree, play_at))
                 self._scheduled_chimes = scheduled
+            calibration = []
+            if server_time is not None and getattr(self, "_calibration_queue", None):
+                pending = []
+                for when, channels, tone in self._calibration_queue:
+                    position = round((server_time - when) * self.fs)
+                    start = max(0, -position)
+                    end = min(frames, len(tone) - position)
+                    if end > start:
+                        calibration.append((start, end, channels, tone[position + start:position + end]))
+                    if position + frames < len(tone):
+                        pending.append((when, channels, tone))
+                self._calibration_queue = pending
             output_test = None
             testing = getattr(self, "_output_test", None)
             if testing is not None:
@@ -755,6 +788,8 @@ class SoundDevicePlayer(CommunalPlayer):
                     OUTPUT_TEST_PEAK_CEILING / test_peak,
                 ) / np.sqrt(len(channels))
                 mix[:len(samples), channels] += samples[:, np.newaxis] * test_gain
+        for start, end, channels, tone in calibration:
+            mix[start:end, channels] += tone[:, np.newaxis] / np.sqrt(len(channels))
         mix *= output_gain
         np.clip(mix, -1.0, 1.0, out=mix)
         outdata[:] = mix

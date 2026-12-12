@@ -547,6 +547,7 @@ class Player(DjangoDB.Model):
     )
     playing: Prediction = SchemaField(default=Prediction)
     playback_sync = DjangoDB.JSONField(default=dict, editable=False)
+    output_delays_ms = DjangoDB.JSONField(default=dict, editable=False)
     mix_transition_seconds = DjangoDB.FloatField(
         default=DEFAULT_MIX_TRANSITION_SECONDS,
         db_default=DEFAULT_MIX_TRANSITION_SECONDS,

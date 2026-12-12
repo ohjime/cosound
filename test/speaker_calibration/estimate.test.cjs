@@ -48,6 +48,12 @@ test("extracts five chirps in one stop of a longer phone recording", () => {
     }
     const arrivals = walkArrivals(samples, 9500, gaps);
     for (const [i, gap] of gaps.entries()) assert.ok(Math.abs(arrivals[i] - (12240 + gap)) < 1);
-    samples.fill(0, 14540 * RATE / 1000);
+    const last = 14540 * RATE / 1000;
+    const tone = samples.slice(last, last + 520);
+    // Replace the true last chirp with a chirp-like sound 168 ms late.
+    samples.fill(0, last, last + 520);
+    samples.set(tone, last + 168 * RATE / 1000);
+    assert.equal(walkArrivals(samples, 9500, gaps).at(-1), null);
+    samples.fill(0, 12240 * RATE / 1000, 12310 * RATE / 1000);
     assert.throws(() => walkArrivals(samples, 9500, gaps), /heard/);
 });

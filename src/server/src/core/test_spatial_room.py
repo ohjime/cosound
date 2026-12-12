@@ -256,6 +256,7 @@ class SpatialRoomTests(TestCase):
         bad = self.client.post(url, {"action": "walk_finish", "session": session, "measurements": invalid},
                                content_type="application/json")
         self.assertEqual(bad.status_code, 400)
+        measurements[1]["arrivals"][-1] = None
         report = command("walk_finish", session=session, measurements=measurements)
         self.assertEqual(report["delays_ms"], [23, 0, 35])
         self.assertEqual(self.state()["runtime"]["output_delays_ms"], {})

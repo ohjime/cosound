@@ -2,7 +2,7 @@
     const RATE = 8000;
     const LENGTH = Math.round(0.065 * RATE);
 
-    function findArrivals(recording, plan) {
+    function findArrivals(recording, plan, walk = false) {
         const tone = Float64Array.from({length: LENGTH}, (_, i) => {
             const t = i / RATE;
             return Math.sin(2 * Math.PI * (800 * t + 800 / 0.065 * t * t))
@@ -26,7 +26,7 @@
             if (score(i) < 0.24) continue;
             // Collapse each cluster of reflections into one candidate chirp.
             const last = peaks.at(-1);
-            if (last && i - last.first < 0.16 * RATE) {
+            if (last && i - last.first < (walk ? 0.012 : 0.16) * RATE) {
                 const value = score(i);
                 if (value > last.value) Object.assign(last, {at: i, value});
             } else {
@@ -34,20 +34,43 @@
             }
         }
         let best = null;
-        for (const anchor of peaks) {
-            const picked = [anchor];
-            for (const pulse of plan.slice(1)) {
-                const expected = anchor.at + (pulse.when_ms - plan[0].when_ms) * RATE / 1000;
-                const candidates = peaks.filter(p => Math.abs(p.at - expected) <= 0.19 * RATE);
-                if (candidates.length !== 1) break;
-                picked.push(candidates[0]);
+        if (walk) {
+            // A real burst is a train on one clock, not five independently
+            // plausible sounds. Try each peak against each scheduled position,
+            // so one missed chirp (even the first) cannot skew the result.
+            const offsets = plan.map(p => p.when_ms * RATE / 1000);
+            for (const peak of peaks) for (const offset of offsets) {
+                const zero = peak.at - offset;
+                const picked = offsets.map(target => peaks.reduce((match, candidate) => {
+                    if (Math.abs(candidate.at - zero - target) > .005 * RATE) return match;
+                    return !match || candidate.value > match.value ? candidate : match;
+                }, null));
+                const found = picked.filter(Boolean);
+                if (found.length < 4) continue;
+                const strength = found.reduce((sum, p) => sum + p.value, 0);
+                if (!best || found.length > best.count || (found.length === best.count &&
+                    (strength > best.strength * 1.25 ||
+                     (strength >= best.strength * .8 && zero < best.zero)))) {
+                    best = {picked, strength, zero, count: found.length};
+                }
             }
-            if (picked.length !== plan.length) continue;
-            const strength = picked.reduce((sum, p) => sum + p.value, 0);
-            if (!best || strength > best.strength) best = {picked, strength};
+        } else {
+            for (const anchor of peaks) {
+                const picked = [anchor];
+                for (const pulse of plan.slice(1)) {
+                    const expected = anchor.at + (pulse.when_ms - plan[0].when_ms) * RATE / 1000;
+                    const candidates = peaks.filter(p => Math.abs(p.at - expected) <= 0.19 * RATE);
+                    if (candidates.length !== 1) break;
+                    picked.push(candidates[0]);
+                }
+                if (picked.length !== plan.length) continue;
+                const strength = picked.reduce((sum, p) => sum + p.value, 0);
+                if (!best || strength > best.strength) best = {picked, strength};
+            }
         }
         if (!best) throw Error("Not all chirps were heard. Move the microphone closer, quiet the room, and retry.");
         const arrivals = best.picked.map(p => {
+            if (!p) return null;
             let position = p.at;
             let value = p.value;
             for (let i = Math.max(0, p.at - stride); i <= p.at + stride && i + LENGTH < recording.length; i++) {
@@ -79,7 +102,8 @@
         const first = Math.max(0, Math.floor(windowMs * RATE / 1000));
         const last = Math.min(samples.length, first + 7 * RATE);
         const plan = gaps.map(when_ms => ({when_ms}));
-        return findArrivals(samples.subarray(first, last), plan).map(ms => ms + first * 1000 / RATE);
+        return findArrivals(samples.subarray(first, last), plan, true)
+            .map(ms => ms === null ? null : ms + first * 1000 / RATE);
     }
 
     if (typeof module !== "undefined") module.exports = {estimate, walkArrivals, RATE};
@@ -251,9 +275,10 @@
                 const lo = Math.floor(at);
                 return raw[lo] * (1 - (at - lo)) + (raw[lo + 1] || 0) * (at - lo);
             });
-            const measurements = w.steps.map(({ticket, windowMs, gaps_ms}) => ({
-                ticket, arrivals: walkArrivals(samples, windowMs, gaps_ms),
-            }));
+            const measurements = w.steps.map(({ticket, windowMs, gaps_ms}, index) => {
+                try { return {ticket, arrivals: walkArrivals(samples, windowMs, gaps_ms)}; }
+                catch (_) { throw Error(`Fewer than four matching chirps at ${w.sequence[index].name}. Keep the mic close and retry the walk.`); }
+            });
             if (walk !== w) return;
             const report = await post({action: "walk_finish", session: w.session, measurements});
             if (walk !== w) return;

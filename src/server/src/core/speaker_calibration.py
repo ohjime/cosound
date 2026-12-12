@@ -150,21 +150,24 @@ def walk_calibration(data, player, user, available):
             sid, who, stamp, step, scheduled = record
             arrivals = sample.get("arrivals")
             if (sid, who, stamp, step) != (pid, uid, begun, index) or not isinstance(arrivals, list) or (
-                len(arrivals) != len(PULSES_MS) or any(
-                    type(t) not in (int, float) or not math.isfinite(t) or not 0 <= t <= WALK_TTL * 1000
+                len(arrivals) != len(PULSES_MS) or arrivals.count(None) > 1 or any(
+                    t is not None and (type(t) not in (int, float) or not math.isfinite(t) or not 0 <= t <= WALK_TTL * 1000)
                     for t in arrivals
                 )
             ):
                 raise ValueError
             if starts and scheduled - starts[-1] < 4000:
                 raise ValueError
-            residuals = sorted(observed - scheduled - gap for observed, gap in zip(arrivals, PULSES_MS, strict=True))
-            # Five observations must agree; use the central three to resist one noisy detection.
+            residuals = sorted(
+                observed - scheduled - gap for observed, gap in zip(arrivals, PULSES_MS, strict=True)
+                if observed is not None
+            )
+            # Reject jitter even after dropping one missing pulse in the browser.
             spread = residuals[-1] - residuals[0]
             if spread > 10:
                 return JsonResponse({"error": f"Chirps at stop {index + 1} varied by {spread:.1f} ms. Repeat the walk."}, status=400)
             starts.append(scheduled)
-            centres.append(sum(residuals[1:-1]) / 3)
+            centres.append(sum(residuals[1:-1]) / (len(residuals) - 2))
             spreads.append(round(spread, 1))
         duration = starts[-1] - starts[0]
         drift = centres[-1] - centres[0]

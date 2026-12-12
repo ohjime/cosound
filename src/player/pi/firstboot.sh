@@ -24,6 +24,11 @@ install -m 0644 "$BOOT/cosound-receiver.service" "$BOOT/cosound-setup.service" /
 rm -rf "$BOOT"
 sync
 
+# brcmfmac Wi-Fi power save makes the Pi miss connections other devices start
+# (SSH, ping) while it is idle. setup.sh reconnects once so it applies now.
+printf '%s\n' "[connection]" "wifi.powersave = 2" > /etc/NetworkManager/conf.d/99-cosound-wifi-powersave.conf
+chmod 0644 /etc/NetworkManager/conf.d/99-cosound-wifi-powersave.conf
+
 systemctl enable ssh || true
 systemctl start ssh || true
 systemctl daemon-reload

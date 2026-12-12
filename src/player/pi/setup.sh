@@ -60,4 +60,12 @@ install -d -m 0755 "$(dirname "$DONE")"
 touch "$DONE"
 systemctl disable cosound-setup.service >/dev/null 2>&1 || true
 rm -rf "$STAGE"
+
+# Apply the Wi-Fi power-save setting from firstboot.sh: reconnect once, a few
+# seconds after this unit finishes, so the install itself is never cut off.
+wifi=$(nmcli -t -f NAME,DEVICE connection show --active 2>/dev/null | awk -F: '$2 == "wlan0" {print $1; exit}')
+if [ -n "$wifi" ]; then
+    systemctl reload NetworkManager || true
+    systemd-run --quiet --on-active=5 --unit=cosound-wifi-reapply nmcli connection up "$wifi" || true
+fi
 say "done; cosound-receiver.service is running"

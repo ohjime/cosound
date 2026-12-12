@@ -33,13 +33,14 @@ The room admin now guides the operator to one physical speaker at a time.
 Choose one output per receiver; group multiple channels of one cabinet on the
 room map. With the phone about 30 cm from each cabinet, test five chirps per
 stop. Return to the first cabinet for one last five-chirp check. Keep the
-browser open throughout: the phone uses one continuous recording, capped at
-four minutes, and sends only chirp arrival times, never audio.
+browser open throughout: the phone uses one continuous audio clock, captures
+only the test windows, and sends chirp arrival times, never audio. The walk
+is capped at four minutes. If a stop fails, retry it before moving on.
 
 Updated receivers duck their normal audio only around each scheduled test,
 then automatically restore it without pausing the shared playback clock.
 The server removes the playback schedule and existing corrections, averages
-the middle three of five observations, and uses the repeat at the first
+the central observations from at least four matching chirps, and uses the repeat at the first
 cabinet to correct small phone-clock drift. It rejects inconsistent samples
 and requires explicit Apply before updating receiver delays. Measured delays
 are for the speakers' hardware paths at equal microphone distances, not

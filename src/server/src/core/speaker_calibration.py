@@ -80,6 +80,8 @@ def room_calibration(request, player):
                 locked.save(update_fields=["output_delays_ms"])
                 notify_players_changed([player.pk])
             return JsonResponse({"delays_ms": new})
+    except signing.SignatureExpired:
+        return JsonResponse({"error": "Calibration expired. Start a new walk."}, status=400)
     except (ValueError, TypeError, OverflowError, signing.BadSignature):
         pass
     return JsonResponse({"error": "Invalid calibration request or result. Try again."}, status=400)
@@ -127,7 +129,7 @@ def walk_calibration(data, player, user, available):
         endpoint = online_channels(pid, output)
         if output not in available or not endpoint or str(endpoint[0]) != instances[index % len(ids)]:
             return JsonResponse({"error": "This speaker is no longer online. Reconnect it and restart calibration."}, status=409)
-        if not cache.add(f"room-speaker-calibration:{pid}", 1, timeout=7):
+        if not cache.add(f"room-speaker-calibration:{pid}", 1, timeout=5.5):
             return JsonResponse({"error": "A chirp test is already running. Retry shortly."}, status=429)
         start = time.time() + 2
         if not publish_calibration(pid, [{
@@ -136,7 +138,7 @@ def walk_calibration(data, player, user, available):
         }], quiet=[start - .3, start + 3.1]):
             return JsonResponse({"error": "The receivers did not accept the test."}, status=503)
         ticket = signing.dumps([pid, uid, begun, index, round(start * 1000, 3)], salt=WALK_SALT + ".pulse")
-        return JsonResponse({"ticket": ticket, "gaps_ms": PULSES_MS, "wait_ms": 7100})
+        return JsonResponse({"ticket": ticket, "gaps_ms": PULSES_MS, "wait_ms": 5700})
 
     if action == "walk_finish":
         measurements = data.get("measurements")
@@ -157,7 +159,7 @@ def walk_calibration(data, player, user, available):
             ):
                 raise ValueError
             if starts and scheduled - starts[-1] < 4000:
-                raise ValueError
+                return JsonResponse({"error": "Two tests overlapped. Start a new walk; wait for each test to finish."}, status=400)
             residuals = sorted(
                 observed - scheduled - gap for observed, gap in zip(arrivals, PULSES_MS, strict=True)
                 if observed is not None
@@ -179,7 +181,7 @@ def walk_calibration(data, player, user, available):
         ]
         delays = [round(max(raw) - r, 2) for r in raw]
         if max(delays) > MAX_DELAY_MS:
-            raise ValueError
+            return JsonResponse({"error": f"The measured speaker gap was {max(delays):.0f} ms, above the {MAX_DELAY_MS} ms correction limit. No delays were saved."}, status=400)
         ticket = signing.dumps([pid, uid, instances, old, delays], salt=WALK_SALT + ".save")
         return JsonResponse({"ticket": ticket, "delays_ms": delays, "spreads_ms": spreads})
 

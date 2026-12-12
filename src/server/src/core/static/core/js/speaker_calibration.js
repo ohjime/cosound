@@ -106,7 +106,32 @@
             .map(ms => ms === null ? null : ms + first * 1000 / RATE);
     }
 
-    if (typeof module !== "undefined") module.exports = {estimate, walkArrivals, RATE};
+    function capturedArrivals(chunks, nativeRate, zeroFrame, gaps) {
+        const first = chunks[0]?.frame;
+        if (!Number.isSafeInteger(first) || first < zeroFrame) throw Error("No microphone samples were captured.");
+        let total = 0;
+        for (const chunk of chunks) {
+            if (chunk.frame !== first + total) throw Error("The microphone paused during this test.");
+            total += chunk.samples.length;
+        }
+        const raw = new Float32Array(total);
+        let write = 0;
+        for (const {samples} of chunks) {
+            raw.set(samples, write);
+            write += samples.length;
+        }
+        const stride = nativeRate / RATE;
+        const samples = Float32Array.from({length: Math.floor(raw.length / stride)}, (_, i) => {
+            const at = i * stride;
+            const lo = Math.floor(at);
+            return raw[lo] * (1 - (at - lo)) + (raw[lo + 1] || 0) * (at - lo);
+        });
+        const plan = gaps.map(when_ms => ({when_ms}));
+        const base = (first - zeroFrame) * 1000 / nativeRate;
+        return findArrivals(samples, plan, true).map(ms => ms === null ? null : ms + base);
+    }
+
+    if (typeof module !== "undefined") module.exports = {estimate, walkArrivals, capturedArrivals, RATE};
     if (typeof document === "undefined") return;
     const panel = document.querySelector("[data-calibration-url]");
     if (!panel) return;
@@ -156,7 +181,9 @@
     function cleanup(w) {
         if (!w) return;
         clearTimeout(w.timeout);
-        if (w.recorder?.state === "recording") w.recorder.stop();
+        w.cancelStop?.(Error("Calibration canceled."));
+        w.capture?.disconnect();
+        w.source?.disconnect();
         w.stream?.getTracks().forEach(track => track.stop());
         w.context?.close().catch(() => {});
         if (walk !== w) return;
@@ -203,7 +230,7 @@
             status.textContent = "Choose at least two speakers on different receivers.";
             return;
         }
-        if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder || !window.AudioContext) {
+        if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext || !window.AudioWorkletNode) {
             status.textContent = "Open this secure admin page in a browser with microphone access.";
             return;
         }
@@ -223,21 +250,15 @@
             const {session} = await post({action: "walk_start", outputs: selected.map(s => s.id)});
             if (walk !== w) { cleanup(w); return; }
             w.session = session;
-            w.recorder = new MediaRecorder(w.stream);
-            const chunks = [];
-            w.recording = new Promise((resolve, reject) => {
-                w.recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-                w.recorder.onstop = () => resolve(new Blob(chunks, {type: w.recorder.mimeType}));
-                w.recorder.onerror = () => reject(Error("The microphone recording was interrupted."));
-            });
-            w.recording.catch(() => {});
-            w.recorder.onstart = () => {
-                if (walk !== w) return;
-                w.zero = performance.now();
-                cancel.hidden = false;
-                showNext(w);
-            };
-            w.recorder.start();
+            await w.context.audioWorklet.addModule(panel.dataset.calibrationCapture);
+            if (walk !== w) { cleanup(w); return; }
+            w.source = w.context.createMediaStreamSource(w.stream);
+            w.capture = new AudioWorkletNode(w.context, "calibration-capture");
+            w.source.connect(w.capture);
+            w.capture.connect(w.context.destination);
+            w.zeroFrame = Math.floor(w.context.currentTime * w.context.sampleRate);
+            cancel.hidden = false;
+            showNext(w);
             w.timeout = setTimeout(() => {
                 if (walk !== w) return;
                 cleanup(w);
@@ -253,32 +274,34 @@
         const w = walk;
         if (!w || stepButton.disabled) return;
         const index = w.steps.length;
-        const windowMs = Math.max(0, performance.now() - w.zero - 700);
+        const stop = w.sequence[index];
         stepButton.disabled = true;
-        status.textContent = `Testing ${w.sequence[index].name}: stay still for five chirps…`;
+        status.textContent = `Testing ${stop.name}: stay still for five chirps…`;
         try {
+            const chunks = [];
+            w.capture.port.onmessage = ({data}) => {
+                if (data.samples) chunks.push(data);
+                if (data.done) w.finishStop?.();
+            };
+            w.capture.port.postMessage("start");
             const scheduled = await post({action: "walk_play", session: w.session, index});
             await new Promise(resolve => setTimeout(resolve, scheduled.wait_ms));
             if (walk !== w) return;
-            w.steps.push({...scheduled, windowMs});
+            await new Promise((resolve, reject) => {
+                const timer = setTimeout(() => reject(Error("The microphone did not finish this test.")), 2000);
+                w.finishStop = () => { clearTimeout(timer); resolve(); };
+                w.cancelStop = error => { clearTimeout(timer); reject(error); };
+                w.capture.port.postMessage("stop");
+            });
+            w.finishStop = null;
+            w.cancelStop = null;
+            if (walk !== w) return;
+            const arrivals = capturedArrivals(chunks, w.context.sampleRate, w.zeroFrame, scheduled.gaps_ms);
+            w.steps.push({ticket: scheduled.ticket, arrivals});
             if (w.steps.length < w.sequence.length) { showNext(w); return; }
             stepButton.hidden = true;
             status.textContent = "Checking the chirps and calculating speaker delays…";
-            w.recorder.stop();
-            const clip = await w.recording;
-            w.stream.getTracks().forEach(track => track.stop());
-            const decoded = await w.context.decodeAudioData(await clip.arrayBuffer());
-            const raw = decoded.getChannelData(0);
-            const stride = decoded.sampleRate / RATE;
-            const samples = Float32Array.from({length: Math.floor(raw.length / stride)}, (_, i) => {
-                const at = i * stride;
-                const lo = Math.floor(at);
-                return raw[lo] * (1 - (at - lo)) + (raw[lo + 1] || 0) * (at - lo);
-            });
-            const measurements = w.steps.map(({ticket, windowMs, gaps_ms}, index) => {
-                try { return {ticket, arrivals: walkArrivals(samples, windowMs, gaps_ms)}; }
-                catch (_) { throw Error(`Fewer than four matching chirps at ${w.sequence[index].name}. Keep the mic close and retry the walk.`); }
-            });
+            const measurements = w.steps;
             if (walk !== w) return;
             const report = await post({action: "walk_finish", session: w.session, measurements});
             if (walk !== w) return;
@@ -289,10 +312,17 @@
             cleanup(w);
         } catch (e) {
             if (walk !== w) return;
-            status.textContent = e.message;
-            if (w.recorder.state === "recording" && w.steps.length === index) {
+            w.capture.port.onmessage = null;
+            w.capture.port.postMessage("stop");
+            w.finishStop = null;
+            w.cancelStop = null;
+            if (w.steps.length === index) {
+                status.textContent = `${stop.name}: ${e.message} Retry this speaker before moving.`;
                 stepButton.disabled = false;
-            } else cleanup(w);
+            } else {
+                status.textContent = e.message;
+                cleanup(w);
+            }
         }
     });
 

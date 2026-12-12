@@ -83,7 +83,7 @@
         <p class="room-layout__help" id="room-layout-help">Drag a node, or select one from the list and click the map. Arrow keys move the selected node. Test plays four short bursts of noise from that speaker alone. Off silences a channel with nothing attached.</p>
         <details>
             <summary>Calibrate speaker timing</summary>
-            <div data-calibration-url="{% url 'admin:core_player_calibration' original.pk %}">
+            <div data-calibration-url="{% url 'admin:core_player_calibration' original.pk %}" data-calibration-capture="{% static 'core/js/calibration_capture.js' %}">
                 <p>Walk up to each speaker with your phone. Hold the mic about 30 cm away each time. The room quiets automatically during each five-chirp test. Keep this page open; audio stays on your phone.</p>
                 <fieldset data-calibration-speakers><legend>Speakers to calibrate</legend></fieldset>
                 <button type="button" data-calibration-start disabled>Start walk-up calibration</button>

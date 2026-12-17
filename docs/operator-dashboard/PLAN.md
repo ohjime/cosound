@@ -244,6 +244,19 @@ Owns `dashboard/urls_playing.py` + its views/templates/JS, predictor changes in
 - Gain edits use `Player.playing` and therefore fade over `mix_transition_seconds`;
   document it in the UI copy.
 
+### S5b — Operator timer and algorithm switch (owner request, 2026-12-17)
+Owns the PLAYING control-mode UI, its commands in `dashboard/views_playing.py`, the
+hold default setting, and their tests.
+- An operator edit made while the algorithm is on takes control for a default
+  period (`OPERATOR_HOLD_DEFAULT_MINUTES`, env, default 120). Each further edit
+  extends the hold to at least now + that period. PLAYING shows when the algorithm
+  resumes, with Extend and Return now.
+- An **Algorithm** switch on PLAYING: off disables the algorithm for this player
+  with no expiry (operator mode, no hold end) until it is switched back on; on hands
+  control back. Edits made while it is off keep it off. A polished, accessible
+  toggle (role=switch, keyboard, clear on/off copy, tailwindcss-motion with
+  reduced-motion fallback).
+
 ### S6 — Receiver status protocol (receiver + server)
 Owns receiver status code in `src/player/src/app/**` (not `player.py` gain math),
 `receivers/` status model and handlers, and the dashboard status component.

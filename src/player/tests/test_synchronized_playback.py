@@ -47,9 +47,8 @@ class SynchronizedPlaybackTests(unittest.TestCase):
         with patch("app.player.sf.read", return_value=(data, 48000)):
             player.schedule_cosound({"1": "one.wav"}, [{"sound_id": 1, "gain": gain}], descriptor or timeline())
         if settle:
-            # Every track is new to a fresh process, so it would otherwise open
-            # under the local entry fade. These cases assert shared-timeline
-            # levels; `settle=False` covers the entry fade on its own below.
+            # Isolate shared-timeline levels even for late starts. Use
+            # `settle=False` to exercise the receiver's actual entry behavior.
             for track in player.active_tracks.values():
                 track["entry_fade"] = 0.0
 
@@ -165,15 +164,40 @@ class SynchronizedPlaybackTests(unittest.TestCase):
 
     def test_shared_fade_starts_at_sample_inside_callback(self):
         player = self.player()
-        self.install(player, timeline(fade=0))
+        self.install(player, timeline(fade=0), settle=False)
         out = self.render(player, 1010 - 10 / player.fs, 32)
         np.testing.assert_array_equal(out[:10], 0)
         np.testing.assert_allclose(out[10:], 0.5)
 
+    def test_on_time_crossfade_follows_only_the_shared_envelopes(self):
+        for fade in (0, 2, 8, 30):
+            with self.subTest(fade=fade):
+                player = self.player()
+                data = np.ones((48000, 1), np.float32)
+                self.install(player, timeline(fade=0), gain=0.8, data=data, settle=False)
+                self.render(player, 1010)
+                previous = [{"sound_id": 1, "gain": 0.8}]
+                with patch("app.player.sf.read", return_value=(data, 48000)):
+                    player.schedule_cosound(
+                        {"1": "one.wav", "2": "two.wav"}, [{"sound_id": 2, "gain": 0.6}],
+                        timeline("two", 1030, previous, fade),
+                    )
+
+                # A single sample makes each track's peak its instantaneous gain.
+                for elapsed in range(fade + 1):
+                    self.render(player, 1030 + elapsed, frames=1)
+                    levels = player.get_levels()
+                    progress = elapsed / fade if fade else 1.0
+                    self.assertAlmostEqual(levels["one.wav"], 0.8 * (1 - progress))
+                    self.assertAlmostEqual(levels["two.wav"], 0.6 * progress)
+
     def test_midfade_update_keeps_old_envelope_until_boundary(self):
         player = self.player()
-        self.install(player)
-        self.install(player, timeline("two", 1014, [{"sound_id": 1, "gain": 0.5}]), gain=0)
+        self.install(player, settle=False)
+        update = timeline("two", 1014, [{"sound_id": 1, "gain": 0.5}])
+        self.install(player, update, gain=0, settle=False)
+        # Both revisions are already queued when the first track starts.
+        self.render(player, 1010)
         self.assertAlmostEqual(float(self.render(player, 1013)[0]), 0.5 * 3 / 8, places=6)
         self.assertAlmostEqual(float(self.render(player, 1014)[0]), 0.25, places=6)
         self.assertAlmostEqual(float(self.render(player, 1018)[0]), 0.125, places=6)
@@ -182,7 +206,8 @@ class SynchronizedPlaybackTests(unittest.TestCase):
 
     def test_late_join_enters_current_fade_and_pending_join_waits_deadline(self):
         late = self.player()
-        self.install(late, timeline("two", 1014, [{"sound_id": 1, "gain": 0.5}]), gain=0)
+        update = timeline("two", 1014, [{"sound_id": 1, "gain": 0.5}])
+        self.install(late, update, gain=0, settle=False)
         np.testing.assert_array_equal(self.render(late, 1013), 0)
         self.assertAlmostEqual(float(self.render(late, 1018)[0]), 0.125, places=6)
 
@@ -199,23 +224,35 @@ class SynchronizedPlaybackTests(unittest.TestCase):
         np.testing.assert_allclose(settled, 0.5, atol=1e-6)
 
     def test_joining_a_room_already_at_these_gains_swells_instead_of_snapping(self):
-        """Cold start: previous and target match and the deadline is long past."""
-        player = self.player()
-        settled_mix = timeline(previous=[{"sound_id": 1, "gain": 1}], fade=8.0)
-        self.install(player, settled_mix, settle=False)
-        self.assertAlmostEqual(float(self.render(player, 1200)[0]), 0.0, places=6)
-        half = self.render(player, 1200 + LOCAL_ENTRY_FADE_SECONDS / 2)
-        self.assertAlmostEqual(float(half[0]), 0.25, places=2)
+        """A cold start needs a ramp even at a boundary with nonzero previous gain."""
+        for start in (1010, 1200):
+            with self.subTest(start=start):
+                player = self.player()
+                settled_mix = timeline(previous=[{"sound_id": 1, "gain": 1}], fade=8.0)
+                self.install(player, settled_mix, settle=False)
+                self.assertAlmostEqual(float(self.render(player, start)[0]), 0.0, places=6)
+                half = self.render(player, start + LOCAL_ENTRY_FADE_SECONDS / 2)
+                self.assertAlmostEqual(float(half[0]), 0.25, places=2)
 
     def test_an_output_stream_returning_from_a_gap_swells_back(self):
         player = self.player()
-        self.install(player, timeline(fade=0))
+        self.install(player, timeline(fade=0), settle=False)
+        self.render(player, 1010)
         np.testing.assert_allclose(self.render(player, 1030), 0.5)
+        # The gap ends exactly as a second track would normally cut in.
+        layers = [{"sound_id": 1, "gain": 1}, {"sound_id": 2, "gain": 1}]
+        data = np.full((48000, 1), 0.5, np.float32)
+        with patch("app.player.sf.read", return_value=(data, 48000)):
+            player.schedule_cosound(
+                {"1": "one.wav", "2": "two.wav"}, layers, timeline("two", 1040, layers[:1], fade=0)
+            )
         # Buffers stopped arriving: a sleep, a driver stall, a device change.
         player._last_callback_at = monotonic() - RESUME_GAP_SECONDS - 0.5
-        self.assertAlmostEqual(float(self.render(player, 1040)[0]), 0.0, places=6)
-        half = self.render(player, 1040 + LOCAL_ENTRY_FADE_SECONDS / 2)
-        self.assertAlmostEqual(float(half[0]), 0.25, places=2)
+        for elapsed in (0, 5, 15):
+            self.render(player, 1040 + elapsed, frames=1)
+            levels = player.get_levels()
+            for path in ("one.wav", "two.wav"):
+                self.assertAlmostEqual(levels[path], 0.5 * elapsed / LOCAL_ENTRY_FADE_SECONDS)
 
     def test_a_buffer_arriving_on_schedule_is_not_mistaken_for_a_gap(self):
         player = self.player()
@@ -305,7 +342,8 @@ class SynchronizedPlaybackTests(unittest.TestCase):
 
     def test_a_sound_missing_at_install_joins_the_same_revision_later(self):
         player = self.player()
-        self.install(player)
+        self.install(player, settle=False)
+        self.render(player, 1010)
         descriptor = timeline("two", 1020, previous=[{"sound_id": 1, "gain": 1}])
         layers = [{"sound_id": 1, "gain": 1}, {"sound_id": 2, "gain": 1}]
         loaded = (np.ones((48000, 1), np.float32) * 0.5, 48000)
@@ -332,6 +370,12 @@ class SynchronizedPlaybackTests(unittest.TestCase):
         self.assertEqual(
             player.active_tracks["two.wav"]["entry_fade"], LOCAL_ENTRY_FADE_SECONDS
         )
+        # The download missed the first two seconds of the eight-second fade.
+        self.render(player, 1022, frames=1)
+        self.assertEqual(player.get_levels()["two.wav"], 0.0)
+        self.render(player, 1024, frames=1)
+        expected = 0.5 * (4 / 8) * (2 / LOCAL_ENTRY_FADE_SECONDS)
+        self.assertAlmostEqual(player.get_levels()["two.wav"], expected)
 
     def test_a_revision_with_nothing_loadable_leaves_the_mix_playing(self):
         player = self.player()

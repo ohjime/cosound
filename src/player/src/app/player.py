@@ -419,10 +419,10 @@ class SoundDevicePlayer(CommunalPlayer):
             prepared[path] = {
                 "data": data, "duration": duration, "sound_id": sound_id,
                 "azimuth": self._positions[int(sound_id) % len(self._positions)],
-                # Only a track that is actually arriving fades in; one loaded
-                # solely to reproduce a fade-out must keep descending. The
-                # anchor waits for the first audible buffer because the clock
-                # is often still unready while this installs.
+                # Keep this track's own deadline even if another revision queues
+                # before the first timed buffer. A fade-out alone stays descending.
+                "scheduled_at": plan.effective_at,
+                "force_entry_fade": bool(plan.previous.get(sound_id)),
                 "entry_fade": (
                     LOCAL_ENTRY_FADE_SECONDS if plan.target.get(sound_id) else 0.0
                 ),
@@ -545,7 +545,7 @@ class SoundDevicePlayer(CommunalPlayer):
         # deadline. No PortAudio API is called on the real-time audio thread.
         return clock.server_time(anchor[1] + dac - anchor[0])
 
-    def _local_entry_envelope(self, track, times, newest):
+    def _local_entry_envelope(self, track, times):
         """Scale a locally arriving track from silence to its timeline gain.
 
         The shared timeline can place a transition far enough in the past that
@@ -559,9 +559,12 @@ class SoundDevicePlayer(CommunalPlayer):
             return 1.0
         entry_at = track.get("entry_at")
         if entry_at is None:
-            # The first audible buffer anchors it: a scheduled future revision
-            # must not spend its fade while still inaudible.
-            entry_at = max(times[0], newest.effective_at)
+            # Use DAC time, since the clock may not be ready at install. An
+            # on-time start from silence follows the server alone, even a cut.
+            if not track["force_entry_fade"] and times[0] <= track["scheduled_at"]:
+                track["entry_fade"] = 0.0
+                return 1.0
+            entry_at = max(times[0], track["scheduled_at"])
             track["entry_at"] = entry_at
         if times[-1] >= entry_at + fade:
             track["entry_fade"] = 0.0
@@ -572,6 +575,7 @@ class SoundDevicePlayer(CommunalPlayer):
         for track in self.active_tracks.values():
             if track.get("sound_id") is None:
                 continue
+            track["force_entry_fade"] = True
             track["entry_fade"] = LOCAL_ENTRY_FADE_SECONDS
             track["entry_at"] = None
 
@@ -590,7 +594,7 @@ class SoundDevicePlayer(CommunalPlayer):
             for plan in plans:
                 mask = times >= plan.effective_at
                 gain[mask] = plan.gains(sound_id, times[mask])
-            gain = gain * self._local_entry_envelope(track, times, plans[-1])
+            gain = gain * self._local_entry_envelope(track, times)
             # Loop origins stay fixed across gain changes, removals and rejoins.
             chunk = loop_chunk(track, frames, server_time, plans[-1].epoch, self.fs)
             signal = (chunk * gain[:, None]).astype(np.float32)

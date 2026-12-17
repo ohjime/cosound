@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build --emptyOutDir",
-    "test": "node --test assets/js/*.test.js"
+    "test": "node --test assets/js/*.test.js assets/js/dashboard/*.test.js"
   },
   "keywords": [],
   "author": "",

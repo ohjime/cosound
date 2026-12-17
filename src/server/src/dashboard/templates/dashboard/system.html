@@ -28,6 +28,8 @@
                 <ul data-room-speakers class="divide-y divide-base-content/10"></ul>
                 <p data-no-speakers hidden class="mt-2 text-sm text-base-content/75">No receivers linked.</p>
             </section>
+            <!-- Interface slot: S6 renders per-receiver playback reports here from status.js; S7 leaves it alone. -->
+            <section data-receiver-details aria-live="polite" class="text-sm"></section>
             <section aria-labelledby="room-layers">
                 <h3 id="room-layers" class="font-semibold">Scheduled layers</h3>
                 <ul data-room-tracks class="divide-y divide-base-content/10"></ul>

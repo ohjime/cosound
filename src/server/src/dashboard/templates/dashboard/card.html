@@ -15,6 +15,8 @@
             <div class="mx-3 mb-1 mt-4 rounded-lg rounded-b-2xl bg-amber-50 px-3 py-2 text-left text-neutral-900">
                 <h3 data-title class="truncate text-sm font-semibold">{{ layer.title }}</h3>
                 <p data-artist class="truncate text-xs text-neutral-700">{{ layer.artist|default:"Unknown artist" }}</p>
+                <!-- Interface slot: S6 fills this track's receiver confirmation from status.js; S5 owns the rest of the card. -->
+                <p data-track-status role="status" class="mt-1 truncate text-xs text-neutral-700"></p>
             </div>
         </c-core-card>
     </c-core-deck>

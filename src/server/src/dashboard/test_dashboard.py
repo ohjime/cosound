@@ -83,27 +83,26 @@ class DashboardTests(TestCase):
             self.assertEqual(self.client.get(url).status_code, 404)
             self.assertEqual(self.client.get(url, HTTP_HX_REQUEST="true").status_code, 404)
 
-    def test_global_permission_requires_active_staff_or_superuser(self):
+    def test_only_the_active_manager_user_operates(self):
         def check(user, allowed):
             self.assertEqual(can_operate(user, self.player), allowed)
             self.assertEqual(operable_players(user).filter(pk=self.player.pk).exists(), allowed)
 
         check(AnonymousUser(), False)
-        self.manager.is_active = False
-        check(self.manager, False)
+        check(self.manager, True)
+        check(self.other, False)
+        # Admin rights do not grant another manager's player.
         staff = User.objects.create_user(username="c", email="c@example.org", is_staff=True)
-        check(staff, False)
         staff.user_permissions.add(Permission.objects.get(content_type__app_label="core", codename="change_player"))
         staff = User.objects.get(pk=staff.pk)
-        check(staff, True)
-        self.client.force_login(staff)
-        self.assertEqual(self.client.get(self.urls["state"]).status_code, 200)
-        staff.is_staff = False
         check(staff, False)
         staff.is_superuser = True
-        check(staff, True)
-        staff.is_active = False
         check(staff, False)
+        staff.save()
+        self.client.force_login(staff)
+        self.assertEqual(self.client.get(self.urls["state"]).status_code, 404)
+        self.manager.is_active = False
+        check(self.manager, False)
 
     def test_shell_and_htmx_are_read_only(self):
         Comment.objects.create(user=self.other, post=self.player.program.post, body="Heard <rain>")

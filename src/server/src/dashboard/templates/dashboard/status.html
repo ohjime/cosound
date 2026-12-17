@@ -1,1 +1,18 @@
 <p data-receiver-status role="status" class="text-center text-sm text-base-content/75"></p>
+<template data-playback-reports>
+    <div class="space-y-2 wrap-anywhere">
+        <h3 class="font-semibold">Receiver playback</h3>
+        <ul data-confirmations class="space-y-1"></ul>
+        <ul data-reports class="divide-y divide-base-content/10"></ul>
+    </div>
+</template>
+<template data-receiver-row>
+    <li class="space-y-1 py-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <span data-report-name class="font-medium"></span>
+            <span data-report-state class="badge badge-sm"></span>
+        </div>
+        <p data-report-info class="text-xs text-base-content/75"></p>
+        <ul data-assets class="text-xs"></ul>
+    </li>
+</template>

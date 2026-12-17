@@ -2,8 +2,12 @@
 
 import time
 
+from django.conf import settings
+from django.utils import timezone
+
 from core.models import Sound
-from core.spatial_room import room_snapshot, room_speakers
+from core.spatial_room import PRESENCE_TTL, room_snapshot, room_speakers
+from receivers.models import ReceiverStatus
 
 from .events import dashboard_version
 
@@ -49,6 +53,46 @@ def _room(player):
     }
 
 
+def _receiver_status(player):
+    """Count installations, not channels. Both presence and report must be fresh."""
+    cutoff = timezone.now() - PRESENCE_TTL
+    installations = {}
+    for leader, members in room_speakers(player.pk):
+        item = installations.setdefault(leader.instance_id, {
+            "instance_id": str(leader.instance_id), "name": members[0].name,
+            "online": False, "in_use": False, "last_seen": None, "status": None,
+        })
+        item["in_use"] |= leader.in_use
+        for member in members:
+            if member.last_seen:
+                item["online"] |= member.last_seen >= cutoff
+                item["last_seen"] = max(item["last_seen"] or 0, member.last_seen.timestamp())
+
+    reports = ReceiverStatus.objects.filter(
+        player=player, instance_id__in=installations,
+    ).select_related("receiver").defer("receiver__token_hash", "receiver__token_prefix")
+    for report in reports:
+        item = installations[report.instance_id]
+        receiver = report.receiver
+        if receiver:
+            if receiver.revoked_at or receiver.player_id != player.pk or receiver.instance_id != report.instance_id:
+                continue
+            item["name"] = receiver.name
+        elif not settings.RECEIVER_LEGACY_TOKENS_ENABLED:
+            continue
+        if not item["online"] or report.received_at < cutoff:
+            item["expired"] = True
+            continue
+        received = report.received_at.timestamp()
+        item["status"] = {
+            "verified": receiver is not None, "software_version": report.software_version,
+            "revision": str(report.revision) if report.revision else None,
+            "assets": report.assets, "audible": report.audible, "received_at": received,
+            "expires_at": min(received, item["last_seen"]) + PRESENCE_TTL.total_seconds(),
+        }
+    return list(installations.values())
+
+
 def build_player_state(player, *, version=None):
     """Call with an authorized Player. Pass the version read before loading it."""
     if version is None:
@@ -67,6 +111,6 @@ def build_player_state(player, *, version=None):
             key: player.playback_sync.get(key)
             for key in ("revision", "effective_at", "fade_seconds")
         },
-        "room": _room(player),
+        "room": _room(player) | {"receivers": _receiver_status(player)},
         "server_time": time.time(),
     }

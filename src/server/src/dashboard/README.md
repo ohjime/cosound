@@ -97,3 +97,37 @@ The test serves ASGI and the built assets on 127.0.0.1, blocks external
 browser requests and reads the code from the test database task queue.
 It checks retries and authenticated state with HTMX and JavaScript disabled
 in separate sessions. The HTMX run also checks the dashboard socket.
+
+## S6 receiver status
+
+A receiver with a stable presence ID requests `X-CoSound-Receiver-Status-Version: 1`
+on the existing player socket. It sends reports only after the server advertises
+`receiver_status_version: 1` in `player.ready`. This requires the dashboard flag.
+Older servers can keep rejecting unknown messages. Older receivers keep their
+existing handshake and send no reports.
+
+The v1 message has type `player.receiver_status`, integer `schema_version` 1,
+`instance_id` (UUID), `software_version`, applied `revision` (UUID or null),
+`assets` (sound ID, state and optional short failure), `audible` (sound IDs)
+and `sent_at` (Unix seconds). A receiver samples changes every 250 ms and sends
+a heartbeat after 10 s without a change. Transient preparation steps can
+coalesce. Each list has at most 128 entries. For oversized mixes the receiver
+shortens the asset list first. The server enforces 8 KiB per frame, drops reports
+above four per second per socket and coalesces changes per player for 500 ms
+on each ASGI worker. Identical heartbeats only extend freshness.
+
+`room.receivers` contains one entry per linked installation with `instance_id`,
+`name`, `online`, `in_use`, `last_seen` and nullable `status`. A fresh report has
+`verified`, `software_version`, `revision`, `assets`, `audible`, `received_at` and
+`expires_at`. Presence and server receipt each expire after 90 s. The device's
+clock cannot extend either deadline. A receiver credential binds on its first
+valid presence or status. Legacy reports are marked unverified and cannot
+replace a bound receiver's report. Revocation and legacy cutover hide reports.
+
+PLAYING and SYSTEM count each installation with at least one enabled speaker
+once, including offline receivers in the total. Confirmation requires a fresh
+report of local signal on the scheduled revision. This describes the receiver's
+rendered signal, without measuring the physical speaker. A ready asset can
+still be pending. During transitions, assets describe the requested mix while
+the applied revision and audible IDs can still describe the earlier mix.
+Failed assets retry on the receiver's next refresh.

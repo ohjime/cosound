@@ -19,6 +19,9 @@ from core.models import Player
 from core.player_events import mix_credential_tag, player_group_name
 from receivers.auth import authenticate_player
 from receivers.models import LegacyTokenUse, Receiver
+from receivers.status import (
+    MAX_REPORTS_PER_SECOND, MAX_STATUS_BYTES, notify_status_changed, parse_status, record_status,
+)
 
 logger = logging.getLogger(__name__)
 SUBSCRIPTION_REFRESH_SECONDS = 60
@@ -57,6 +60,8 @@ class PlayerConsumer(AsyncJsonWebsocketConsumer):
         self.close_sent = False
         self.disconnected = False
         self.clock_probes = deque()
+        self.status_reports = deque()
+        self.legacy_status_instance = None
         try:
             return await super().__call__(scope, receive, send)
         except RedisError:
@@ -124,9 +129,12 @@ class PlayerConsumer(AsyncJsonWebsocketConsumer):
         await self.accept()
         # The client refreshes only after this acknowledgement, closing the gap
         # between its initial HTTP snapshot and the subscription becoming live.
-        await self.send_json({
-            "type": "player.ready", "schema_version": 1, "sync_version": 1,
-        })
+        ready = {"type": "player.ready", "schema_version": 1, "sync_version": 1}
+        # Older servers reject any non-clock message. Advertise support only
+        # to clients that asked for it, and only while the dashboard is enabled.
+        if settings.OPERATOR_DASHBOARD_ENABLED and (b"x-cosound-receiver-status-version", b"1") in headers:
+            ready["receiver_status_version"] = 1
+        await self.send_json(ready)
         self.maintenance = asyncio.create_task(self._maintain_subscription())
 
     async def _subscribe(self):
@@ -183,16 +191,22 @@ class PlayerConsumer(AsyncJsonWebsocketConsumer):
         if self.close_sent or self.disconnected:
             return
         received_at = time.time()
-        if bytes_data is not None or not text_data or len(text_data) > 512:
+        if (bytes_data is not None or not text_data or len(text_data) > MAX_STATUS_BYTES
+                or len(text_data.encode()) > MAX_STATUS_BYTES):
             await self.close(code=1008)
             return
         try:
             probe = json.loads(text_data)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             await self.close(code=1008)
             return
+        if isinstance(probe, dict) and probe.get("type") == "player.receiver_status":
+            if settings.OPERATOR_DASHBOARD_ENABLED:
+                await self._receiver_status(probe)
+            return
         if not (
-            isinstance(probe, dict)
+            len(text_data) <= 512
+            and isinstance(probe, dict)
             and probe.get("type") == "player.time_ping"
             and type(probe.get("schema_version")) is int
             and probe["schema_version"] == 1
@@ -216,6 +230,28 @@ class PlayerConsumer(AsyncJsonWebsocketConsumer):
             "id": probe["id"], "client_send": probe["client_send"],
             "server_receive": received_at, "server_send": time.time(),
         })
+
+    async def _receiver_status(self, frame):
+        # Drop bursts before schema validation or database work. Status must
+        # never consume the clock probe budget or trigger a playback refresh.
+        now = time.monotonic()
+        while self.status_reports and self.status_reports[0] <= now - 1:
+            self.status_reports.popleft()
+        if len(self.status_reports) >= MAX_REPORTS_PER_SECOND:
+            return
+        self.status_reports.append(now)
+        report = parse_status(frame)
+        if report is None or self.legacy_status_instance not in (None, report.instance_id):
+            return
+        # Only legacy credentials need a per-socket limit on distinct IDs.
+        # Credentialed receivers bind transactionally with presence instead.
+        if self.receiver is None:
+            self.legacy_status_instance = report.instance_id
+        changed = await record_status(self.player, self.receiver, report)
+        if changed is None:
+            await self.close(code=4401)
+        elif changed:
+            notify_status_changed(self.player_id)
 
     async def player_vote_received(self, event):
         vote_id = event.get("vote_id")

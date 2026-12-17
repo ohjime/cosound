@@ -62,3 +62,22 @@ class LegacyTokenUse(models.Model):
             [cls(player=player)], update_conflicts=True,
             update_fields=["last_used_at"], unique_fields=["player"],
         )
+
+
+class ReceiverStatus(models.Model):
+    """Latest report for an installation. Only credentialed reports have a receiver."""
+
+    player = models.ForeignKey("core.Player", on_delete=models.CASCADE)
+    instance_id = models.UUIDField()
+    receiver = models.ForeignKey(Receiver, null=True, on_delete=models.CASCADE)
+    software_version = models.CharField(max_length=64)
+    revision = models.UUIDField(null=True)
+    assets = models.JSONField()
+    audible = models.JSONField()
+    sent_at = models.FloatField()
+    received_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=("player", "instance_id"), name="unique_receiver_status"),
+        ]

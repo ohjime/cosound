@@ -1,0 +1,33 @@
+<section id="{{ dom_id }}" aria-labelledby="discussion-title" class="mx-auto mt-10 max-w-2xl border-t border-base-content/15 pt-6">
+    <h2 id="discussion-title" class="text-xl font-semibold">Discussion</h2>
+    <p class="mt-1 text-sm text-base-content/75 wrap-anywhere">{{ post.title }} · {{ comment_count }} comment{{ comment_count|pluralize }}</p>
+    <ul class="list mt-3">
+        {% for comment in comments_page %}
+            <li class="list-row items-start gap-3">
+                <c-core-avatar size="size-10" image_url="{{ comment.user.avatar_url }}" alt="{{ comment.user.username }}" />
+                <div class="min-w-0">
+                    <p class="truncate font-semibold">{{ comment.user.username }}</p>
+                    <time datetime="{{ comment.created_at|date:'c' }}" class="text-xs text-base-content/65">{{ comment.created_at|date:"M j, Y · g:i A" }}</time>
+                </div>
+                <p class="list-col-wrap whitespace-pre-line text-sm leading-relaxed wrap-anywhere">{{ comment.body }}</p>
+            </li>
+        {% empty %}
+            <li class="py-4 text-sm text-base-content/75">No comments yet.</li>
+        {% endfor %}
+    </ul>
+    {% if comments_page.has_other_pages %}
+        <nav aria-label="Comment pages" class="mt-4 flex justify-center">
+            <div class="join">
+                {% for item in pagination_items %}
+                    {% if item.ellipsis %}
+                        <span class="join-item btn btn-disabled">…</span>
+                    {% else %}
+                        <button type="button" class="join-item btn btn-sm {% if item.current %}btn-active{% endif %}"
+                                {% if item.current %}aria-current="page"{% endif %}
+                                hx-get="{{ item.url }}" hx-target="#{{ dom_id }}" hx-swap="outerHTML">{{ item.number }}</button>
+                    {% endif %}
+                {% endfor %}
+            </div>
+        </nav>
+    {% endif %}
+</section>

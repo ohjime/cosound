@@ -19,6 +19,8 @@ from django.conf import settings
 from django.db import transaction
 from django.utils.crypto import salted_hmac
 
+from dashboard.events import notify_dashboard
+
 logger = logging.getLogger(__name__)
 VOTE_SYNC_LEAD_SECONDS = 0.5
 
@@ -58,6 +60,10 @@ def publish_player_changes(player_ids):
         async_to_sync(_send_player_changes)(player_ids)
     except Exception:
         logger.warning("Could not publish player change notifications", exc_info=True)
+    # register_outputs already filters presence at the source: only joins,
+    # removals, expirations and reconnects reach here, never steady heartbeats.
+    for player_id in player_ids:
+        notify_dashboard(player_id, "player")
 
 
 def publish_current_mix(player_id, using, refresh_metadata=False):
@@ -85,6 +91,8 @@ def publish_current_mix(player_id, using, refresh_metadata=False):
     except Exception:
         logger.warning("Could not publish room mix; sending invalidation", exc_info=True)
         publish_player_changes([player_id])
+    else:
+        notify_dashboard(player_id, "mix", using=using)
 
 
 def notify_players_changed(player_ids, *, using=None):

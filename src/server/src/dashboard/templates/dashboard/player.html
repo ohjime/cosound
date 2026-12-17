@@ -1,0 +1,36 @@
+{% extends "core/base.html" %}
+{% block title %}{{ player.name }}{% endblock title %}
+{% block content %}
+    <main data-dashboard data-state-url="{% url 'dashboard:state' player.pk %}" data-socket-url="{{ socket_url }}"
+          class="mx-auto flex w-full max-w-6xl flex-col items-center gap-6 pb-12 pt-4">
+        {{ snapshot|json_script:"dashboard-state" }}
+        <header class="flex w-full flex-col items-center gap-1">
+            <div class="grid w-full grid-cols-[1fr_auto_1fr] items-center">
+                <a class="link link-hover justify-self-start text-sm" href="{% url 'dashboard:index' %}">← Players</a>
+                <c-core-header />
+                <p data-connection role="status" class="justify-self-end text-right text-xs font-medium text-base-content/75">Connecting…</p>
+            </div>
+            <h1 data-player-name class="text-center text-2xl font-semibold wrap-anywhere">{{ player.name }}</h1>
+        </header>
+        <!-- Home's radio bar and home-tab-motion.js handle loading, cancellation and focus. -->
+        <nav aria-label="Player sections">
+            <div class="relative tabs tabs-lift flex-nowrap" data-home-tabs data-home-tab-loaded="{{ tab }}" role="radiogroup" aria-label="Player sections">
+                {% for section in tabs %}
+                    {% with route="dashboard:"|add:section %}
+                        <input type="radio" id="home-tab-{{ section }}" name="player_tabs" data-home-tab
+                               class="tab w-auto px-2 sm:px-4" aria-label="{{ section|upper }}" aria-controls="tab_content"
+                               {% if section == tab %}checked{% endif %}
+                               hx-get="{% url route player.pk %}" hx-target="#tab_content" hx-sync="#tab_content:replace"
+                               hx-request='{"timeout":12000}' hx-swap="innerHTML" />
+                    {% endwith %}
+                {% endfor %}
+                <span data-home-tab-marker aria-hidden="true"></span>
+            </div>
+            <p data-home-tab-status role="status" class="sr-only mt-2 text-sm text-base-content/75"></p>
+        </nav>
+        {% include "dashboard/status.html" %}
+        <div id="tab_content" role="region" aria-label="Selected player section" class="w-full">
+            {% include "dashboard/panel.html" %}
+        </div>
+    </main>
+{% endblock content %}

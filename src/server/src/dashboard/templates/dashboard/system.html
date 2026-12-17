@@ -1,0 +1,50 @@
+<section aria-labelledby="room-title" class="mx-auto w-full max-w-4xl text-left">
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <h2 id="room-title" class="text-xl font-semibold">Room map</h2>
+        <span data-room-mode class="badge badge-outline badge-sm"></span>
+    </div>
+    <div class="grid items-start gap-6 md:grid-cols-2">
+        <figure>
+            <!-- The lists give the same positions and presence in text. -->
+            <div aria-hidden="true" class="rounded-2xl bg-[#172830] p-6">
+                <div class="relative aspect-square border border-white/25">
+                    <svg class="absolute inset-0 size-full" viewBox="0 0 100 100" fill="none">
+                        <pattern id="room-grid" width="10" height="10" patternUnits="userSpaceOnUse">
+                            <path d="M0 10V0H10" stroke="white" stroke-opacity=".15" stroke-width=".4" />
+                        </pattern>
+                        <rect width="100" height="100" fill="url(#room-grid)" />
+                        <path d="M50 0V100M0 50H100" stroke="white" stroke-opacity=".25" stroke-width=".3" />
+                    </svg>
+                    <div data-room-markers class="absolute inset-0"></div>
+                </div>
+            </div>
+            <figcaption class="mt-2 text-sm text-base-content/75">
+                The map shows saved positions. Layers with speaker drift have no fixed position.
+            </figcaption>
+        </figure>
+        <div class="min-w-0 space-y-6">
+            <section aria-labelledby="room-receivers">
+                <h3 id="room-receivers" class="font-semibold">Receivers and groups</h3>
+                <ul data-room-speakers class="divide-y divide-base-content/10"></ul>
+                <p data-no-speakers hidden class="mt-2 text-sm text-base-content/75">No receivers linked.</p>
+            </section>
+            <section aria-labelledby="room-layers">
+                <h3 id="room-layers" class="font-semibold">Scheduled layers</h3>
+                <ul data-room-tracks class="divide-y divide-base-content/10"></ul>
+                <p data-no-tracks hidden class="mt-2 text-sm text-base-content/75">No layers scheduled.</p>
+            </section>
+        </div>
+    </div>
+    <template data-room-row>
+        <li class="flex items-start gap-3 py-2 text-sm">
+            <span data-code class="inline-grid h-7 min-w-7 shrink-0 place-items-center px-1 font-mono text-xs font-semibold"></span>
+            <div class="min-w-0 grow">
+                <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                    <span data-name class="font-medium wrap-anywhere"></span>
+                    <span data-presence class="badge badge-sm"></span>
+                </div>
+                <p data-detail class="mt-1 text-xs text-base-content/75"></p>
+            </div>
+        </li>
+    </template>
+</section>

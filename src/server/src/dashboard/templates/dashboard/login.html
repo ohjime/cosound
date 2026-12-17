@@ -1,0 +1,9 @@
+{% extends "core/base.html" %}
+{% block title %}Player sign in{% endblock title %}
+{% block content %}
+    <main class="m-auto flex flex-col items-center gap-5 py-10" x-data @auth-success.window="window.location.reload()">
+        <c-core-header />
+        <h1 class="text-2xl font-semibold">Player dashboard</h1>
+        <button class="btn btn-primary" hx-get="{% url 'login:login_modal' %}" hx-trigger="load, click" hx-swap="none">Sign in to continue</button>
+    </main>
+{% endblock content %}

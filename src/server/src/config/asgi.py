@@ -9,10 +9,12 @@ django_application = get_asgi_application()
 
 # Import consumers only after Django has initialized its model registry.
 from app.consumers import PlayerConsumer
+from dashboard.routing import urlpatterns as dashboard_sockets
 
 application = ProtocolTypeRouter({
     "http": ManifestQueue(django_application),
     "websocket": URLRouter([
         path("ws/player/", PlayerConsumer.as_asgi()),
+        *dashboard_sockets,
     ]),
 })

@@ -1,0 +1,14 @@
+<section aria-labelledby="mix-title" class="flex flex-col items-center gap-2">
+    <h2 id="mix-title" class="text-xl font-semibold">Scheduled</h2>
+    <p class="text-center text-sm text-base-content/75">Receiver playback is unconfirmed.</p>
+    <p data-empty-mix role="status" class="my-6 rounded-box bg-base-200 px-8 py-5 text-center" {% if not snapshot.sleeping and snapshot.mix %}hidden{% endif %}>
+        {% if snapshot.sleeping %}Sleeping · No mix scheduled{% else %}No layers scheduled{% endif %}
+    </p>
+    <ul data-mix aria-label="Scheduled layers" class="flex w-full flex-wrap justify-center gap-x-8 gap-y-10 py-5 empty:hidden">
+        {% for layer in snapshot.mix %}
+            {% include "dashboard/card.html" %}
+        {% endfor %}
+    </ul>
+    <template data-layer-template>{% include "dashboard/card.html" %}</template>
+</section>
+{% include "dashboard/discussion.html" %}

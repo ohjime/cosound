@@ -1,0 +1,21 @@
+<!-- One independent deck per layer. No vote carousel, transport or listener state. -->
+<li data-sound-id="{{ layer.sound_id }}" class="w-50 max-w-full motion-safe:motion-preset-expand motion-duration-200 motion-reduce:animate-none">
+    <c-core-deck depth_transition_ms="0">
+        <c-core-card showExit="false" bgColor="bg-[#1f3f23]" ringColor="ring-[#2d2d2d]">
+            <figure class="relative mx-4 mt-5 aspect-square overflow-visible rounded-md bg-[#143525] ring-4 ring-neutral-content/70">
+                <c-vote-layer-indicator-dock>
+                    <span data-gain class="bg-neutral px-2 py-0.5 text-xs font-medium text-white tabular-nums"></span>
+                </c-vote-layer-indicator-dock>
+                <svg class="absolute inset-0 size-full text-emerald-200/70" aria-hidden="true" viewBox="0 0 100 100" fill="none">
+                    <circle cx="50" cy="50" r="32" stroke="currentColor" opacity=".2" />
+                    <path d="M26 48v4m6-11v18m6-14v10m6-21v32m6-27v22m6-31v40m6-25v10m6-13v16m6-10v4" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
+                </svg>
+                <img data-artwork {% if layer.artwork_url %}src="{{ layer.artwork_url }}"{% else %}hidden{% endif %} alt="" class="relative size-full rounded-md object-cover" />
+            </figure>
+            <div class="mx-3 mb-1 mt-4 rounded-lg rounded-b-2xl bg-amber-50 px-3 py-2 text-left text-neutral-900">
+                <h3 data-title class="truncate text-sm font-semibold">{{ layer.title }}</h3>
+                <p data-artist class="truncate text-xs text-neutral-700">{{ layer.artist|default:"Unknown artist" }}</p>
+            </div>
+        </c-core-card>
+    </c-core-deck>
+</li>

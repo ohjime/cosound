@@ -1,0 +1,20 @@
+{% extends "core/base.html" %}
+{% block title %}Players{% endblock title %}
+{% block content %}
+    <main class="mx-auto flex w-full max-w-lg flex-col items-center gap-5 py-10">
+        <c-core-header />
+        <h1 class="text-2xl font-semibold">Players</h1>
+        <ul class="list w-full rounded-box bg-base-100 shadow-sm ring-1 ring-base-content/10">
+            {% for player in players %}
+                <li>
+                    <a href="{% url 'dashboard:player' player.pk %}" class="flex items-center justify-between gap-4 p-5 font-medium hover:bg-base-200">
+                        <span class="wrap-anywhere">{{ player.name }}</span>
+                        <span aria-hidden="true">→</span>
+                    </a>
+                </li>
+            {% empty %}
+                <li class="p-5 text-center">You don’t have access to any players.</li>
+            {% endfor %}
+        </ul>
+    </main>
+{% endblock content %}

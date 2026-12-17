@@ -1,0 +1,65 @@
+# Operator dashboard interfaces
+
+Enable `OPERATOR_DASHBOARD_ENABLED=1` in both the web and prediction processes.
+The default is off. The site login is an HTMX modal. `dashboard:login` hosts
+it and returns to a player by numeric ID. The dashboard never accepts a vote
+key or authenticates a receiver.
+
+## Adding a tab action
+
+Use the matching `urls_<tab>.py`, `views_<tab>.py`,
+`templates/dashboard/<tab>.html` and `vite/assets/js/dashboard/<tab>.js`.
+Reverse routes with `player_id` under the `dashboard` namespace. The player
+shell owns one store and one socket. The status template and `status.js` are
+shared by all tabs for S6. The PLAYING card partial is `card.html`.
+
+- Put `@dashboard_required` outside the method decorator. The wrapper checks
+  the flag, login and `can_operate`, and passes the authorized Player as the
+  second argument. Keep CSRF protection on writes. Recheck the expected
+  revision against locked state for commands.
+- `render_tab(request, player, tab, **context)` serves a full page or just the
+  HTMX panel. Each JS `mount<Tab>(panel, store)` can return a cleanup function.
+  The shell calls it on tab replacement. Discussion pagination is independent.
+- Use `store.subscribe((snapshot, {connected, stale}) => ...)` for immediate
+  and subsequent deliveries. Keep the returned unsubscribe function for cleanup.
+  Treat snapshots as read-only. `await store.refresh()` reconciles after a
+  command. The shell owns `start()` and `stop()`. See `store.js` for lifecycle.
+- A dashboard connection indicates only that invalidations can arrive.
+  Presence indicates a recent check-in. Only receiver reports can confirm audio.
+
+## Snapshot and notifications
+
+`build_player_state(player)` reads fresh data for an authorized player.
+The shell and state GET pass `version=request.dashboard_version` because the
+gate already read that counter before fetching the player. This order prevents
+a snapshot from claiming a commit that occurred during its queries.
+
+- `player` has `id`, `name` and optional `control_mode`, `control_hold_until`.
+- `mix` is an ordered list of `sound_id`, `title`, `artist`, `artwork_url` and
+  normalized `gain`. `sleeping` is separate. `playback_sync` contains the
+  revision UUID, `effective_at` and `fade_seconds`.
+- `room` follows the admin snapshot for `revision`, `enabled`, `tracks` and
+  physical `speakers`. The speaker ID is the leader output ID. Channel numbers
+  are zero-based. Grouped outputs share a position and report the latest
+  linked member's `last_seen` (nullable). All numeric times including
+  `server_time` are Unix seconds, except durations which are seconds.
+- `version` orders invalidations for this player. Use the playback or layout
+  revision for edit conflicts. `notify_dashboard(player_id, reason)` runs after
+  commit. Use short constant reasons only. Existing player event publications
+  already fan out. Additional producers such as receiver status can call it
+  directly. The socket sends only `{type: "dashboard.changed", version, reason}`.
+
+Redis holds one expiring integer per changed player. An atomic update takes
+the greater of the previous value and Unix microseconds, then increments it.
+Reads with a missing or unavailable key use the current clock. A transport
+outage, clock change or eviction can lose ordering, so reconnects and 30 s
+polls always reconcile from the database. The same version can have different
+presence ages. `register_outputs` suppresses unchanged 25 s heartbeats before
+fan-out. Joins, disconnects, expiry and reconnections still invalidate.
+Polling also detects silence when no new registration arrives.
+
+## Tests
+
+Run `../.venv/bin/python main.py test --noinput dashboard` from `src/server/src`.
+From `src/server/vite`, run `node --test assets/js/dashboard/*.test.js`
+separately because `npm test` covers only top-level JS tests.

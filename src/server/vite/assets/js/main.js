@@ -36,3 +36,5 @@ Alpine.start();
 
 // Start the intersection observer for scroll animations
 Observer.start();
+
+if (document.querySelector('[data-dashboard]')) import('./dashboard/index.js');

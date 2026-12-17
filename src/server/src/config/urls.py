@@ -10,6 +10,7 @@ urlpatterns = [
     path("api/", api_urls),
     path("login/", include("login.urls")),
     path("library/", include("library.urls")),
+    path("player/", include("dashboard.urls")),
     path("vote/", include("vote.urls")),
     path("profile/", include("profile.urls")),
     path("explore/", include("explore.urls")),

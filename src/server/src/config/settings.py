@@ -522,3 +522,8 @@ COSOUND_EXPLORATION_SIZE = 5
 # times its level; the default sits deliberately above parity, because an
 # acknowledgement that merely matches the soundscape is easy to miss.
 COSOUND_CHIME_VOLUME = 0.5
+
+INSTALLED_APPS.append("dashboard")
+OPERATOR_DASHBOARD_ENABLED = os.environ.get(
+    "OPERATOR_DASHBOARD_ENABLED", "false"
+).strip().lower() in ("1", "true", "yes", "on")

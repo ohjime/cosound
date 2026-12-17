@@ -1,52 +1,204 @@
-<section aria-labelledby="room-title" class="mx-auto w-full max-w-4xl text-left">
+{% partialdef grid %}
+    <svg aria-hidden="true" class="pointer-events-none absolute inset-0 size-full" viewBox="0 0 100 100" fill="none" stroke="white" stroke-width=".25">
+        <path d="M10 0V100M20 0V100M30 0V100M40 0V100M60 0V100M70 0V100M80 0V100M90 0V100M0 10H100M0 20H100M0 30H100M0 40H100M0 60H100M0 70H100M0 80H100M0 90H100" stroke-opacity=".16" />
+        <path d="M50 0V100M0 50H100" stroke-opacity=".4" />
+    </svg>
+{% endpartialdef %}
+{% partialdef coordinates %}
+    <label class="min-w-0 flex-1 text-sm">
+        Across (%)
+        <input data-x class="input mt-1 w-full" type="number" min="0" max="100" step="any" required />
+    </label>
+    <label class="min-w-0 flex-1 text-sm">
+        Down (%)
+        <input data-y class="input mt-1 w-full" type="number" min="0" max="100" step="any" required />
+    </label>
+{% endpartialdef %}
+
+<section aria-labelledby="room-title" class="mx-auto w-full max-w-5xl text-left"
+         data-system data-layout="{% url 'dashboard:system-layout' player.pk %}"
+         data-speakers="{% url 'dashboard:system-speakers' player.pk %}"
+         data-test="{% url 'dashboard:system-test' player.pk %}"
+         data-revoke="{% url 'dashboard:system-revoke' player.pk %}">
+    {% csrf_token %}
     <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h2 id="room-title" class="text-xl font-semibold">Room map</h2>
-        <span data-room-mode class="badge badge-outline badge-sm"></span>
+        <label class="flex cursor-pointer items-center gap-2 text-sm font-medium">
+            <span data-room-mode>Spatial mix</span>
+            <input data-enabled type="checkbox" role="switch" class="toggle toggle-primary toggle-sm" />
+        </label>
     </div>
     <div class="grid items-start gap-6 md:grid-cols-2">
         <figure>
-            <!-- The lists give the same positions and presence in text. -->
-            <div aria-hidden="true" class="rounded-2xl bg-[#172830] p-6">
+            <div class="rounded-2xl bg-[#172830] p-6 text-white">
                 <div class="relative aspect-square border border-white/25">
-                    <svg class="absolute inset-0 size-full" viewBox="0 0 100 100" fill="none">
-                        <pattern id="room-grid" width="10" height="10" patternUnits="userSpaceOnUse">
-                            <path d="M0 10V0H10" stroke="white" stroke-opacity=".15" stroke-width=".4" />
-                        </pattern>
-                        <rect width="100" height="100" fill="url(#room-grid)" />
-                        <path d="M50 0V100M0 50H100" stroke="white" stroke-opacity=".25" stroke-width=".3" />
-                    </svg>
-                    <div data-room-markers class="absolute inset-0"></div>
+                    {% partial grid %}
+                    <div data-room-markers role="group" aria-label="Room positions" aria-describedby="map-help" class="absolute inset-0"></div>
                 </div>
             </div>
-            <figcaption class="mt-2 text-sm text-base-content/75">
-                The map shows saved positions. Layers with speaker drift have no fixed position.
+            <figcaption class="mt-3 space-y-2 text-sm text-base-content/75">
+                <p id="map-help">Drag a speaker or use arrow keys to move it. Release to save. Select a track to edit its path. Enter opens controls and Escape cancels.</p>
+                <p data-room-status role="status" class="font-medium text-base-content"></p>
             </figcaption>
         </figure>
         <div class="min-w-0 space-y-6">
             <section aria-labelledby="room-receivers">
-                <h3 id="room-receivers" class="font-semibold">Receivers and groups</h3>
-                <ul data-room-speakers class="divide-y divide-base-content/10"></ul>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <h3 id="room-receivers" class="font-semibold">Receivers and groups</h3>
+                    <button data-credentials class="btn btn-sm btn-outline">Credentials</button>
+                </div>
+                <ul data-room-speakers class="mt-2 divide-y divide-base-content/10"></ul>
                 <p data-no-speakers hidden class="mt-2 text-sm text-base-content/75">No receivers linked.</p>
             </section>
-            <!-- Interface slot: S6 renders per-receiver playback reports here from status.js; S7 leaves it alone. -->
             <section data-receiver-details aria-live="polite" class="text-sm"></section>
             <section aria-labelledby="room-layers">
                 <h3 id="room-layers" class="font-semibold">Scheduled layers</h3>
-                <ul data-room-tracks class="divide-y divide-base-content/10"></ul>
+                <p class="mt-1 text-xs text-base-content/75">Track positions and drift levels are computed.</p>
+                <ul data-room-tracks class="mt-2 divide-y divide-base-content/10"></ul>
                 <p data-no-tracks hidden class="mt-2 text-sm text-base-content/75">No layers scheduled.</p>
             </section>
         </div>
     </div>
     <template data-room-row>
-        <li class="flex items-start gap-3 py-2 text-sm">
-            <span data-code class="inline-grid h-7 min-w-7 shrink-0 place-items-center px-1 font-mono text-xs font-semibold"></span>
-            <div class="min-w-0 grow">
-                <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                    <span data-name class="font-medium wrap-anywhere"></span>
-                    <span data-presence class="badge badge-sm"></span>
-                </div>
-                <p data-detail class="mt-1 text-xs text-base-content/75"></p>
-            </div>
+        <li>
+            <button type="button" class="flex w-full items-center gap-3 rounded-lg px-2 py-3 text-left text-sm hover:bg-base-200" aria-haspopup="dialog">
+                <span data-code class="inline-grid h-8 min-w-8 shrink-0 place-items-center px-1 font-mono text-xs font-semibold"></span>
+                <span class="min-w-0 grow">
+                    <span data-name class="block font-medium wrap-anywhere"></span>
+                    <span data-detail class="mt-1 block text-xs text-base-content/75"></span>
+                    <span data-levels class="block text-xs tabular-nums"></span>
+                </span>
+                <span data-presence class="badge badge-sm"></span>
+                <span aria-hidden="true" class="text-lg opacity-60">›</span>
+            </button>
         </li>
     </template>
+
+    <dialog data-speaker-dialog aria-labelledby="speaker-title" class="m-auto w-112 max-w-[94vw] space-y-4 rounded-2xl bg-base-100 p-5 text-base-content shadow-xl backdrop:bg-black/60">
+        <div class="flex items-start justify-between gap-3">
+            <h3 id="speaker-title" class="text-xl font-semibold wrap-anywhere"></h3>
+            <button data-close class="btn btn-sm btn-ghost">Close</button>
+        </div>
+        <div data-speaker-controls class="space-y-4">
+            <div class="flex flex-wrap items-center gap-2">
+                <p data-speaker-status class="grow text-sm"></p>
+                <button data-switch class="btn btn-sm"></button>
+                <button data-output-test class="btn btn-sm btn-outline">Test</button>
+            </div>
+            <p class="text-xs text-base-content/75">Test sends four short bursts of noise even when the output is off.</p>
+            <form data-place class="flex flex-wrap items-end gap-2">
+                {% partial coordinates %}
+                <button class="btn btn-primary">Save position</button>
+            </form>
+            <fieldset data-group-options class="space-y-2 border-t border-base-content/15 pt-3">
+                <legend class="float-left w-full font-medium">Group channels</legend>
+                <div data-choices class="clear-both space-y-2 text-sm"></div>
+                <p class="text-xs text-base-content/75">Grouped channels take this speaker’s position and on/off setting.</p>
+                <button data-group class="btn btn-sm" disabled>Group selected</button>
+            </fieldset>
+            <button data-ungroup class="btn btn-sm btn-outline">Ungroup</button>
+        </div>
+        <div class="space-y-2 border-t border-base-content/15 pt-3">
+            <h4 data-credential-title class="font-medium">Receiver credentials</h4>
+            <div data-credential-list class="space-y-2 text-sm"></div>
+        </div>
+        <p data-message role="status" class="text-sm font-medium"></p>
+    </dialog>
+    <dialog data-revoke-dialog aria-labelledby="revoke-title" class="m-auto w-104 max-w-[94vw] space-y-4 rounded-2xl bg-base-100 p-5 text-base-content shadow-xl backdrop:bg-black/60">
+        <h3 id="revoke-title" class="text-xl font-semibold">Revoke receiver credential?</h3>
+        <p data-receiver class="font-medium wrap-anywhere"></p>
+        <p class="text-sm">This permanently blocks access with this credential. Reconnecting requires a new credential. Saved assignments will remain.</p>
+        <h4 class="font-medium">Affected outputs and groups</h4>
+        <ul data-assignments class="list-inside list-disc text-sm wrap-anywhere"></ul>
+        <p data-message role="status" class="text-sm font-medium"></p>
+        <div class="flex flex-wrap justify-end gap-2">
+            <button data-close autofocus class="btn">Cancel</button>
+            <button data-confirm class="btn btn-error">Revoke credential</button>
+        </div>
+    </dialog>
+
+    <dialog data-track-dialog aria-labelledby="track-title" class="m-auto w-104 max-w-[94vw] space-y-4 rounded-2xl bg-base-100 p-5 text-base-content shadow-xl backdrop:bg-black/60">
+        <h3 id="track-title" class="text-xl font-semibold wrap-anywhere"></h3>
+        <p data-current class="text-sm text-base-content/75"></p>
+        <div class="flex items-end gap-2">
+            <label class="min-w-0 grow text-sm">
+                Room motion
+                <select data-mode class="select mt-1 w-full">
+                    <option value="keep">Keep current motion</option>
+                    <option value="drawn">Drawn path</option>
+                    <option value="stationary">Stationary</option>
+                    <option value="shuffle">Speaker drift</option>
+                    <option value="inherit">Program default</option>
+                </select>
+            </label>
+            <button data-draw class="btn btn-outline">Draw path</button>
+        </div>
+        <div data-stationary class="flex gap-2">{% partial coordinates %}</div>
+        <label data-drift class="block text-sm">
+            Seconds between targets
+            <input data-interval class="input mt-1 w-full" type="number" min="1" max="60" step="any" required />
+        </label>
+        <p data-draft class="text-sm"></p>
+        <div data-disabled-room class="rounded-lg bg-base-200 p-3 text-sm">
+            <label class="flex items-center gap-2">
+                <input type="checkbox" data-enable-with-track class="checkbox checkbox-sm" />
+                Turn on spatial mix when applying
+            </label>
+            <p class="mt-1">With spatial mix off, the room stores changes for later.</p>
+        </div>
+        <p data-message role="status" class="text-sm font-medium"></p>
+        <div class="flex justify-end gap-2">
+            <button data-close class="btn">Cancel</button>
+            <button data-apply class="btn btn-primary">Apply</button>
+        </div>
+    </dialog>
+
+    <dialog data-draw-dialog aria-labelledby="draw-title" class="m-auto w-120 max-w-[96vw] space-y-3 rounded-2xl bg-base-100 p-4 text-base-content shadow-xl backdrop:bg-black/70">
+        <div class="flex items-center justify-between gap-2">
+            <h3 id="draw-title" class="text-xl font-semibold">Draw on map</h3>
+            <div class="flex items-center gap-2">
+                <span data-point-count role="status" class="text-sm"></span>
+                <button data-clear class="btn btn-sm">Clear</button>
+            </div>
+        </div>
+        <p id="draw-help" class="text-sm">Tap or drag to draw. Use arrows and Enter to add a point. Two points make a line. Three or more close the loop.</p>
+        <div class="mx-auto w-full max-w-[44dvh] rounded-xl bg-[#172830] p-4">
+            <div data-canvas tabindex="0" role="application" aria-label="Draw path" aria-describedby="draw-help"
+                 class="relative aspect-square touch-none border border-white/30 select-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white">
+                {% partial grid %}
+                <div data-landmarks aria-hidden="true" class="pointer-events-none absolute inset-0"></div>
+                <svg aria-hidden="true" class="pointer-events-none absolute inset-0 size-full overflow-visible" viewBox="0 0 100 100" fill="none">
+                    <polyline data-line stroke="#ffc284" stroke-width=".8" stroke-linejoin="round" />
+                    <g data-vertices fill="#ffc284" />
+                    <circle data-cursor r="2.2" stroke="white" stroke-width=".6" />
+                    <circle data-preview-marker visibility="hidden" r="2.5" fill="white" stroke="#172830" stroke-width=".6" />
+                </svg>
+            </div>
+        </div>
+        <form data-add-point class="flex flex-wrap items-end gap-2">
+            {% partial coordinates %}
+            <button class="btn">Add point</button>
+        </form>
+        <span data-aim class="sr-only" role="status"></span>
+        <div class="flex items-end gap-2">
+            <label data-line-type class="min-w-0 flex-1 text-sm">
+                Line
+                <select data-line-mode class="select mt-1 w-full">
+                    <option value="sweep">Sweep once</option>
+                    <option value="pingpong">Back and forth</option>
+                </select>
+            </label>
+            <label class="min-w-0 flex-1 text-sm">
+                <span data-duration-label>Seconds</span>
+                <input data-duration type="number" required min="1" max="60" step="any" class="input mt-1 w-full" />
+            </label>
+        </div>
+        <p data-preview-status role="status" class="text-sm">Save keeps a draft here until you apply it.</p>
+        <div class="flex flex-wrap items-center justify-end gap-2">
+            <button data-undo class="btn btn-sm">Undo</button>
+            <button data-preview class="btn btn-sm btn-outline">Preview</button>
+            <button data-cancel class="btn btn-sm ml-auto">Cancel</button>
+            <button data-save-path class="btn btn-sm btn-primary">Save path</button>
+        </div>
+    </dialog>
 </section>

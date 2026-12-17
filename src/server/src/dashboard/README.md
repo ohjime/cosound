@@ -131,3 +131,37 @@ rendered signal, without measuring the physical speaker. A ready asset can
 still be pending. During transitions, assets describe the requested mix while
 the applied revision and audible IDs can still describe the earlier mix.
 Failed assets retry on the receiver's next refresh.
+
+## SYSTEM room controls (S7)
+
+The map reads the S4 store. Each new snapshot anchors the monotonic browser
+clock to `server_time`. The marker starts at the first vertex until `start_at`,
+then follows the saved path. Sweep holds its end, pingpong takes `seconds` each
+way, and a loop takes `seconds` per closed lap. The display is computed, subject
+to network delay. Drift shows the normalized spatial gain of each active
+physical speaker before channel splitting. Reduced motion samples the map at
+snapshot time and lets the operator step through a preview manually.
+
+Speaker moves save on release. Arrow keys step 1% (Shift for 10%). Enter opens
+the controls, with numeric positions measured from the top left. Moving a
+track proposes a stationary position. Save path keeps a local draft. Only
+Apply writes a track edit, using the revision from when the popup opened.
+A 409 refreshes the map and requires review before retrying.
+
+- `dashboard:system-layout` GET returns the admin room projection plus group
+  IDs and active receiver credentials (name, display prefix, binding, affected
+  assignments and confirmation digest). POST accepts a room-only `LayoutEdit`.
+- `dashboard:system-speakers` accepts a `SpeakerEdit`. `dashboard:system-test`
+  takes a speaker ID and revision. Success indicates a test request was sent.
+- `dashboard:system-revoke` takes the receiver ID, revision and confirmation
+  digest. The server rechecks the binding and assignments because a receiver
+  can change channels without changing the layout revision.
+
+Rebuild the golden fixture from the repository root with
+`PYTHONPATH=src/player/src src/player/.venv/bin/python src/server/vite/assets/js/dashboard/generate-system-golden.py`.
+The renderer supplies the coordinates on its 60 Hz sampling grid and the drift
+levels. Run `npm test` and `npm run build` from `src/server/vite`. For the
+opt-in Chromium smoke test, run
+`uv run --offline --no-sync --with playwright python main.py test --noinput dashboard.browser_system`
+from `src/server/src` with Playwright cached and Chromium or Google Chrome installed.
+It uses a loopback-only Django test server and command-driven state refreshes.

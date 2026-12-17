@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { roomInventory } from './system.js';
+import { driftId } from './system-map.js';
 
 test('a grouped speaker has one marker; off and stale are independent', () => {
     const { speakers, markers } = roomInventory({
@@ -35,4 +36,25 @@ test('layers share a marker at their saved coordinates; speaker drift stays off 
     assert.equal(markers[0].y, 0.5);
     assert.equal(tracks[2].position, null);
     assert.equal(tracks[2].detail, 'Speaker drift');
+});
+
+test('inventory compares computed positions at the same server instant', () => {
+    const room = {
+        speakers: [],
+        tracks: [
+            { title: 'Rain', x: 0.5, y: 0.5, motion: {
+                start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, seconds: 2, start_at: 111,
+            } },
+            { title: 'Mist', x: 0.5, y: 0 },
+        ],
+    };
+    assert.equal(roomInventory(room, 110).markers.length, 2);
+    assert.deepEqual(roomInventory(room, 112).markers[0].labels, ['♪1 · Rain', '♪2 · Mist']);
+    assert.equal(roomInventory(room, 114).markers.length, 2);
+});
+
+test('drift uses the receiver group key, including after its leader unlinks', () => {
+    assert.equal(driftId({ id: 'front:1', channels: [0, 1] }), 'front:1');
+    assert.equal(driftId({ id: 'front:1', channels: [0, 2] }), 'front:1');
+    assert.equal(driftId({ id: 'front:1', channels: [2] }), 'front:2');
 });

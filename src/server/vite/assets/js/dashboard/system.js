@@ -1,107 +1,293 @@
-// Match the admin map's S1 / ♪1 codes, colours and normalized top-left origin.
-// Use room_snapshot's grouping and online verdict. Presence says nothing about audio.
-function coordinates({ x, y }) {
-    return `${Math.round(x * 100)}% across, ${Math.round(y * 100)}% down`;
-}
+import { createRoomMap } from './system-map.js';
+import { createPathEditor, readPoint, setPoint } from './system-path.js';
 
-function speakerRow(speaker, index) {
-    const { channels, in_use, last_seen, online } = speaker;
-    const detail = [
-        channels.length > 1 && 'Group',
-        in_use ? coordinates(speaker) : 'Off',
-        !online && 'No check-in for 90 seconds',
-        last_seen != null && `Last seen ${new Date(last_seen * 1000).toLocaleString()}`,
-    ];
-    return {
-        code: `S${index + 1}`, name: speaker.name, position: in_use ? speaker : null,
-        detail: detail.filter(Boolean).join(' · '),
-        presence: online ? 'Online' : 'Stale',
-        style: online ? 'rounded-md bg-[#8dd8df] text-[#10242a]' : 'rounded-md bg-warning text-warning-content',
-    };
-}
+export { roomInventory } from './system-map.js';
 
-function trackRow(track, index) {
-    const path = track.behavior || track.motion;
-    const mode = path?.mode ?? (path ? 'sweep' : 'stationary');
-    const motion = {
-        sweep: 'Sweep', pingpong: 'Back and forth', loop: 'Loop',
-        shuffle: 'Speaker drift', stationary: 'Stationary',
-    }[mode];
-    const position = mode === 'shuffle' ? null : track;
-    return {
-        code: `♪${index + 1}`, name: track.title, position,
-        detail: position ? `${motion} · ${coordinates(track)}` : motion,
-        style: 'rounded-full bg-[#ffc284] text-[#10242a]',
-    };
-}
+const field = (root, key) => root.querySelector(`[data-${key}]`);
+const layout = room => ({ revision: room.revision, enabled: room.enabled, speakers: [], tracks: [] });
+const device = speaker => speaker.id.split(':')[0];
 
-export function roomInventory(room) {
-    const speakers = room.speakers.map(speakerRow);
-    const tracks = room.tracks.map(trackRow);
-    // Unplaced layers all share the centre by default. Count them at the
-    // saved coordinate instead of spreading them across invented positions.
-    const markers = new Map();
-    for (const { code, name, position, style } of [...speakers, ...tracks]) {
-        if (!position) continue;
-        const { x, y } = position;
-        const key = `${x},${y}`;
-        if (!markers.has(key)) markers.set(key, { x, y, code, style, labels: [] });
-        markers.get(key).labels.push(`${code} · ${name}`);
-    }
-    return { speakers, tracks, markers: [...markers.values()] };
-}
+function trackControls(root, reduced, write) {
+    const dialog = field(root, 'track-dialog');
+    const mode = field(dialog, 'mode'), draw = field(dialog, 'draw');
+    const interval = field(dialog, 'interval'), enable = field(dialog, 'enable-with-track');
+    let room, track, draft, savedPath;
 
-function renderRows(template, list, rows) {
-    const items = rows.map(({ code, name, detail, presence, style }) => {
-        const row = template.content.firstElementChild.cloneNode(true);
-        const chip = row.querySelector('[data-code]');
-        chip.textContent = code;
-        chip.className += ` ${style}`;
-        row.querySelector('[data-name]').textContent = name;
-        row.querySelector('[data-detail]').textContent = detail;
-        const badge = row.querySelector('[data-presence]');
-        if (presence) {
-            badge.textContent = presence;
-            badge.classList.add(presence === 'Online' ? 'badge-success' : 'badge-warning');
-        } else {
-            badge.remove();
+    function render() {
+        mode.querySelector('[value=drawn]').disabled = !draft;
+        field(dialog, 'apply').disabled = mode.value === 'keep' && !enable.checked;
+        field(dialog, 'stationary').hidden = mode.value !== 'stationary';
+        field(dialog, 'drift').hidden = mode.value !== 'shuffle';
+        const summary = field(dialog, 'draft');
+        summary.hidden = mode.value !== 'drawn';
+        if (mode.value === 'drawn') {
+            const type = { sweep: 'Sweep', pingpong: 'Back and forth', loop: 'Loop' }[draft.mode];
+            const count = draft.path.points?.length ?? 2;
+            summary.textContent = `${type} · ${count} points · ${draft.path.seconds} s` +
+                (draft.mode === 'pingpong' ? ' each way' : '') + '. Draft only until you apply.';
         }
-        return row;
+    }
+
+    const editor = createPathEditor(field(root, 'draw-dialog'), reduced, result => {
+        if (result) {
+            draft = result;
+            mode.value = 'drawn';
+            render();
+        }
+        dialog.showModal();
+        draw.focus();
     });
-    list.replaceChildren(...items);
+    mode.onchange = enable.onchange = render;
+    draw.onclick = () => {
+        dialog.close();
+        editor.open(room.speakers, draft ?? savedPath);
+    };
+    field(dialog, 'apply').onclick = () => {
+        const patch = layout(room);
+        const sound_id = track.sound_id;
+        patch.enabled ||= enable.checked;
+        const motion = { scope: 'room', sound_id, mode: mode.value };
+        if (mode.value === 'drawn') {
+            Object.assign(motion, draft);
+        } else if (mode.value === 'stationary') {
+            const point = readPoint(dialog);
+            if (!point) return;
+            patch.tracks.push({ sound_id, ...point });
+        } else if (mode.value === 'shuffle') {
+            if (!interval.reportValidity()) return;
+            motion.path = { seconds: interval.valueAsNumber };
+        }
+        if (mode.value !== 'keep') patch.motion = motion;
+        write('layout', patch, 'Track settings saved.', dialog);
+    };
+
+    return {
+        open(node, snapshot, point) {
+            // Keep the revision seen when editing began, even across store refreshes.
+            room = snapshot;
+            track = node.item;
+            draft = null;
+            const path = track.behavior ?? track.motion;
+            // Changing the mix switch alone mustn't remove a path or reseed drift.
+            savedPath = path?.points || path?.start ? { mode: path.mode ?? 'sweep', path } : null;
+            dialog.querySelector('h3').textContent = node.label;
+            field(dialog, 'current').textContent = [
+                node.info.motion, path && `${path.seconds} s`,
+                track.motion_override ? 'Room override' : 'Program default',
+            ].filter(Boolean).join(' · ');
+            field(dialog, 'message').textContent = '';
+            setPoint(dialog, point ?? track);
+            field(dialog, 'disabled-room').hidden = room.enabled;
+            enable.checked = false;
+            interval.value = path?.seconds ?? 6;
+            mode.value = point ? 'stationary' : 'keep';
+            render();
+            dialog.showModal();
+        },
+        destroy: editor.destroy,
+    };
+}
+
+function speakerControls(root, write, save) {
+    const dialog = field(root, 'speaker-dialog'), confirm = field(root, 'revoke-dialog');
+    const group = field(dialog, 'group'), choices = field(dialog, 'choices');
+    const toggle = field(dialog, 'switch'), test = field(dialog, 'output-test');
+    const list = field(dialog, 'credential-list');
+    let room, speaker, load;
+
+    function edit(change) {
+        write('speakers', { revision: room.revision, ...change }, 'Speaker settings saved.', dialog);
+    }
+    toggle.onclick = () => edit(speaker.in_use ? { turn_off: speaker.id } : { turn_on: speaker.id });
+    test.onclick = () => write('test', { revision: room.revision, id: speaker.id },
+        'Test requested. Listen for four short bursts.', dialog);
+    field(dialog, 'place').onsubmit = event => {
+        event.preventDefault();
+        const point = readPoint(dialog);
+        if (point) save(room, speaker, point, dialog);
+    };
+    choices.onchange = () => { group.disabled = !choices.querySelector(':checked'); };
+    group.onclick = () => {
+        const selected = Array.from(choices.querySelectorAll(':checked'), input => input.value);
+        edit({ group: [speaker.id, ...selected] });
+    };
+    field(dialog, 'ungroup').onclick = () => edit({ ungroup: speaker.id });
+
+    function showSpeaker() {
+        field(dialog, 'speaker-status').textContent = `${speaker.online ? 'Online' : 'Stale'} · ${speaker.in_use ? 'On' : 'Off'}`;
+        toggle.textContent = speaker.in_use ? 'Turn off' : 'Turn on';
+        test.disabled = !speaker.online;
+        setPoint(dialog, speaker);
+        choices.replaceChildren();
+        group.disabled = true;
+        for (const other of room.speakers) {
+            if (other.id === speaker.id || device(other) !== device(speaker)) continue;
+            const label = document.createElement('label');
+            label.className = 'flex items-center gap-2 wrap-anywhere';
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.className = 'checkbox checkbox-sm';
+            checkbox.value = other.id;
+            label.append(checkbox, other.name + (other.in_use ? '' : ' · Off'));
+            choices.append(label);
+        }
+        field(dialog, 'group-options').hidden = !choices.childElementCount;
+        field(dialog, 'ungroup').hidden = speaker.channels.length === 1;
+    }
+
+    function credentialRow(receiver, revision) {
+        const name = `${receiver.name} · ${receiver.token_prefix}…`;
+        const row = document.createElement('div');
+        row.className = 'flex items-center justify-between gap-2 wrap-anywhere';
+        const revoke = document.createElement('button');
+        revoke.className = 'btn btn-sm btn-outline btn-error';
+        revoke.textContent = 'Revoke';
+        revoke.onclick = () => {
+            field(confirm, 'receiver').textContent = name;
+            field(confirm, 'message').textContent = '';
+            const assignments = receiver.assignments.length ? receiver.assignments : ['No assigned outputs'];
+            field(confirm, 'assignments').replaceChildren(...assignments.map(text => {
+                const item = document.createElement('li');
+                item.textContent = text;
+                return item;
+            }));
+            field(confirm, 'confirm').onclick = () => write('revoke', {
+                receiver_id: receiver.id, confirmation: receiver.confirmation, revision,
+            }, 'Receiver credential revoked.', confirm);
+            confirm.showModal();
+        };
+        row.append(name, revoke);
+        return row;
+    }
+
+    return async (node, snapshot) => {
+        room = snapshot;
+        speaker = node?.item;
+        dialog.querySelector('h3').textContent = node?.label ?? 'Receiver credentials';
+        field(dialog, 'speaker-controls').hidden = !speaker;
+        field(dialog, 'credential-title').hidden = !speaker;
+        field(dialog, 'message').textContent = '';
+        if (speaker) showSpeaker();
+        list.textContent = 'Loading credentials…';
+        dialog.showModal();
+        const request = new AbortController();
+        load = request;
+        dialog.onclose = () => {
+            if (!dialog.open) request.abort();
+        };
+        const timeout = setTimeout(() => request.abort(), 12000);
+        try {
+            const response = await fetch(root.dataset.layout, {
+                mode: 'same-origin', cache: 'no-store', redirect: 'error', signal: request.signal,
+            });
+            if (!response.ok) throw new Error();
+            const info = await response.json();
+            if (request !== load || !dialog.open) return;
+            if (speaker && info.revision === room.revision && info.groups.includes(speaker.id)) {
+                field(dialog, 'ungroup').hidden = false;
+            }
+            const matching = info.receivers.filter(r => !speaker || device(speaker) === r.instance_id);
+            list.replaceChildren(...matching.map(r => credentialRow(r, info.revision)));
+            if (!matching.length) list.textContent = 'No active credentials linked.';
+        } catch {
+            if (request === load && dialog.open) list.textContent = 'Could not load credentials. Reopen to retry.';
+        } finally {
+            clearTimeout(timeout);
+        }
+    };
 }
 
 export function mountSystem(panel, store) {
-    const template = panel.querySelector('[data-room-row]');
-    let rendered;
-    return store.subscribe((state) => {
-        const room = state?.room;
-        if (!room || room === rendered) return;
-        rendered = room;
-        panel.querySelector('[data-room-mode]').textContent = room.enabled ? 'Spatial mix on' : 'Spatial mix off';
-        panel.querySelector('[data-no-speakers]').hidden = room.speakers.length > 0;
-        panel.querySelector('[data-no-tracks]').hidden = room.tracks.length > 0;
+    const root = field(panel, 'system'), status = field(root, 'room-status');
+    const enabled = field(root, 'enabled');
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let room, saving = false;
 
-        const { speakers, tracks, markers } = roomInventory(room);
-        renderRows(template, panel.querySelector('[data-room-speakers]'), speakers);
-        renderRows(template, panel.querySelector('[data-room-tracks]'), tracks);
+    for (const button of root.querySelectorAll('[data-close]')) {
+        button.onclick = () => button.closest('dialog').close();
+    }
 
-        const plane = panel.querySelector('[data-room-markers]');
-        plane.replaceChildren();
-        for (const { code, x, y, style, labels } of markers) {
-            const marker = template.content.querySelector('[data-code]').cloneNode();
-            marker.className += ` ${style} absolute -translate-x-1/2 -translate-y-1/2 hover:z-10`;
-            marker.style.left = `${x * 100}%`;
-            marker.style.top = `${y * 100}%`;
-            marker.textContent = code;
-            marker.title = labels.join('\n');
-            if (labels.length > 1) {
-                const count = document.createElement('span');
-                count.className = 'absolute -top-2 -right-2 rounded bg-white px-1 text-[10px] text-black';
-                count.textContent = `×${labels.length}`;
-                marker.append(count);
-            }
-            plane.append(marker);
+    async function write(endpoint, patch, success, dialog) {
+        if (saving) return;
+        saving = enabled.disabled = true;
+        function report(message) {
+            const target = dialog?.open ? field(dialog, 'message') : status;
+            target.textContent = message;
         }
+        report(endpoint === 'test' ? 'Sending test…' : 'Saving…');
+        const request = new AbortController();
+        const timeout = setTimeout(() => request.abort(), 12000);
+        // Suppress additional edits while a command is in flight, including
+        // a second dialog that could otherwise obscure the result.
+        const focused = document.activeElement;
+        const controls = Array.from(root.querySelectorAll('dialog[open] :is(button,input,select):enabled, [data-credentials]'));
+        for (const control of controls) control.disabled = true;
+        try {
+            const response = await fetch(root.dataset[endpoint], {
+                method: 'POST', mode: 'same-origin', redirect: 'error', signal: request.signal,
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': root.querySelector('[name=csrfmiddlewaretoken]').value,
+                },
+                body: JSON.stringify(patch),
+            });
+            if (!response.ok) {
+                const result = await response.json().catch(() => ({}));
+                let message = result.error || 'Command failed. Reload the page and try again.';
+                if (response.status === 409) {
+                    await store.refresh();
+                    if (dialog?.open) message += endpoint === 'revoke'
+                        ? ' Close both dialogs and reopen the receiver to review.'
+                        : ' Close and reopen to review.';
+                }
+                report(message);
+                return;
+            }
+            if (endpoint === 'test') {
+                report(success);
+                return;
+            }
+            await store.refresh();
+            dialog?.close();
+            if (endpoint === 'revoke') field(root, 'speaker-dialog').close();
+            status.textContent = success;
+        } catch {
+            report('No response. Check the latest room settings before retrying.');
+            await store.refresh();
+        } finally {
+            clearTimeout(timeout);
+            for (const control of controls) control.disabled = false;
+            if (dialog?.open && dialog.contains(focused)) focused.focus({ preventScroll: true });
+            saving = enabled.disabled = false;
+            enabled.checked = room.enabled;
+        }
+    }
+
+    function save(snapshot, speaker, { x, y }, dialog) {
+        const patch = layout(snapshot);
+        patch.speakers.push({ id: speaker.id, x, y });
+        return write('layout', patch, 'Speaker position saved.', dialog);
+    }
+
+    const track = trackControls(root, reduced, write);
+    const speaker = speakerControls(root, write, save);
+    const map = createRoomMap(root, reduced, {
+        open: (node, ...args) => (node.kind === 'track' ? track.open : speaker)(node, ...args),
+        save, status, busy: () => saving,
     });
+    field(root, 'credentials').onclick = () => speaker(null, room);
+    enabled.onchange = () => write('layout', { ...layout(room), enabled: enabled.checked }, 'Spatial mix setting saved.');
+    const unsubscribe = store.subscribe(snapshot => {
+        room = snapshot.room;
+        enabled.checked = room.enabled;
+        field(root, 'room-mode').textContent = room.enabled ? 'Spatial mix on' : 'Spatial mix off';
+        map.update(snapshot);
+    });
+    // The initial snapshot may predate an HTMX tab switch.
+    store.refresh();
+    return () => {
+        unsubscribe();
+        map.destroy();
+        track.destroy();
+    };
 }

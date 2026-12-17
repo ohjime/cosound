@@ -63,3 +63,37 @@ Polling also detects silence when no new registration arrives.
 Run `../.venv/bin/python main.py test --noinput dashboard` from `src/server/src`.
 From `src/server/vite`, run `node --test assets/js/dashboard/*.test.js`
 separately because `npm test` covers only top-level JS tests.
+
+## Manager sign-in gate (S4b)
+
+The gate replaces the site modal described above. Only full HTML visits to
+`dashboard:index` and `dashboard:player` can show it. Unauthorized tab,
+discussion, JSON and action requests get 404. The socket continues to reject
+non-operators before accepting a connection.
+
+Reverse `dashboard:login` for the email and resend POSTs, and
+`dashboard:verify` for the code POST. Supply the same optional numeric
+`player_id` to both. The index omits it. Both forms support HTMX and ordinary
+CSRF-protected POSTs. Success returns an HX-Redirect or HTTP redirect to the
+original player or list. The old numeric `?next=` works on login GET only.
+
+The session holds one pending `dashboard_login` challenge, separate from
+the site modal. Both flows use the same cache limits and code helpers.
+Unmatched addresses get the same form and attempt budget without a queued
+email. Verification requires the original active user to still manage the
+requested player (or at least one player for the list). The gate never
+creates an account or asks a guest to sign out first.
+
+For the opt-in browser test, build Vite, then run from `src/server/src`
+with a local test database and preinstalled Chromium. Set
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` if Chromium is outside Playwright's
+default version directory.
+
+```sh
+uv run --no-sync --with playwright python main.py test --noinput dashboard.browser_gate
+```
+
+The test serves ASGI and the built assets on 127.0.0.1, blocks external
+browser requests and reads the code from the test database task queue.
+It checks retries and authenticated state with HTMX and JavaScript disabled
+in separate sessions. The HTMX run also checks the dashboard socket.

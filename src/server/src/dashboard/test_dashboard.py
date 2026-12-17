@@ -55,15 +55,24 @@ class DashboardTests(TestCase):
         self.enterContext(patch("dashboard.views.dashboard_version", return_value=100))
         self.client.force_login(self.manager)
 
-    def test_anonymous_sign_in_and_return(self):
+    def test_anonymous_gate_only_for_full_page_visits(self):
         self.client.logout()
-        for url in [self.index, *self.urls.values()]:
+        for url in (self.index, self.urls["player"]):
             response = self.client.get(url)
-            self.assertEqual(response.status_code, 302)
-            self.assertEqual(response.url.split("?")[0], self.login)
-        self.assertContains(self.client.get(response.url), reverse("login:login_modal"))
-        self.client.force_login(self.manager)
-        self.assertRedirects(self.client.get(response.url), self.urls["player"])
+            self.assertContains(response, 'name="email"')
+            self.assertNotContains(response, self.manager.email)
+            self.assertNotContains(response, self.player.name)
+            self.assertNotContains(response, 'data-dashboard')
+            self.assertNotContains(response, f'hx-get="{reverse("login:login_modal")}"')
+            self.assertIn("no-store", response["Cache-Control"])
+            self.assertEqual(self.client.get(url, HTTP_HX_REQUEST="true").status_code, 404)
+            self.assertEqual(self.client.get(url, HTTP_ACCEPT="application/json, text/plain, */*").status_code, 404)
+        for route, url in self.urls.items():
+            if route != "player":
+                self.assertEqual(self.client.get(url).status_code, 404)
+            self.assertEqual(self.client.get(url, HTTP_HX_REQUEST="true").status_code, 404)
+            self.assertEqual(self.client.get(url, HTTP_ACCEPT="application/json").status_code, 404)
+        self.assertRedirects(self.client.get(self.login, {"next": self.player.pk}), self.urls["player"])
         self.assertRedirects(self.client.get(self.login, {"next": "//example.org"}), self.index)
 
     @override_settings(OPERATOR_DASHBOARD_ENABLED=False)
@@ -79,8 +88,15 @@ class DashboardTests(TestCase):
         self.assertNotContains(response, self.private.name)
         self.assertNotContains(response, self.player.token)
         self.client.force_login(self.other)
-        for url in self.urls.values():
-            self.assertEqual(self.client.get(url).status_code, 404)
+        for route, url in self.urls.items():
+            if route == "player":
+                response = self.client.get(url)
+                self.assertContains(response, 'name="email"')
+                self.assertContains(response, f"<strong>{self.other.username}</strong>")
+                self.assertNotContains(response, self.other.email)
+                self.assertNotContains(response, self.manager.email)
+            else:
+                self.assertEqual(self.client.get(url).status_code, 404)
             self.assertEqual(self.client.get(url, HTTP_HX_REQUEST="true").status_code, 404)
 
     def test_only_the_active_manager_user_operates(self):

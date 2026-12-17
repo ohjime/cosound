@@ -1,9 +1,60 @@
 {% extends "core/base.html" %}
 {% block title %}Player sign in{% endblock title %}
+{% block page_entry %}
+    <noscript><style>body #page-loader { display: none; }</style></noscript>
+{% endblock page_entry %}
 {% block content %}
-    <main class="m-auto flex flex-col items-center gap-5 py-10" x-data @auth-success.window="window.location.reload()">
-        <c-core-header />
+    <main class="mx-auto flex w-full max-w-sm flex-col items-center gap-5 py-10">
+        <!-- Use the plain logo without the site's separate Join overlay. -->
+        <c-core-logo vote="true" />
         <h1 class="text-2xl font-semibold">Player dashboard</h1>
-        <button class="btn btn-primary" hx-get="{% url 'login:login_modal' %}" hx-trigger="load, click" hx-swap="none">Sign in to continue</button>
+        {% if user.is_authenticated %}
+            <p class="text-center text-sm wrap-anywhere">
+                Signed in as <strong>{{ user.username }}</strong>.
+                Enter a manager’s email to switch accounts.
+            </p>
+        {% endif %}
+        {% partialdef form inline %}
+            <section id="manager-login" class="flex w-full flex-col gap-4 text-center" aria-live="polite">
+                {% if error %}<p class="alert alert-error py-2 text-sm" role="alert">{{ error }}</p>{% endif %}
+                {% if code_step %}
+                    <h2 class="font-semibold">Check your email</h2>
+                    {% if player_id %}
+                        <p>If that email manages this player, we've sent a 6-digit code.</p>
+                    {% else %}
+                        <p>If that email manages a player, we've sent a 6-digit code.</p>
+                    {% endif %}
+                    <form method="post" action="{{ verify_url }}" hx-post="{{ verify_url }}"
+                          hx-target="#manager-login" hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]"
+                          class="flex w-full flex-col items-center gap-4" x-data="{ code: '' }">
+                        {% csrf_token %}
+                        {% include "login/index.html#code_input" %}
+                        <button type="submit" class="btn btn-neutral w-full">Verify</button>
+                    </form>
+                    <form method="post" action="{{ send_url }}" hx-post="{{ send_url }}"
+                          hx-target="#manager-login" hx-swap="outerHTML" hx-disabled-elt="find button"
+                          class="flex flex-wrap items-center justify-center gap-1">
+                        {% csrf_token %}
+                        <input type="hidden" name="resend" value="1" />
+                        <button type="submit" class="btn btn-ghost btn-sm">Resend code</button>
+                        <a class="btn btn-ghost btn-sm" href="{{ start_url }}">Use a different email</a>
+                    </form>
+                {% else %}
+                    {% if player_id %}
+                        <p>To manage this player, enter the email of the account that manages it.</p>
+                    {% else %}
+                        <p>To see your players, enter the email of the account that manages them.</p>
+                    {% endif %}
+                    <form method="post" action="{{ send_url }}" hx-post="{{ send_url }}"
+                          hx-target="#manager-login" hx-swap="outerHTML" hx-disabled-elt="find button"
+                          class="flex w-full flex-col gap-4">
+                        {% csrf_token %}
+                        <input class="input w-full" type="email" name="email" aria-label="Email address"
+                               autocomplete="email" placeholder="Enter email address" required />
+                        <button type="submit" class="btn btn-neutral w-full">Send code</button>
+                    </form>
+                {% endif %}
+            </section>
+        {% endpartialdef %}
     </main>
 {% endblock content %}

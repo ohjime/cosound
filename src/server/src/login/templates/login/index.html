@@ -69,6 +69,7 @@
         <!-- djlint:on -->
         {% csrf_token %}
         <div class="flex w-full flex-col items-center gap-4">
+            {% partialdef code_input inline %}
             <div class="flex items-center gap-2">
                 <!-- The otp component sets pointer-events:none on the input and hides its
                      caret and selection, and only paints a focus ring while the value is
@@ -102,6 +103,7 @@
                         class="btn btn-ghost btn-xs text-neutral-content/60"
                         @click="code = ''; $refs.code.value = ''; $refs.code.focus()">Clear</button>
             </div>
+            {% endpartialdef %}
             <button type="submit"
                     class="btn btn-neutral swap w-full items-center justify-center"
                     :class="{ 'swap-active': pressed, 'btn-disabled': pressed }">

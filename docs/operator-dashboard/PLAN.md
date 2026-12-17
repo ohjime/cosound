@@ -300,13 +300,17 @@ migration, and the eligibility filters it must change.
   explore and voting unchanged. Then write the release checklist (below).
 
 ### S9 — Freesound and Openverse search
-- Flag-gated and off until the owner confirms the Freesound licence position;
-  keys server-side; missing key, quota or outage never breaks uploads or playback.
+- CoSound is not a commercial user today (owner, 2026-12-17), so Freesound's free,
+  non-commercial API terms apply. Keep it behind its own flag, keys server-side; a
+  missing key, quota or outage never breaks uploads or playback.
 - Freesound search + previews with the API key; imports of originals through OAuth2
   as documented. Openverse for artwork. Store source, creator, licence and
-  attribution; allow only licences that permit the intended use, editing and
-  redistribution (CC0, CC BY by default); imports go through S8's private
-  validation and storage path. Tests with mocked HTTP.
+  attribution on every import; allow only licences that permit the intended use,
+  editing and redistribution. CC0 and CC BY by default; NC licences only when an
+  explicit setting allows them. Make it easy to list imports by licence, because if
+  CoSound becomes commercial the API needs a Freesound licence and NC imports must
+  be reviewed. Imports go through S8's private validation and storage path. Tests
+  with mocked HTTP.
 
 ## Waves
 
@@ -324,9 +328,23 @@ legacy tokens); pilot on one non-production receiver; memory and transition chec
 on a 1 GB Pi (five layers and a five-for-five swap); rollback (previous SHA, flag
 off, migration reversibility); `pg_dump` before deploy; the deploy command above.
 
+## Receiver performance budget (owner, 2026-12-17)
+
+Receivers ran well on 1 GB Raspberry Pis before this work and must keep doing so.
+No Pi rollout happens during this build; receivers are exercised on computers, and
+the Pi hardware test comes later. Every change under `src/player` must:
+- add no allocation, I/O, lock or blocking call per audio buffer; per-track work in
+  the callback stays O(1);
+- add no meaningful resident memory (status reporting keeps small fixed-size state,
+  never copies audio);
+- keep network work off the audio thread and the refresh worker's critical path;
+- be measured before and after with the existing harnesses (`make sync-stress`,
+  the playback tests) and the numbers reported in the handoff.
+
 ## Open decisions for the owner
 
-- Freesound commercial use (S9 stays disabled until decided).
+None blocking.
 
-Decided: "Resound" means Freesound; the operator is the player's manager user, signed
-in by email code (2026-12-17).
+Decided (2026-12-17): "Resound" means Freesound; the operator is the player's
+manager user, signed in by email code; CoSound is not commercial for Freesound's
+terms today; Pis are tested later, with no rollout during this build.

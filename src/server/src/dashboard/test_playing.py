@@ -1,10 +1,13 @@
+import os
 from datetime import timedelta
 from unittest.mock import patch
 
-from django.test import Client, TestCase, override_settings
+from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
+from django.utils import formats
 from django.utils import timezone
 
+from config.settings import _operator_hold_minutes
 from core.eligibility import eligible_sounds
 from core.models import (
     MAX_ALGORITHM_LAYERS, AlgorithmDecision, Cosound, Manager, PlaybackExposure,
@@ -14,9 +17,21 @@ from library.models import SoundMix
 
 
 ACTIONS = (
-    "take-control", "return-to-algorithm", "gain", "add", "remove",
+    "algorithm", "extend", "take-control", "return-to-algorithm", "gain", "add", "remove",
     "stop", "resume", "save-mix", "load-mix",
 )
+
+
+class HoldSettingTests(SimpleTestCase):
+    def test_hold_default_and_lower_bound(self):
+        key = "OPERATOR_HOLD_DEFAULT_MINUTES"
+        with patch.dict(os.environ):
+            os.environ.pop(key, None)
+            self.assertEqual(_operator_hold_minutes(), 120)
+            for raw, minutes in (("0", 1), ("-5", 1), ("1", 1), ("45", 45), ("bad", 120)):
+                with self.subTest(raw=raw):
+                    os.environ[key] = raw
+                    self.assertEqual(_operator_hold_minutes(), minutes)
 
 
 @override_settings(OPERATOR_DASHBOARD_ENABLED=True, STORAGES={
@@ -74,7 +89,8 @@ class PlayingTests(TestCase):
         if status == 200:
             self.expected = response.json()["expected"]
             self.assertEqual(self.expected["revision"], self.player.playback_sync["revision"])
-            self.assertEqual(self.player.control_mode, "algorithm" if action == "return-to-algorithm" else "operator")
+            automatic = action == "return-to-algorithm" or (action == "algorithm" and data["enabled"])
+            self.assertEqual(self.player.control_mode, "algorithm" if automatic else "operator")
         return response.json()
 
     def mix(self, title, sounds, creator=None):
@@ -120,6 +136,7 @@ class PlayingTests(TestCase):
                     self.assertNotIn("token", state["player"])
         self.assertFalse(SoundMix.objects.exists())
 
+    @override_settings(OPERATOR_HOLD_DEFAULT_MINUTES=10)
     def test_control_only_writes_invalidate_older_views_and_preserve_timeline(self):
         original = self.expected
         sync = self.player.playback_sync
@@ -139,12 +156,98 @@ class PlayingTests(TestCase):
         self.assertEqual(self.precondition(stale["state"]), self.expected)
         self.post("gain", sound_id=self.first.pk, gain=.4)
         self.assertEqual(self.player.control_hold_until, until)
+        self.post("extend")
+        self.assertEqual(self.player.control_hold_until, until)
         self.post("take-control")
         self.assertIsNone(self.player.control_hold_until)
         held = self.player.playback_sync
         self.post("return-to-algorithm")
         self.assertEqual(self.player.playback_sync, held)
         self.assertIsNone(self.player.control_hold_until)
+
+    @override_settings(OPERATOR_HOLD_DEFAULT_MINUTES=120)
+    def test_edits_and_extend_renew_from_now_and_reject_another_sessions_stale_timer(self):
+        other = Client()
+        other.force_login(self.user)
+        self.assertTrue(self.state()["player"]["algorithm_enabled"])
+        start = timezone.now()
+        with patch("dashboard.views_playing.timezone.now", return_value=start):
+            self.post("gain", sound_id=self.first.pk, gain=.4)
+        self.assertEqual(self.player.control_hold_until, start + timedelta(hours=2))
+        self.assertTrue(self.state()["player"]["algorithm_enabled"])
+        self.assertEqual(self.expected, self.precondition(self.state()))
+        with patch("dashboard.views_playing.timezone.now", return_value=start + timedelta(minutes=5)):
+            self.post("gain", sound_id=self.first.pk, gain=.5)
+        self.assertEqual(self.player.control_hold_until, start + timedelta(minutes=125))
+        stale = self.precondition(other.get(self.urls["state"]).json())
+        sync = self.player.playback_sync
+        with patch("dashboard.views_playing.timezone.now", return_value=start + timedelta(minutes=15)):
+            self.post("extend")
+        self.assertEqual(self.player.control_hold_until, start + timedelta(minutes=135))
+        self.assertEqual(self.player.playback_sync, sync)
+        self.assertEqual(stale["revision"], self.expected["revision"])
+        response = other.post(
+            self.urls["algorithm"], {"enabled": False, "expected": stale}, content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.precondition(response.json()["state"]), self.expected)
+        self.assertEqual(self.precondition(self.state()), self.expected)
+        self.post("return-to-algorithm")
+        self.assertIsNone(self.player.control_hold_until)
+        self.assertEqual(self.player.playback_sync, sync)
+
+    @override_settings(OPERATOR_HOLD_DEFAULT_MINUTES=7)
+    def test_saving_takes_control_and_stopping_renews_even_after_deadline(self):
+        start = timezone.now()
+        with patch("dashboard.views_playing.timezone.now", return_value=start):
+            self.post("save-mix", title="Room")
+        self.assertEqual(self.player.control_hold_until, start + timedelta(minutes=7))
+        with patch("dashboard.views_playing.timezone.now", return_value=start + timedelta(minutes=8)):
+            self.post("stop")
+        self.assertEqual(self.player.control_hold_until, start + timedelta(minutes=15))
+        self.assertTrue(self.state()["player"]["can_resume"])
+
+    def test_switch_disables_indefinitely_without_changing_the_mix(self):
+        self.post("extend", 400)
+        for invalid in (None, 0, 1, "false"):
+            self.post("algorithm", 400, enabled=invalid)
+        self.post("algorithm", 400)
+        self.post("take-control", hold_seconds=60)
+        before = self.player.playing, self.player.playback_sync
+        self.post("algorithm", enabled=False, hold_seconds=60)
+        self.assertEqual((self.player.playing, self.player.playback_sync), before)
+        self.assertFalse(self.state()["player"]["algorithm_enabled"])
+        self.assertIsNone(self.player.control_hold_until)
+        self.post("extend", 400)
+        for action, data in (
+            ("gain", {"sound_id": self.first.pk, "gain": .5}),
+            ("add", {"sound_id": self.second.pk}),
+            ("remove", {"sound_id": self.first.pk}),
+            ("save-mix", {"title": "Quiet"}),
+            ("stop", {}), ("resume", {}), ("stop", {}),
+        ):
+            with self.subTest(action=action):
+                self.post(action, **data)
+                self.assertIsNone(self.player.control_hold_until)
+        self.assertTrue(self.player.stopped_mix)
+        stopped = self.player.playback_sync
+        self.post("algorithm", enabled=True)
+        self.assertEqual(self.player.playback_sync, stopped)
+        self.assertFalse(self.player.stopped_mix)
+        self.assertIsNone(self.player.control_hold_until)
+        self.assertTrue(self.state()["player"]["algorithm_enabled"])
+
+    def test_staff_can_see_but_not_edit_control_fields(self):
+        self.post("stop")
+        self.client.force_login(self.other)
+        response = self.client.get(reverse("admin:core_player_change", args=[self.player.pk]))
+        self.assertContains(response, "Control mode")
+        self.assertContains(response, "Operator")
+        self.assertContains(response, "Control hold until")
+        until = timezone.localtime(self.player.control_hold_until)
+        self.assertContains(response, formats.date_format(until, "DATETIME_FORMAT"))
+        for name in ("control_mode", "control_hold_until"):
+            self.assertNotIn(name, response.context["adminform"].form.fields)
 
     def test_gain_uses_existing_envelope_closes_exposure_and_publishes(self):
         decision = AlgorithmDecision.objects.create(player=self.player, policy_version="v1", outcome="selected")

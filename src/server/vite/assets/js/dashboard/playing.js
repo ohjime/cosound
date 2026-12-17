@@ -137,6 +137,38 @@ function updateCard(card, layer) {
 
 const enter = 'motion-safe:motion-preset-expand';
 const exit = 'motion-safe:motion-opacity-out-0';
+const returned = 'The algorithm may change the mix on its next cycle.';
+
+export function algorithmSwitch(toolbar, options) {
+    const button = toolbar.querySelector('[data-action="algorithm"]');
+    const spinner = button.querySelector('[data-algorithm-spinner]');
+    const mode = toolbar.querySelector('[data-control-mode]');
+    const actions = toolbar.querySelector('[data-hold-actions]');
+    // A native button already maps Space and Enter to click. Holding a key
+    // through a fast response must not flip the switch a second time.
+    button.addEventListener('keydown', event => {
+        if (event.repeat && (event.key === ' ' || event.key === 'Enter')) event.preventDefault();
+    }, options);
+
+    let previous;
+    return function update(player, busy) {
+        button.setAttribute('aria-busy', String(busy));
+        spinner.hidden = !busy;
+        const { algorithm_enabled: enabled, control_hold_until: until } = player;
+        if (previous?.algorithm_enabled === enabled && previous?.control_hold_until === until) return;
+        previous = player;
+        button.setAttribute('aria-checked', String(enabled));
+        actions.hidden = !until;
+        if (until) {
+            const time = mode.ownerDocument.createElement('time');
+            time.dateTime = until;
+            time.textContent = new Date(until).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+            mode.replaceChildren("You're in control until ", time, ' · then the algorithm resumes');
+        } else {
+            mode.textContent = enabled ? 'Algorithm on · listeners steer the mix' : 'Algorithm off · you control the mix';
+        }
+    };
+}
 
 export function mountPlaying(panel, store) {
     const root = panel.querySelector('[data-playing]');
@@ -145,13 +177,16 @@ export function mountPlaying(panel, store) {
     const empty = root.querySelector('[data-empty-mix]');
     const toolbar = root.querySelector('[data-toolbar]');
     const status = root.querySelector('[data-command-status]');
-    const hold = toolbar.querySelector('[data-hold]');
+    const hint = toolbar.querySelector('[data-auto-hint]');
     const sound = toolbar.querySelector('[data-sound]');
     const saved = toolbar.querySelector('[data-saved]');
     const title = toolbar.querySelector('[data-mix-name]');
     const action = name => toolbar.querySelector(`[data-action="${name}"]`);
     const leaving = new Map();
-    let snapshot, stale;
+    const events = new AbortController();
+    const options = { signal: events.signal };
+    const updateAlgorithm = algorithmSwitch(toolbar, options);
+    let snapshot, stale, messageTimer;
 
     const commands = playingCommands({
         post: (url, data) => fetch(url, {
@@ -166,8 +201,16 @@ export function mountPlaying(panel, store) {
         refresh: () => store.refresh(),
         changed: controls,
         report(message, error) {
+            clearTimeout(messageTimer);
             status.textContent = message;
             status.classList.toggle('text-error', Boolean(error));
+            hint.hidden = true;
+            if (!error) {
+                messageTimer = setTimeout(() => {
+                    status.textContent = '';
+                    hint.hidden = !snapshot.player.algorithm_enabled;
+                }, 4500);
+            }
         },
         conflict(state) {
             render(state);
@@ -187,7 +230,8 @@ export function mountPlaying(panel, store) {
     function controls() {
         const { player, mix } = snapshot;
         toolbar.disabled = stale || commands.busy;
-        action('return').disabled = player.control_mode === 'algorithm';
+        updateAlgorithm(player, commands.busy);
+        hint.hidden = !player.algorithm_enabled || Boolean(status.textContent);
         action('stop').disabled = action('save').disabled = !mix.length;
         action('resume').disabled = !player.can_resume;
         action('load').disabled = !saved.value;
@@ -212,13 +256,12 @@ export function mountPlaying(panel, store) {
         const { mix, sleeping, player } = state;
         const previous = snapshot;
         snapshot = state;
-        const automatic = player.control_mode === 'algorithm';
-        const until = player.control_hold_until;
-        const duration = until ? ` until ${new Date(until).toLocaleString()}` : '';
-        toolbar.querySelector('[data-control-mode]').textContent = automatic
-            ? 'Algorithm control' : `Operator control${duration}`;
-        toolbar.querySelector('[data-auto-hint]').hidden = !automatic;
-        action('take').textContent = automatic ? 'Take control' : 'Set hold';
+        // A second operator can change control while our confirmation is visible.
+        if (previous && !commands.busy && !status.classList.contains('text-error')
+            && (previous.player.control_mode !== player.control_mode
+                || previous.player.control_hold_until !== player.control_hold_until)) {
+            status.textContent = '';
+        }
         root.querySelector('[data-transition]').textContent = player.mix_transition_seconds;
         if (mix === previous?.mix) return controls();
         for (const option of sound.options) {
@@ -270,8 +313,6 @@ export function mountPlaying(panel, store) {
         stale = status.stale;
         render(state);
     });
-    const events = new AbortController();
-    const options = { signal: events.signal };
     toolbar.addEventListener('change', controls, options);
     list.addEventListener('pointerdown', ({ target }) => {
         if (target.matches('[data-gain-slider]:enabled')) commands.beginDrag(snapshot);
@@ -284,29 +325,35 @@ export function mountPlaying(panel, store) {
         commands.gain(snapshot, list.dataset.gainUrl, id, target.valueAsNumber);
     }, options);
     list.addEventListener('change', commands.flush, options);
-    root.addEventListener('click', event => {
+    root.addEventListener('click', async event => {
         const button = event.target.closest('[data-action]');
         if (!button || button.disabled || stale) return;
-        const { action, url } = button.dataset;
+        const { action: command, url } = button.dataset;
         const data = {};
         let message = 'Scheduled mix change.';
-        if (action === 'take') {
-            data.hold_seconds = Number(hold.value) || null;
-            message = 'Operator control set.';
+        if (command === 'algorithm') {
+            data.enabled = !snapshot.player.algorithm_enabled;
+            message = data.enabled ? returned : 'The algorithm will stay off until you switch it back on.';
         }
-        if (action === 'return') message = 'Control returned to the algorithm.';
-        if (action === 'add') data.sound_id = Number(sound.value);
-        if (action === 'remove') data.sound_id = Number(button.closest('[data-sound-id]').dataset.soundId);
-        if (action === 'load') data.mix_id = Number(saved.value);
-        if (action === 'save') {
+        if (command === 'return') message = returned;
+        if (command === 'extend') message = 'Hold extended.';
+        if (command === 'add') data.sound_id = Number(sound.value);
+        if (command === 'remove') data.sound_id = Number(button.closest('[data-sound-id]').dataset.soundId);
+        if (command === 'load') data.mix_id = Number(saved.value);
+        if (command === 'save') {
             data.title = title.value;
             message = 'Mix saved to your library.';
         }
-        commands.run(snapshot, url, data, message);
+        await commands.run(snapshot, url, data, message);
+        // Disabling the fieldset temporarily drops keyboard focus.
+        if (!event.detail && document.activeElement === document.body && root.isConnected) {
+            (command === 'return' ? action('algorithm') : button).focus({ preventScroll: true });
+        }
     }, options);
 
     return () => {
         events.abort();
+        clearTimeout(messageTimer);
         unsubscribe();
         commands.dispose();
         leaving.forEach(timer => clearTimeout(timer));

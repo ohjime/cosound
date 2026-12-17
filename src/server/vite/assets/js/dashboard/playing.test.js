@@ -1,13 +1,78 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate as settle } from 'node:timers/promises';
-import { playingCommands } from './playing.js';
+import { algorithmSwitch, playingCommands } from './playing.js';
 
 const initial = {
     player: { control_mode: 'algorithm', control_hold_until: null },
     playback_sync: { revision: 'first' },
 };
 const acknowledged = { revision: 'second', control_mode: 'operator', control_hold_until: null };
+
+function switchFixture() {
+    const spinner = {}, actions = {};
+    const mode = {
+        ownerDocument: { createElement: tag => ({ tag }) },
+        replaceChildren(start, time, end) {
+            this.time = time;
+            this.textContent = start + time.textContent + end;
+        },
+    };
+    const button = Object.assign(new EventTarget(), {
+        querySelector: () => spinner,
+        setAttribute(key, value) { this[key] = value; },
+    });
+    const elements = {
+        '[data-action="algorithm"]': button, '[data-control-mode]': mode, '[data-hold-actions]': actions,
+    };
+    const update = algorithmSwitch({ querySelector: key => elements[key] });
+    return { update, button, mode, actions, spinner };
+}
+
+test('the switch follows live control changes even if the mix revision never changes', () => {
+    const { update, button, mode, actions, spinner } = switchFixture();
+    const on = { ...initial.player, algorithm_enabled: true };
+    const off = { control_mode: 'operator', control_hold_until: null, algorithm_enabled: false };
+    update(on, false);
+    assert.equal(button['aria-checked'], 'true');
+    assert.equal(mode.textContent, 'Algorithm on · listeners steer the mix');
+    assert.equal(actions.hidden, true);
+    update(on, true);
+    assert.equal(button['aria-busy'], 'true');
+    assert.equal(spinner.hidden, false);
+    assert.equal(button['aria-checked'], 'true');
+    update(off, false);
+    assert.equal(button['aria-checked'], 'false');
+    assert.equal(button['aria-busy'], 'false');
+    assert.equal(spinner.hidden, true);
+    assert.equal(mode.textContent, 'Algorithm off · you control the mix');
+    assert.equal(actions.hidden, true);
+    for (const until of ['2026-12-17T23:59:00Z', '2026-12-18T01:59:00Z']) {
+        update({ ...off, algorithm_enabled: true, control_hold_until: until }, false);
+        assert.equal(button['aria-checked'], 'true');
+        assert.equal(actions.hidden, false);
+        assert.equal(mode.time.tag, 'time');
+        assert.equal(mode.time.dateTime, until);
+        const local = new Date(until).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+        assert.equal(mode.textContent, `You're in control until ${local} · then the algorithm resumes`);
+    }
+    update(on, false);
+    assert.equal(mode.textContent, 'Algorithm on · listeners steer the mix');
+    assert.equal(actions.hidden, true);
+});
+
+test('the native switch accepts Space and Enter once per press without intercepting Tab', () => {
+    const { button } = switchFixture();
+    function allowed(key, repeat) {
+        const event = Object.assign(new Event('keydown', { cancelable: true }), { key, repeat });
+        return button.dispatchEvent(event);
+    }
+    for (const key of [' ', 'Enter']) {
+        assert.equal(allowed(key, false), true);
+        assert.equal(allowed(key, true), false);
+    }
+    assert.equal(allowed('Tab', true), true);
+});
 
 function fixture(t) {
     t.mock.timers.enable({ apis: ['setTimeout'] });

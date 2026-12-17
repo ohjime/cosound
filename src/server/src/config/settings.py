@@ -529,3 +529,13 @@ INSTALLED_APPS.append("dashboard")
 OPERATOR_DASHBOARD_ENABLED = os.environ.get(
     "OPERATOR_DASHBOARD_ENABLED", "false"
 ).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _operator_hold_minutes():
+    try:
+        return max(1, int(os.environ.get("OPERATOR_HOLD_DEFAULT_MINUTES", "120")))
+    except ValueError:
+        return 120
+
+
+OPERATOR_HOLD_DEFAULT_MINUTES = _operator_hold_minutes()

@@ -398,6 +398,8 @@ class PlayerAdmin(ReceiverAdminMixin, ModelAdmin):
     autocomplete_fields = ["program"]
     readonly_fields = [
         "playing_display",
+        "control_mode",
+        "control_hold_until",
         "token_display",
         "program_edit_link",
         "activated_at",
@@ -426,6 +428,8 @@ class PlayerAdmin(ReceiverAdminMixin, ModelAdmin):
                     "program_edit_link",
                     "program_effects_enabled",
                     "mix_transition_seconds",
+                    "control_mode",
+                    "control_hold_until",
                     "playing_display",
                 ],
             },

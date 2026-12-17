@@ -274,3 +274,33 @@ from `src/server/src`. For a mobile-width smoke test after building Vite, run
 It uses a loopback-only HTTP server, generated audio and memory storage.
 See [release checks](../../../../docs/operator-dashboard/RELEASE.md) for the
 five-layer swap budget and cutover sequence.
+
+## S5b · PLAYING timer and Algorithm switch
+
+This supersedes the S5 default for implicit takeovers. Set
+`OPERATOR_HOLD_DEFAULT_MINUTES` in the web environment (default 120, minimum
+1). Each edit, including Save mix and the shared add/load commands, gives
+the operator at least that long from the time of the edit. A longer existing
+hold keeps its end time. The explicit S5 `take-control` API still accepts
+`hold_seconds` or an indefinite hold.
+
+| PLAYING state | `player.algorithm_enabled` | `control_mode` | `control_hold_until` |
+| --- | --- | --- | --- |
+| Listeners steer the mix | true | algorithm | null |
+| Operator until the displayed local time | true | operator | ISO timestamp |
+| Algorithm off until switched on | false | operator | null |
+
+The switch stays checked during a timed hold because the algorithm will
+resume automatically. Switching off cancels the timer without changing the
+mix. Further edits leave it off. The predictor checks expiry on its next
+cycle. A stopped room waits for the next prediction or NFC activation.
+
+Use the same CSRF header and three-field `expected` as S5. POST
+`dashboard:algorithm` with a JSON boolean `enabled`. Switching on and
+**Return now** (`dashboard:return-to-algorithm`) both clear the hold and
+stopped mix. POST `dashboard:extend` with just `expected` to renew a timed
+hold from now. This command returns 400 outside a timed hold. A stale
+deadline alone causes a 409 even when the playback revision is unchanged.
+
+After building Vite, run the two-session Chromium test from `src/server/src`
+with `uv run --offline --no-sync --with playwright python main.py test --noinput dashboard.browser_playing`.

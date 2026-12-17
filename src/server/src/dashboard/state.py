@@ -111,6 +111,11 @@ def _playing_controls(player):
     }
 
 
+def algorithm_enabled(player):
+    # A timed override pauses the algorithm but leaves automatic return enabled.
+    return player.control_mode == "algorithm" or player.control_hold_until is not None
+
+
 def build_player_state(player, *, version=None):
     """Call with an authorized Player. Pass the version read before loading it."""
     if version is None:
@@ -121,6 +126,7 @@ def build_player_state(player, *, version=None):
         if hasattr(player, field):
             control[field] = getattr(player, field)
     control.update(_playing_controls(player))
+    control["algorithm_enabled"] = algorithm_enabled(player)
     return {
         "version": version,
         "player": {"id": player.pk, "name": player.name, **control},

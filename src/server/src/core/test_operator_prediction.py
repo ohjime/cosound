@@ -1,4 +1,5 @@
 from datetime import timedelta
+from itertools import product
 from unittest.mock import patch
 
 from django.test import RequestFactory, TestCase, override_settings
@@ -40,21 +41,24 @@ class OperatorPredictionTests(TestCase):
         cls.candidate.tags.add("rain")
         cls.listener.collection.add(cls.candidate)
 
-    def held_player(self):
+    def held_player(self, *, until=None):
         # The held sound has left the program. Both policies would normally
         # repair this on NFC activation and replace it for an active listener.
         playing = Prediction.new()
         playing.add_layer(self.held.pk, gain=0.4)
         player = Player.objects.create(
             manager=self.manager, name="Room", control_mode="operator", playing=playing,
+            control_hold_until=until,
         )
         player.program.collection.add(self.candidate)
         return player
 
     def assert_held(self, player):
         before = player.playing, player.playback_sync, player.stopped_mix
+        until = player.control_hold_until
         player.refresh_from_db()
         self.assertEqual(player.control_mode, "operator")
+        self.assertEqual(player.control_hold_until, until)
         self.assertEqual((player.playing, player.playback_sync, player.stopped_mix), before)
         self.assertFalse(AlgorithmDecision.objects.filter(player=player).exists())
 
@@ -75,9 +79,7 @@ class OperatorPredictionTests(TestCase):
     def test_active_listener_changes_mix_only_after_expiry(self):
         for policy in POLICIES:
             with self.subTest(policy=policy.name):
-                player = self.held_player()
-                player.control_hold_until = timezone.now() + timedelta(minutes=5)
-                player.save(update_fields=["control_hold_until"])
+                player = self.held_player(until=timezone.now() + timedelta(minutes=5))
                 ListenerPresence.objects.create(player=player, listener=self.listener)
                 policy.call(player_id=player.pk)
                 self.assert_held(player)
@@ -98,19 +100,30 @@ class OperatorPredictionTests(TestCase):
                 self.assert_held(player)
                 self.assertFalse(player.sleeping)
 
-                self.expire(player)
-                policy.call(player_id=player.pk)
+    def test_idle_room_returns_to_algorithm_at_the_hold_deadline(self):
+        deadline = timezone.now() + timedelta(hours=2)
+        for policy in POLICIES:
+            with self.subTest(policy=policy.name):
+                player = self.held_player(until=deadline)
+                with patch("core.predict.timezone.now", return_value=deadline - timedelta(seconds=1)):
+                    policy.call(player_id=player.pk)
+                self.assert_held(player)
+                self.assertFalse(player.sleeping)
+
+                with patch("core.predict.timezone.now", return_value=deadline):
+                    policy.call(player_id=player.pk)
                 self.assert_released(player)
                 self.assertTrue(player.sleeping)
                 self.assertFalse(player.playing)
 
-    def test_taps_preserve_removed_sounds_muted_layers_and_stop_until_expiry(self):
-        for policy in POLICIES:
+    def test_nfc_taps_preserve_timed_and_indefinite_holds_including_stop(self):
+        deadline = timezone.now() + timedelta(minutes=5)
+        for policy, until in product(POLICIES, (None, deadline)):
             with (
-                self.subTest(policy=policy.name),
+                self.subTest(policy=policy.name, until=until),
                 override_settings(COSOUND_CORE_PREDICTOR=policy.module_path),
             ):
-                player = self.held_player()
+                player = self.held_player(until=until)
                 self.assertIsNone(self.tap(player))
                 self.assert_held(player)
 

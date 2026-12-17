@@ -1,6 +1,7 @@
 import json
 from datetime import timedelta
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
@@ -18,7 +19,7 @@ from core.predict import _end_current_exposure
 from library.models import SoundMix
 
 from .permissions import can_operate
-from .state import build_player_state
+from .state import algorithm_enabled, build_player_state
 from .views import dashboard_required, render_tab
 
 
@@ -52,6 +53,8 @@ def playing(request, player):
     sounds = eligible_sounds(player)
     return render_tab(
         request, player, "playing",
+        algorithm_enabled=algorithm_enabled(player),
+        hold_minutes=settings.OPERATOR_HOLD_DEFAULT_MINUTES,
         sounds=sounds.select_related("artist").order_by("title", "pk"),
         mixes=_mix_choices(request.user, sounds), max_layers=MAX_ALGORITHM_LAYERS,
         **_discussion(request, player),
@@ -163,35 +166,67 @@ def _edit_mix(player, user, action, data):
         player.stopped_mix = []
 
 
+def _hold_end(now, seconds):
+    if type(seconds) is not int or seconds <= 0:
+        raise ValidationError("Choose a positive hold duration.")
+    try:
+        return now + timedelta(seconds=seconds)
+    except OverflowError:
+        raise ValidationError("Hold duration is too long.")
+
+
+def _renew_hold(player, now):
+    if not algorithm_enabled(player):
+        return set()
+    deadline = _hold_end(now, settings.OPERATOR_HOLD_DEFAULT_MINUTES * 60)
+    if player.control_mode == "algorithm":
+        player.control_mode = "operator"
+        player.control_hold_until = deadline
+        return {"control_mode", "control_hold_until"}
+    if player.control_hold_until < deadline:
+        player.control_hold_until = deadline
+        return {"control_hold_until"}
+    return set()
+
+
 def _apply(player, user, action, data):
     now = timezone.now()
-    fields = set()
     saved = None
+    if action == "algorithm":
+        if type(data.get("enabled")) is not bool:
+            raise ValidationError("Choose whether to enable the algorithm.")
+        action = "return-to-algorithm" if data["enabled"] else "take-control"
+        data = {}  # Switching off is always indefinite.
+
     if action == "return-to-algorithm":
         player.control_mode = "algorithm"
         player.control_hold_until = None
         player.stopped_mix = []
-        fields.update(["control_mode", "control_hold_until", "stopped_mix"])
+        fields = {"control_mode", "control_hold_until", "stopped_mix"}
+    elif action == "take-control":
+        seconds = data.get("hold_seconds")
+        player.control_mode = "operator"
+        player.control_hold_until = _hold_end(now, seconds) if seconds is not None else None
+        fields = {"control_mode", "control_hold_until"}
+    elif action == "extend":
+        if player.control_mode != "operator" or player.control_hold_until is None:
+            raise ValidationError("Only a timed hold can be extended.")
+        fields = _renew_hold(player, now)
     else:
-        if action == "take-control" or player.control_mode == "algorithm":
-            seconds = data.get("hold_seconds") if action == "take-control" else None
-            if seconds is not None and (type(seconds) is not int or seconds <= 0):
-                raise ValidationError("Choose a positive hold duration.")
-            player.control_mode = "operator"
-            try:
-                player.control_hold_until = now + timedelta(seconds=seconds) if seconds else None
-            except OverflowError:
-                raise ValidationError("Hold duration is too long.")
-            fields.update(["control_mode", "control_hold_until"])
+        fields = _renew_hold(player, now)
         if action == "save-mix":
             saved = _save_mix(user, player, data.get("title", ""))
-        elif action != "take-control":
-            # Include only changed metadata. A plain fader move can then use
-            # the fast mix-only receiver event from core.player_signals.
+        else:
             if action == "stop" or player.stopped_mix:
                 fields.add("stopped_mix")
             _edit_mix(player, user, action, data)
             _end_current_exposure(player, now)
+            if fields == {"control_hold_until"}:
+                # Keep the mix-only receiver event for successive fader moves.
+                # Both writes share the row lock and the mix save below sends
+                # the dashboard invalidation for both after commit.
+                Player.objects.filter(pk=player.pk).update(control_hold_until=player.control_hold_until)
+                fields.clear()
             fields.update(["playing", "current_exposure"])
 
     # Player.save owns the playback revision, shared epoch and fade envelope.

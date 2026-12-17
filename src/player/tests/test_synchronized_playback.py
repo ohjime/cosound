@@ -60,6 +60,34 @@ class SynchronizedPlaybackTests(unittest.TestCase):
         player._audio_callback(output, frames, timing, None)
         return output[:, 0]
 
+    def test_status_requires_live_output_and_the_effective_revision(self):
+        player = self.player()
+        now = 1009.0
+        player.clock.server_time = lambda stamp=None: now if stamp is None else 1000 + stamp
+        self.install(player, timeline(fade=0))
+        self.render(player, now)
+        self.assertEqual(player.get_audible(), (None, set()))
+        now = 1010.1
+        self.render(player, now)
+        self.install(player, timeline("two", at=1012.0, fade=0))
+        self.assertEqual(player.get_audible(), ("one", {1}))
+        now = 1012.1
+        self.render(player, now)
+        self.assertEqual(player.get_audible(), ("two", {1}))
+        player.set_muted(True)
+        self.assertEqual(player.get_audible(), ("two", set()))
+        player.set_muted(False)
+        player.set_spatial_room({"version": 1, "off": ["here:0"]}, "here")
+        self.assertEqual(player.get_audible(), ("two", set()))
+        player.set_spatial_room({
+            "version": 1, "enabled": True, "tracks": [],
+            "speakers": [{"id": "elsewhere:0", "x": 0, "y": 0}],
+        }, "here")
+        self.render(player, now, frames=4800)
+        self.assertEqual(player.get_audible(), ("two", set()))
+        player._last_callback_at -= RESUME_GAP_SECONDS + 0.1
+        self.assertEqual(player.get_audible(), (None, set()))
+
     def test_calibration_chirp_uses_the_same_output_delay_as_the_mix(self):
         first, corrected = self.player(), self.player()
         corrected.set_output_delay(23)

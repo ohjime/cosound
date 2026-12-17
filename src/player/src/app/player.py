@@ -308,6 +308,38 @@ class SoundDevicePlayer(CommunalPlayer):
         with self.lock:
             return dict(self.levels)
 
+    def get_audible(self):
+        """Sample the effective timeline and locally routed, non-silent tracks.
+
+        The callback replaces levels and panner gains wholesale. Read those
+        snapshots without taking the audio lock or doing work in the callback.
+        """
+        last = self._last_callback_at
+        if last is None or monotonic() - last > RESUME_GAP_SECONDS:
+            return None, set()
+        plans = self._sync_plans
+        now = self.clock.server_time()
+        revision = None
+        if plans:
+            # The callback retires the first plan as the next one takes effect.
+            plan = plans[0]
+            if (not self._dac_timing_available or now is None
+                    or now - getattr(self, "_calibration_delay_s", 0.0) < plan.effective_at):
+                return None, set()
+            revision = plan.revision
+        off = getattr(self, "_off_channels", ())
+        quiet = getattr(self, "_calibration_quiet", None)
+        if (self.muted or not self.master_gain or all(c in off for c in self.layout.positional)
+                or (quiet and now is not None and quiet[0] <= now < quiet[1])):
+            return revision, set()
+        gains = self._room_panner.last_gains if plans and self._room_plan else None
+        audible = set()
+        for path, peak in self.levels.items():
+            key = self.active_tracks.get(path, {}).get("sound_id")
+            if peak > 0 and key and (gains is None or np.any(gains.get(key, ()))):
+                audible.add(int(key))
+        return revision, audible
+
     # --- Queueing -----------------------------------------------------------
 
     def queue_sound(self, sound_path, gain, sound_id=None):

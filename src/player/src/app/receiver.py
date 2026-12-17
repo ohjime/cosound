@@ -38,6 +38,7 @@ from app.client import (
 from app.conditioning import CONDITION_SAMPLE_RATE, condition_manifest
 from app.live import watch_player_changes
 from app.playback import PlaybackPlan
+from app.status import AssetProgress, MAX_ITEMS
 from app.sync import ServerClock, finite_number
 
 
@@ -52,7 +53,7 @@ def _refresh_missing_manifest_entries(
     manifest: dict,
     layers: list,
     target_fs: int | None,
-    *, strict: bool = False,
+    *, strict: bool = False, progress: AssetProgress | None = None,
 ) -> dict:
     """Download and condition newly referenced sounds into ``manifest``.
 
@@ -68,6 +69,9 @@ def _refresh_missing_manifest_entries(
     so each one is reported here and the caller decides what the rest of the
     mix can still do.
     """
+    # Outgoing layers are best-effort and do not replace the target report.
+    progress = progress or AssetProgress()
+    progress.begin(layers, manifest)
     missing_ids = tuple(
         dict.fromkeys(
             str(layer["sound_id"])
@@ -80,21 +84,30 @@ def _refresh_missing_manifest_entries(
     if target_fs is None:
         raise RuntimeError("Player output sample rate is unavailable")
 
-    remote_manifest = get_latest_manifest(api_key)
+    try:
+        remote_manifest = get_latest_manifest(api_key)
+    except Exception:
+        progress.update(missing_ids, "failed", "manifest unavailable")
+        raise
     unavailable, downloaded = {}, {}
     for sound_id in missing_ids:
         remote_path = remote_manifest.get(sound_id)
         if not remote_path:
             unavailable[sound_id] = "not in the server manifest"
+            progress.update([sound_id], "failed", "missing from manifest")
             continue
         try:
             downloaded[sound_id] = get_sound(sound_id, remote_path)
         except Exception as error:
             unavailable[sound_id] = f"download failed: {error}"
+            progress.update([sound_id], "failed", "download failed")
 
     if downloaded:
         options = {"strict": True} if strict else {}
+        progress.update(downloaded, "conditioning")
         ready, failed = _condition_each(downloaded, target_fs, options)
+        progress.update(ready, "ready")
+        progress.update(failed, "failed", "conditioning failed")
         manifest.update(ready)
         unavailable.update(failed)
     return unavailable
@@ -148,6 +161,7 @@ class ReceiverCore:
         self.manifest = manifest
         self.player = player
         self.presence = presence
+        self._asset_progress = AssetProgress()
         self.player_info: dict = {}
         self._cosound_signature = None
         # Sounds the current revision wants but could not get yet.
@@ -197,7 +211,9 @@ class ReceiverCore:
         # Runs on the host's event loop and is cancelled when the host stops.
         # HTTP, downloads, and audio remain in the refresh thread.
         clock = getattr(self.player, "clock", None)
-        timing = {"clock": clock} if isinstance(clock, ServerClock) else {}
+        options = {"clock": clock} if isinstance(clock, ServerClock) else {}
+        if self.presence and self.presence.get("instance_id") and hasattr(self.player, "get_audible"):
+            options["receiver_status"] = self._receiver_status
         await watch_player_changes(
             self.api_key, self.refresh_cosound, self._show_live_status,
             on_vote=self.player.play_vote_chime,
@@ -205,8 +221,15 @@ class ReceiverCore:
             on_calibration=self._calibrate_output,
             on_calibration_quiet=getattr(self.player, "quiet_for_calibration", None),
             on_mix=self.refresh_cosound,
-            **timing,
+            **options,
         )
+
+    def _receiver_status(self):
+        revision, audible = self.player.get_audible()
+        return {
+            "instance_id": self.presence["instance_id"], "revision": revision,
+            "assets": self._asset_progress.snapshot(), "audible": sorted(audible)[:MAX_ITEMS],
+        }
 
     def _calibrate_output(self, instance_id, channels, times):
         if self.presence is None or instance_id != self.presence["instance_id"]:
@@ -384,6 +407,7 @@ class ReceiverCore:
                 layers,
                 CONDITION_SAMPLE_RATE,
                 strict=plan is not None,
+                progress=self._asset_progress,
             )
             if unavailable:
                 reasons = ", ".join(
@@ -416,16 +440,22 @@ class ReceiverCore:
             # refresh worker, an older transition always finishes before the
             # latest coalesced request is fetched and applied.
             self.manifest.update(manifest)
-            if plan is None:
-                _queue_manifest_layers(self.manifest, layers, self.player)
-                skipped = ()
-            else:
-                skipped = self.player.schedule_cosound(
-                    self.manifest, layers, timing
-                ) or ()
+            try:
+                if plan is None:
+                    _queue_manifest_layers(self.manifest, layers, self.player)
+                    skipped = ()
+                else:
+                    skipped = self.player.schedule_cosound(
+                        self.manifest, layers, timing
+                    ) or ()
+            except Exception:
+                targets = (str(layer["sound_id"]) for layer in layers if layer.get("gain"))
+                self._asset_progress.update(targets, "failed", "audio load failed")
+                raise
             # Retried on the next poll even though the signature is recorded,
             # so a readmitted sound joins without replaying the history entry.
             self._pending_sound_ids = set(unavailable) | set(skipped)
+            self._asset_progress.update(self._pending_sound_ids, "failed", "audio load failed")
 
         # Textual waits for this UI callback to finish, so the worker cannot
         # begin a newer refresh until this state is visible.

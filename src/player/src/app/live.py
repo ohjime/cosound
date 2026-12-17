@@ -14,6 +14,7 @@ from websockets.exceptions import ConnectionClosed, ConnectionClosedOK, InvalidS
 
 from app.client import API_BASE_URL
 from app.playback import PlaybackPlan
+from app.status import StatusReporter
 from app.sync import ServerClock, finite_number
 
 READY_TIMEOUT = 15
@@ -71,12 +72,13 @@ def _event_type(message: str | bytes) -> str | None:
     return event.get("type") if event is not None else None
 
 
-async def _clock_messages(websocket, clock: ServerClock, refresh):
-    """One socket reader also drives probes; cancellation leaves no timer task."""
-    clock.reset()
+async def _live_messages(websocket, clock: ServerClock | None, refresh, reporter):
+    """One socket loop drives probes and status. Cancellation leaves no timer task."""
+    if clock is not None:
+        clock.reset()
     pending = {}
     probe_id = 0
-    next_probe = monotonic()
+    next_probe = monotonic() if clock is not None else float("inf")
     while True:
         now = monotonic()
         if now >= next_probe:
@@ -91,8 +93,18 @@ async def _clock_messages(websocket, clock: ServerClock, refresh):
                 "id": probe_id, "client_send": sent,
             }))
             next_probe = sent + (INITIAL_CLOCK_INTERVAL if probe_id < INITIAL_CLOCK_PROBES else CLOCK_INTERVAL)
+        wake = next_probe
+        if reporter is not None:
+            try:
+                report = reporter.poll(monotonic())
+            except (KeyError, TypeError, ValueError, OverflowError):
+                # A malformed local sample must never stop probes or updates.
+                report = None
+            if report is not None:
+                await websocket.send(report)
+            wake = min(wake, reporter.next_check)
         try:
-            async with asyncio.timeout(max(0.0, next_probe - monotonic())):
+            async with asyncio.timeout(max(0.0, wake - monotonic())):
                 message = await websocket.recv()
         except TimeoutError:
             continue
@@ -100,7 +112,7 @@ async def _clock_messages(websocket, clock: ServerClock, refresh):
             return
         received = monotonic()
         event = _event(message)
-        if event is not None and event.get("type") == "player.time_pong":
+        if clock is not None and event is not None and event.get("type") == "player.time_pong":
             response_id = event.get("id")
             if type(response_id) is not int or response_id not in pending:
                 continue
@@ -120,7 +132,8 @@ async def _clock_messages(websocket, clock: ServerClock, refresh):
 
 async def _receive_changes(websocket, refresh: Callable[[], None], status,
                            on_vote=None, seen_votes=None, clock=None,
-                           on_test_output=None, on_mix=None, on_calibration=None, on_calibration_quiet=None) -> None:
+                           on_test_output=None, on_mix=None, on_calibration=None,
+                           on_calibration_quiet=None, receiver_status=None) -> None:
     if seen_votes is None:
         seen_votes = deque(maxlen=512)
     # A successful handshake isn't sufficient: the server must have joined the
@@ -134,7 +147,14 @@ async def _receive_changes(websocket, refresh: Callable[[], None], status,
     refresh()
     clock_enabled = (clock is not None and type(ready.get("sync_version")) is int
                      and ready["sync_version"] == 1)
-    messages = _clock_messages(websocket, clock, refresh) if clock_enabled else websocket
+    # Older servers close the socket on any message other than a clock probe.
+    reporter = None
+    if (receiver_status is not None and type(ready.get("receiver_status_version")) is int
+            and ready["receiver_status_version"] == 1):
+        reporter = StatusReporter(receiver_status)
+    messages = websocket
+    if clock_enabled or reporter is not None:
+        messages = _live_messages(websocket, clock if clock_enabled else None, refresh, reporter)
     async for message in messages:
         event = _event(message)
         if event is None:
@@ -206,6 +226,7 @@ async def watch_player_changes(
     on_mix: Callable[[dict], None] | None = None,
     on_calibration: Callable[[str, list[int], list[float]], None] | None = None,
     on_calibration_quiet: Callable[[float, float], None] | None = None,
+    receiver_status: Callable[[], dict] | None = None,
 ) -> None:
     """Listen until cancelled, reconnecting with bounded, jittered backoff.
 
@@ -223,6 +244,8 @@ async def watch_player_changes(
     headers = {"X-API-Key": api_key}
     if on_mix is not None:
         headers["X-CoSound-Mix-Version"] = "1"
+    if receiver_status is not None:
+        headers["X-CoSound-Receiver-Status-Version"] = "1"
 
     status("Connecting…")
     retry_delay = 1.0
@@ -244,7 +267,7 @@ async def watch_player_changes(
                 await _receive_changes(
                     websocket, refresh, status, on_vote, seen_votes, clock,
                     on_test_output=on_test_output, on_mix=on_mix, on_calibration=on_calibration,
-                    on_calibration_quiet=on_calibration_quiet,
+                    on_calibration_quiet=on_calibration_quiet, receiver_status=receiver_status,
                 )
         except asyncio.CancelledError:
             raise

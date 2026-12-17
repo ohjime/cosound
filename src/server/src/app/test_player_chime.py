@@ -72,7 +72,7 @@ class PlayerVoteChimeAPITests(TestCase):
 
         self.assertEqual(
             self.snapshot()["runtime"],
-            {"state_refresh_interval_seconds": 17},
+            {"state_refresh_interval_seconds": 17, "output_delays_ms": {}},
         )
 
     def test_vote_chime_follows_the_players_current_program(self):

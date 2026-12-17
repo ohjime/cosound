@@ -64,10 +64,11 @@ because a server write succeeded.
 
 - **Receiver**: the native player process, `src/player` (headless Pi units via
   `src/player/pi/`). There is no "MakePlayer" in the code.
-- **Operator**: a signed-in user allowed to operate a Player. Decided in exactly one
-  helper, `dashboard.permissions.can_operate(user, player)`: active superuser, the
-  player's `manager.user`, or active staff with `core.change_player`. More operators
-  per player can be added later by changing only that helper.
+- **Operator**: the signed-in user who manages the Player, i.e. `player.manager.user`
+  (owner decision, 2026-12-17). Staff and superusers are not operators unless they are
+  that user. No password is required; sign-in is by email code. Decided in exactly one
+  helper, `dashboard.permissions.can_operate(user, player)`, so more operators per
+  player can be added later by changing only that helper.
 - **Card maker**: the Library new-sound card (`library.views.library_create_sound`,
   `library.forms.NewSoundForm`, `core.audio.bake_sound`, the `core_sound_*` Cotton
   components and `soundscape-store.js`). `card_demo` is the printable card
@@ -175,7 +176,8 @@ the dashboard flag in `config/settings.py`, notification fan-out in
 - `/player/` lists the players the user can operate and opens one;
   `/player/<id>/` renders the CoSound shell with SYSTEM | PLAYING | LIBRARY,
   PLAYING by default, tab partials over HTMX like Home. Flag off → 404.
-  Anonymous → login. Not an operator → 404. Use `reverse()` everywhere so the
+  Visitors who are not the player's manager get the manager sign-in gate (S4b);
+  JSON and socket endpoints answer 404 to them. Use `reverse()` everywhere so the
   same views can later be mounted at `player.cosound.ca` via
   `config/middleware.py`.
 - PLAYING: the current mix as cards reusing the vote/core sound card components
@@ -205,6 +207,26 @@ the dashboard flag in `config/settings.py`, notification fan-out in
   Origin rejection, cross-player isolation, an update after `Player.playing`
   changes through the admin save path, reconnect/resync logic in node tests, and a
   Playwright smoke with two browser sessions on a local server.
+
+### S4b — Manager sign-in gate (after S2 and S4 are merged)
+Owns the gate views/templates in `dashboard/` and shared helpers it needs in `login/`.
+- `/player/<id>/` for anyone who is not signed in as that player's manager (anonymous,
+  a guest voter, another account) shows, in the CoSound shell: "To manage this player,
+  enter the email of the account that manages it." Do not show the manager's email.
+- Submitting an email sends a code only when it matches the player's `manager.user`
+  email (case-insensitive). The response and the next step (code entry) are identical
+  either way: "If that email manages this player, we've sent a code." This flow never
+  creates accounts.
+- Verifying the code signs that user in (Django `login`, rotating the session) and
+  opens the dashboard. Someone already signed in as another account sees which
+  account they are using and can switch.
+- `/player/` lists the players the signed-in user manages; with none, it offers the
+  same email sign-in. Reuse S2's code generation, expiry, attempt limit and throttles
+  through shared helpers; do not duplicate them.
+- Tests: anonymous and non-manager visitors get the gate; a wrong email gets the same
+  response with no email sent and no account created; the right email gets a code and
+  verification opens the dashboard; throttles and expiry apply; guest accounts never
+  operate; JSON/socket endpoints stay 404 for non-managers.
 
 ### S5 — Control mode and PLAYING controls (server only)
 Owns `dashboard/urls_playing.py` + its views/templates/JS, predictor changes in
@@ -290,7 +312,7 @@ migration, and the eligibility filters it must change.
 
 1. S1, S2, S3, S4 in parallel (separate worktrees; only S3 adds migrations, in its
    own app).
-2. S5, S6, S7 in parallel after S4's contract is merged (only S5 adds a `core`
+2. S4b, S5, S6, S7 in parallel after S2 and S4 are merged (only S5 adds a `core`
    migration; S6 migrates `receivers`).
 3. S8, then the release checklist.
 4. S9.
@@ -305,4 +327,6 @@ off, migration reversibility); `pg_dump` before deploy; the deploy command above
 ## Open decisions for the owner
 
 - Freesound commercial use (S9 stays disabled until decided).
-- Whether one player needs several operators (today: manager user + staff).
+
+Decided: "Resound" means Freesound; the operator is the player's manager user, signed
+in by email code (2026-12-17).

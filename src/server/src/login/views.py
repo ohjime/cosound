@@ -7,14 +7,20 @@ from django.shortcuts import render
 from core.models import Listener, User
 from core.utils import close_modal, show_modal
 from login.adapters import UnifiedRequestLoginCodeForm
+from login.limits import LoginThrottled, login_attempt
 from login.utils import (
+    CodeResult,
+    check_login_code,
     clear_login_state,
     generate_anon_email,
     generate_anon_username,
-    get_login_state,
+    has_live_code,
     seconds_until_resend_allowed,
     send_login_code,
 )
+
+SEND_LIMIT_ERROR = "Too many code requests. Please try again later."
+EXPIRED_ERROR = "Login session expired. Please request a new code."
 
 
 def _code_form(request, **context):
@@ -38,6 +44,12 @@ def _restart_login(request, error):
     return response
 
 
+def _retry_or_restart(request, error):
+    if has_live_code(request):
+        return _code_form(request, error=error)
+    return _restart_login(request, error)
+
+
 def login_modal(request):
 
     if request.htmx:
@@ -54,15 +66,21 @@ def login_modal(request):
 
 
 def check_email(request):
-    if not request.htmx:
+    if not request.htmx or request.method != "POST":
         return HttpResponse("Request Denied.")
 
     form = UnifiedRequestLoginCodeForm(request.POST or None)
 
-    if request.method == "POST" and form.is_valid():
+    if form.is_valid():
         email = form.cleaned_data["email"]
+        if email == request.session.get("login_email"):
+            return resend_code(request)
         try:
-            send_login_code(request, email)
+            with login_attempt(request, email, verify=False):
+                form.ensure_account()
+                send_login_code(request, email)
+        except LoginThrottled:
+            return _restart_login(request, SEND_LIMIT_ERROR)
         except Exception:
             return _restart_login(
                 request, "Failed to send login code. Please try again later."
@@ -87,15 +105,15 @@ def resend_code(request):
     if not request.htmx or request.method != "POST":
         return HttpResponse("Request Denied.")
 
-    email, _ = get_login_state(request)
+    email = request.session.get("login_email")
 
     if not email:
-        return _restart_login(
-            request, "Login session expired. Please request a new code."
-        )
+        return _restart_login(request, EXPIRED_ERROR)
 
     wait = seconds_until_resend_allowed(request)
     if wait:
+        if not has_live_code(request):
+            return _restart_login(request, EXPIRED_ERROR)
         # Not a failure: the code already in their inbox still verifies. Say so,
         # in the calm colour, or the throttle reads as the login being broken.
         return _code_form(
@@ -107,54 +125,56 @@ def resend_code(request):
         )
 
     try:
-        send_login_code(request, email)
+        with login_attempt(request, email, verify=False):
+            send_login_code(request, email)
+    except LoginThrottled:
+        return _retry_or_restart(request, SEND_LIMIT_ERROR)
     except Exception:
-        # The previous code is untouched by a failed send, so keep the form.
-        return _code_form(
-            request, error="Failed to send login code. Please try again later."
+        return _retry_or_restart(
+            request, "Failed to send login code. Please try again later."
         )
 
     return _code_form(request, notice=f"A new code is on its way to {email}.")
 
 
 def verify_code(request):
-    if not request.htmx:
+    if not request.htmx or request.method != "POST":
         return HttpResponse("Request Denied.")
 
-    email, correct_code = get_login_state(request)
+    email = request.session.get("login_email")
+    if not email:
+        return _restart_login(request, EXPIRED_ERROR)
 
-    if not email or not correct_code:
+    try:
+        result = check_login_code(request, email, request.POST.get("code", "").strip())
+    except LoginThrottled:
+        return _retry_or_restart(request, "Too many attempts. Please try again later.")
+
+    if result == CodeResult.EXHAUSTED:
         return _restart_login(
-            request, "Login session expired. Please request a new code."
+            request, "Too many incorrect attempts. Please request a new code."
         )
-
-    if request.method == "POST":
-        input_code = request.POST.get("code", "").strip()
-
-        if input_code == str(correct_code):
-            try:
-                user = User.objects.get(email__iexact=email)
-                Listener.objects.get_or_create(user=user)
-                login(
-                    request, user, backend="django.contrib.auth.backends.ModelBackend"
-                )
-                clear_login_state(request)
-                post_login_partial = request.session.pop(
-                    "post_login_partial", "login/index.html#post_login"
-                )
-                response = close_modal(request, template=post_login_partial)
-                response["HX-Trigger"] = json.dumps(
-                    {"close-modal": True, "auth-success": True}
-                )
-                return response
-            except User.DoesNotExist:
-                # The code was right, so retyping it cannot help — send them
-                # back to the email field rather than to six empty boxes.
-                return _restart_login(request, "No account found for this email.")
-
+    if result == CodeResult.INVALID:
         return _code_form(request, error="Invalid code. Please try again.")
+    if result != CodeResult.VALID:
+        return _restart_login(request, EXPIRED_ERROR)
 
-    return HttpResponse("Request Denied.")
+    try:
+        user = User.objects.get(email__iexact=email)
+    except User.DoesNotExist:
+        return _restart_login(request, EXPIRED_ERROR)
+
+    Listener.objects.get_or_create(user=user)
+    login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+    clear_login_state(request)
+    post_login_partial = request.session.pop(
+        "post_login_partial", "login/index.html#post_login"
+    )
+    response = close_modal(request, template=post_login_partial)
+    response["HX-Trigger"] = json.dumps(
+        {"close-modal": True, "auth-success": True}
+    )
+    return response
 
 
 def _authenticate_anonymously(request):

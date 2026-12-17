@@ -1,4 +1,3 @@
-import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -7,6 +6,7 @@ from django.template.loader import render_to_string
 from django.contrib.auth import get_user_model
 from django.test import RequestFactory, SimpleTestCase, TestCase
 
+from login.utils import send_login_code
 from login.views import (
     check_email,
     login_anonymously,
@@ -151,7 +151,15 @@ class CodeFormRecoveryTests(SimpleTestCase):
         self.assertNotIn("submittedEmail", rendered)
 
 
-class ResendCodeTests(SimpleTestCase):
+def _issue_code(request):
+    with (
+        patch("login.adapters.secrets.randbelow", return_value=123456),
+        patch("login.adapters.UnifiedLoginAdapter.send_mail"),
+    ):
+        send_login_code(request, "a@b.com")
+
+
+class ResendCodeTests(TestCase):
     def setUp(self):
         self.factory = RequestFactory()
 
@@ -163,7 +171,7 @@ class ResendCodeTests(SimpleTestCase):
         return request
 
     def test_resend_sends_a_fresh_code_to_the_session_email(self):
-        request = self._request({"login_email": "a@b.com", "login_code": "123456"})
+        request = self._request({"login_email": "a@b.com"})
 
         with patch("login.views.send_login_code") as send:
             response = resend_code(request)
@@ -175,13 +183,8 @@ class ResendCodeTests(SimpleTestCase):
         # The throttle is what the complaint felt as "it wouldn't send me
         # another code", so it has to say the code in the inbox still works and
         # when a new one is available — as a notice, not a red error.
-        request = self._request(
-            {
-                "login_email": "a@b.com",
-                "login_code": "123456",
-                "login_code_sent_at": time.time(),
-            }
-        )
+        request = self._request({})
+        _issue_code(request)
 
         with patch("login.views.send_login_code") as send:
             response = resend_code(request)
@@ -193,19 +196,17 @@ class ResendCodeTests(SimpleTestCase):
         self.assertContains(response, "Resend in ")
 
     def test_a_failed_resend_keeps_the_code_form_and_the_old_code(self):
-        session = {
-            "login_email": "a@b.com",
-            "login_code": "123456",
-            "login_code_sent_at": time.time() - 999,
-        }
-        request = self._request(session)
+        request = self._request({})
+        _issue_code(request)
+        request.session["login_code_sent_at"] -= 60
+        challenge = request.session["login_challenge"]
 
         with patch("login.views.send_login_code", side_effect=Exception("smtp")):
             response = resend_code(request)
 
         self.assertContains(response, "Failed to send login code.")
         self.assertContains(response, 'name="code"')
-        self.assertEqual(session["login_code"], "123456")
+        self.assertEqual(request.session["login_challenge"], challenge)
 
     def test_resend_without_a_login_session_hands_back_the_email_field(self):
         request = self._request({})
@@ -219,7 +220,7 @@ class ResendCodeTests(SimpleTestCase):
         self.assertNotContains(response, 'name="code"')
 
     def test_resend_rejects_non_htmx_requests(self):
-        request = self._request({"login_email": "a@b.com", "login_code": "123456"})
+        request = self._request({"login_email": "a@b.com"})
         request.htmx = False
 
         with patch("login.views.send_login_code") as send:
@@ -229,7 +230,7 @@ class ResendCodeTests(SimpleTestCase):
         self.assertContains(response, "Request Denied.")
 
 
-class DeadEndRecoveryTests(SimpleTestCase):
+class DeadEndRecoveryTests(TestCase):
     """Any state with no live code must unlock the email field.
 
     The email input goes readonly the moment a code is requested, so a dead end
@@ -277,16 +278,7 @@ class DeadEndRecoveryTests(SimpleTestCase):
         session = {}
         request = self._htmx_post("/login/check-email/", {"email": "a@b.com"}, session)
 
-        with (
-            patch("login.views.UnifiedRequestLoginCodeForm") as form_cls,
-            patch("login.views.send_login_code") as send,
-        ):
-            form_cls.return_value.is_valid.return_value = True
-            form_cls.return_value.cleaned_data = {"email": "a@b.com"}
-            send.side_effect = lambda req, email: req.session.update(
-                {"login_code": "123456", "login_email": email,
-                 "login_code_sent_at": time.time()}
-            )
+        with patch("login.adapters.UnifiedLoginAdapter.send_mail"):
             response = check_email(request)
 
         self.assertContains(response, 'name="code"')
@@ -302,11 +294,8 @@ class DeadEndRecoveryTests(SimpleTestCase):
         self.assertNotContains(response, 'name="code"')
 
     def test_a_wrong_code_keeps_the_form_so_it_can_be_retyped(self):
-        request = self._htmx_post(
-            "/login/verify-code/",
-            {"code": "000000"},
-            {"login_email": "a@b.com", "login_code": "123456"},
-        )
+        request = self._htmx_post("/login/verify-code/", {"code": "000000"})
+        _issue_code(request)
 
         response = verify_code(request)
 

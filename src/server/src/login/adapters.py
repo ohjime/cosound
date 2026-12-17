@@ -1,5 +1,6 @@
+import secrets
 import uuid
-import random
+
 from allauth.account.adapter import DefaultAccountAdapter
 from django import forms
 
@@ -12,8 +13,7 @@ class UnifiedLoginAdapter(DefaultAccountAdapter):
     """Custom adapter for unified login flow."""
 
     def generate_login_code(self):
-        """Simple numeric code generator."""
-        return "".join(random.choices("0123456789", k=6))
+        return f"{secrets.randbelow(1_000_000):06d}"
 
     def is_open_for_signup(self, request):
         return True
@@ -34,9 +34,7 @@ class UnifiedLoginAdapter(DefaultAccountAdapter):
 
 
 class UnifiedRequestLoginCodeForm(forms.Form):
-    """
-    Validates email input and ensures a User account exists (Auto-Signup).
-    """
+    """Validate the address before spending a send or creating an account."""
 
     email = forms.EmailField(
         label="Email",
@@ -54,8 +52,10 @@ class UnifiedRequestLoginCodeForm(forms.Form):
         return f"user_{uuid.uuid4().hex[:12]}"
 
     def clean_email(self):
-        email = self.cleaned_data.get("email", "").lower().strip()
+        return self.cleaned_data["email"].lower().strip()
 
+    def ensure_account(self):
+        email = self.cleaned_data["email"]
         # Get or Create User (case-insensitive)
         try:
             user = User.objects.get(email__iexact=email)
@@ -68,7 +68,4 @@ class UnifiedRequestLoginCodeForm(forms.Form):
             user.save()
 
         # Ensure Listener Profile exists
-        if not hasattr(user, "listener"):
-            Listener.objects.create(user=user)
-
-        return email
+        Listener.objects.get_or_create(user=user)

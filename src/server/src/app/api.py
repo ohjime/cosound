@@ -1,13 +1,18 @@
 from django.conf import settings
+from django.core import signing
 from django.db import transaction
+from django.http import FileResponse, Http404, HttpResponse
+from django.urls import reverse
+from django.utils.cache import add_never_cache_headers
 from django.views.decorators.debug import sensitive_variables
 from ninja import NinjaAPI
 from ninja.errors import AuthenticationError, HttpError
 from ninja.security import APIKeyHeader
 from ninja.throttling import AuthRateThrottle
 
-from app.sound_links import manifest_sound_url
-from core.models import Player
+from app.sound_links import PRIVATE_MEDIA_SECONDS, manifest_sound_url, private_storage_url
+from core.eligibility import eligible_sounds, private_exclusions
+from core.models import Player, Sound
 from core.player_mix import player_mix
 from core.spatial_room import ReceiverPresence, register_outputs
 from receivers.auth import authenticate_player
@@ -43,17 +48,62 @@ class PresenceThrottle(PlayerRateThrottle):
     scope = "player-presence"
 
 
+def _private_access(request):
+    # A legacy key is also printed on NFC tags. It is not proof of device
+    # identity, even while legacy authentication remains enabled.
+    receiver = getattr(request, "receiver", None)
+    return bool(settings.OPERATOR_DASHBOARD_ENABLED and receiver and receiver.player_id == request.auth.pk)
+
+
+def _private_url(request, sound):
+    url = private_storage_url(sound.file)
+    if url is not None:
+        return url
+    # Local storage has no expiring URL API. Bind the grant to this exact
+    # private key, player and device without including any receiver secret.
+    grant = signing.dumps(
+        [request.receiver.pk, request.auth.pk, sound.pk, sound.file.name],
+        salt="receiver.media",
+    )
+    return reverse(f"{api.urls_namespace}:private_file", kwargs={"grant": grant})
+
+
+@api.get("/media/{grant}.flac", url_name="private_file", include_in_schema=False)
+def private_file(request, grant: str):
+    if not settings.OPERATOR_DASHBOARD_ENABLED:
+        raise Http404
+    try:
+        receiver_id, player_id, sound_id, key = signing.loads(
+            grant, salt="receiver.media", max_age=PRIVATE_MEDIA_SECONDS,
+        )
+    except signing.BadSignature:
+        raise Http404
+    if not Receiver.objects.filter(pk=receiver_id, player_id=player_id, revoked_at=None).exists():
+        raise Http404
+    sound = Sound.objects.filter(pk=sound_id, private_player_id=player_id, file=key).first()
+    if sound is None or private_storage_url(sound.file) is not None:
+        raise Http404
+    response = FileResponse(sound.file.open("rb"), content_type="audio/flac")
+    add_never_cache_headers(response)
+    return response
+
+
 @api.get(
     "/manifest",
     auth=PlayerTokenAuth(),
     throttle=[PlayerRateThrottle(settings.PLAYER_API_RATE)],
 )
-def get_manifest(request) -> dict[str, str]:
+def get_manifest(request, response: HttpResponse = None) -> dict[str, str]:
     """Return the player's sound library as {sound_id: remote_url}."""
     player: Player = request.auth
+    if response is not None:
+        add_never_cache_headers(response)
+    sounds = eligible_sounds(player) if _private_access(request) else player.program.collection.published()
     return {
-        str(sound.pk): request.build_absolute_uri(manifest_sound_url(sound.file))
-        for sound in player.program.collection.published()
+        str(sound.pk): request.build_absolute_uri(
+            _private_url(request, sound) if sound.private_player_id else manifest_sound_url(sound.file)
+        )
+        for sound in sounds
         if sound.file
     }
 
@@ -63,12 +113,17 @@ def get_manifest(request) -> dict[str, str]:
     auth=PlayerTokenAuth(),
     throttle=[PlayerRateThrottle(settings.PLAYER_API_RATE)],
 )
-def get_cosound(request) -> dict[str, float]:
+def get_cosound(request, response: HttpResponse = None) -> dict[str, float]:
     """Return the player's latest cosound as {sound_id: gain}."""
     player: Player = request.auth
+    if response is not None:
+        add_never_cache_headers(response)
+    blocked = private_exclusions(
+        player, [layer.sound_id for layer in player.playing.layers], include_private=_private_access(request),
+    )
     return {
         str(layer.sound_id): layer.sound_gain
-        for layer in player.playing.layers
+        for layer in player.playing.layers if layer.sound_id not in blocked
     }
 
 
@@ -100,9 +155,11 @@ def report_spatial_presence(request, payload: ReceiverPresence):
     auth=PlayerTokenAuth(),
     throttle=[PlayerRateThrottle(settings.PLAYER_API_RATE)],
 )
-def get_player(request) -> dict:
+def get_player(request, response: HttpResponse = None) -> dict:
     """Return player details and the currently playing cosound layers."""
     player: Player = request.auth
+    if response is not None:
+        add_never_cache_headers(response)
     chime = player.program.chime
     return {
         "player_id": player.pk,
@@ -123,7 +180,7 @@ def get_player(request) -> dict:
             # applies it to whichever one-shot it ends up sounding.
             "volume": player.program.chime_volume,
         },
-        **player_mix(player),
+        **player_mix(player, include_private=_private_access(request)),
     }
 
 

@@ -3,6 +3,7 @@ import math
 import secrets
 import uuid
 from decimal import Decimal
+from pathlib import PurePath
 from typing import List
 
 from django.conf import settings
@@ -52,9 +53,21 @@ def chime_upload_path(instance, filename):
     return f"chimes/{uuid.uuid4().hex}{suffix}"
 
 
+def sound_upload_path(instance, filename):
+    return f"sounds/{uuid.uuid4().hex}{PurePath(filename).suffix.lower()}"
+
+
+def sound_art_upload_path(instance, filename):
+    return f"sound_arts/{uuid.uuid4().hex}{PurePath(filename).suffix.lower()}"
+
+
 class SoundQuerySet(DjangoDB.QuerySet):
     def published(self):
-        return self.filter(published=True)
+        return self.filter(published=True, private_player__isnull=True)
+
+    def for_player(self, player):
+        """Already scheduled layers can outlive membership in a program."""
+        return self.published() | self.filter(private_player=player)
 
     def visible_to(self, user):
         """Published sounds, plus the ones this user uploaded and is waiting on.
@@ -64,13 +77,21 @@ class SoundQuerySet(DjangoDB.QuerySet):
         """
         if user is None or not user.is_authenticated:
             return self.published()
-        return self.filter(DjangoDB.Q(published=True) | DjangoDB.Q(artist__user=user))
+        return self.filter(
+            DjangoDB.Q(published=True) | DjangoDB.Q(artist__user=user),
+            private_player__isnull=True,
+        )
 
 
 class Sound(DjangoDB.Model):
     objects = SoundQuerySet.as_manager()
 
-    file = DjangoDB.FileField(upload_to="sounds/")
+    # Never SET_NULL here. Losing the player must not publish its library.
+    private_player = DjangoDB.ForeignKey(
+        "Player", null=True, editable=False, related_name="private_sounds",
+        on_delete=DjangoDB.PROTECT,
+    )
+    file = DjangoDB.FileField(upload_to=sound_upload_path)
     title = DjangoDB.CharField(max_length=255)
     artist = DjangoDB.ForeignKey(
         "Artist",
@@ -93,7 +114,7 @@ class Sound(DjangoDB.Model):
     artist_legacy = DjangoDB.CharField(max_length=255, blank=True, null=True)
     tags = TaggableManager(blank=True)
     art = DjangoDB.ImageField(
-        upload_to="sound_arts/", blank=True, null=True, max_length=255
+        upload_to=sound_art_upload_path, blank=True, null=True, max_length=255
     )
     flavor = DjangoDB.TextField(blank=True, null=True, max_length=200)
     # Whether cosound has reviewed this sound and let it out to everyone. Only
@@ -139,7 +160,7 @@ class Sound(DjangoDB.Model):
     updated_at = DjangoDB.DateTimeField(auto_now=True)
 
     def __str__(self):
-        return self.title
+        return "Player-only sound" if self.private_player_id else self.title
 
     @property
     def artist_name(self) -> str:
@@ -168,6 +189,8 @@ class Sound(DjangoDB.Model):
         super().save(*args, **kwargs)
 
     def asLayer(self, with_gain=1.0):
+        if self.private_player_id is not None:
+            raise ValueError("Player-only media cannot be used in a public layer.")
         # Every surface that mounts a soundscape spreads this dict, so a field
         # added here reaches the library, the explore card, the swap picker and
         # the save dialog at once. `artist_url` rides along with the name it belongs
@@ -355,7 +378,7 @@ class Cosound(DjangoDB.Model):
         return cls.objects.filter(hashset=cls.compute_hashset(ids))
 
     def layering(self) -> List["SoundLayer"]:
-        return list(self.soundlayer_set.select_related("sound").all())
+        return list(self.soundlayer_set.filter(sound__private_player=None).select_related("sound"))
 
     def as_layers(self, user=None):
         """This mix in the shape c-core-sound-player hands to the browser.
@@ -374,8 +397,9 @@ class Cosound(DjangoDB.Model):
             if listener is not None:
                 saved_ids = set(listener.collection.values_list("id", flat=True))
 
-        layers = self.soundlayer_set.select_related("sound__artist").prefetch_related(
-            "sound__tags"
+        layers = (
+            self.soundlayer_set.filter(sound__private_player=None)
+            .select_related("sound__artist").prefetch_related("sound__tags")
         )
         return [
             {
@@ -463,7 +487,7 @@ class Listener(DjangoDB.Model):
         return str(self.user)
 
     def collected(self) -> list[Sound]:
-        return list(self.collection.all())
+        return list(self.collection.visible_to(self.user))
 
 
 class ListenerPresence(DjangoDB.Model):
@@ -514,7 +538,7 @@ class Artist(DjangoDB.Model):
 
     def singles(self) -> list["Sound"]:
         """Sounds by this artist that are not grouped into a set."""
-        return list(self.sounds.filter(set__isnull=True))
+        return list(self.sounds.filter(set__isnull=True, private_player=None))
 
 
 class Set(DjangoDB.Model):
@@ -740,7 +764,9 @@ class Player(DjangoDB.Model):
             raise
 
     def library(self) -> List[Sound]:
-        return list(self.program.collection.published())
+        from core.eligibility import eligible_sounds
+
+        return list(eligible_sounds(self))
 
     def update(self, prediction: Prediction) -> None:
         self.playing = prediction

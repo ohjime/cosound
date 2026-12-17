@@ -119,7 +119,7 @@ def get_random_sounds(user=None):
             "flavor": sound.flavor or "",
             "tags": " / ".join(sound.tags.names()) or "Unknown",
         }
-        for sound in Sound.objects.filter(id__in=sound_ids).prefetch_related("tags")
+        for sound in Sound.objects.published().filter(id__in=sound_ids).prefetch_related("tags")
     ]
     for sound in sounds[OPENING_AUDIBLE_LAYERS:]:
         sound["mute"] = True
@@ -153,6 +153,7 @@ def serialize_sounds(sounds, user=None):
             "artist_name": sound.artist_name,
         }
         for sound in sounds
+        if sound.private_player_id is None
     ]
 
 

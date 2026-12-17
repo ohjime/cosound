@@ -3,6 +3,7 @@
 import time
 
 from django.conf import settings
+from django.urls import reverse
 from django.utils import timezone
 
 from core.models import Sound
@@ -12,17 +13,27 @@ from receivers.models import ReceiverStatus
 from .events import dashboard_version
 
 
-def _mix(player):
+def _operator_mix(player):
     layers = player.playing.layers
-    sounds = Sound.objects.select_related("artist").in_bulk([layer.sound_id for layer in layers])
+    sounds = Sound.objects.for_player(player).select_related("artist").in_bulk(
+        [layer.sound_id for layer in layers],
+    )
     mix = []
     for layer in layers:
         sound = sounds.get(layer.sound_id)
+        if not sound:
+            continue
+        artwork = ""
+        if sound.art:
+            artwork = (
+                reverse("dashboard:library-media", args=[player.pk, sound.pk, "art"])
+                if sound.private_player_id else sound.art.url
+            )
         mix.append({
             "sound_id": layer.sound_id,
-            "title": sound.title if sound else f"Sound {layer.sound_id}",
-            "artist": sound.artist_name if sound else "",
-            "artwork_url": sound.art.url if sound and sound.art else "",
+            "title": sound.title,
+            "artist": sound.artist_name,
+            "artwork_url": artwork,
             "gain": layer.sound_gain,
         })
     return mix
@@ -113,7 +124,7 @@ def build_player_state(player, *, version=None):
     return {
         "version": version,
         "player": {"id": player.pk, "name": player.name, **control},
-        "mix": _mix(player),
+        "mix": _operator_mix(player),
         "sleeping": player.sleeping,
         "playback_sync": {
             key: player.playback_sync.get(key)

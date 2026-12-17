@@ -167,7 +167,7 @@ def _predict_for_player(player_id: int, *, intent: str = REFRESH_INTENT) -> int:
 
             for listener in active_listeners:
                 tag_counts: Counter[int] = Counter()
-                for sound in listener.collection.prefetch_related("tags"):
+                for sound in listener.collection.filter(private_player=None).prefetch_related("tags"):
                     tag_counts.update(tag.pk for tag in sound.tags.all())
 
                 if not tag_counts:

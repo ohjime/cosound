@@ -223,3 +223,54 @@ two independent Chromium contexts. On a loopback DEBUG server, start with
 Set 51% in the first context and wait for HTTP 200, then continue the paused
 request. Expect one HTTP 409, no retry, a visible conflict and 51% in both
 contexts. Check the database revision changed and the epoch stayed fixed.
+
+## S8 · Player library and card maker
+
+LIBRARY lists the program's published public tracks and all sounds owned by
+this player. Search matches title and artist. Filter by Program or Player
+only. Mixes uses the same complete, loadable saved mixes and commands as
+PLAYING. Posts renders the current program's Post and read-only discussion.
+
+New sound uses the Library card's local preview, waveform, loop check and
+loudness controls. New audio must be mono or stereo at 8–96 kHz, up to
+50 MiB. Trim longer recordings to `SOUND_MAX_SECONDS` (default 180) before
+saving. The duration check uses decoded frame boundaries before folding the
+seam. Optional artwork can be up to 10 MiB. Artist uploads still require
+artwork. The operator card copies the current manager's **display name** as
+a text credit at save time. It creates no Artist and accepts no artist ID.
+
+- POST multipart to `dashboard:library-create` with the NewSoundForm fields
+  and `expected` as the same JSON object used by S5, encoded as a string.
+  The default action `add` takes operator control through PLAYING. Use
+  `action=save` to create only. Both recheck ownership and the revision
+  under lock after the files are prepared. HTTP 201 returns `sound_id`,
+  `added`, `card_url` and `expected`. On a 409 review current state first.
+  On an uncertain network result reopen LIBRARY before retrying.
+- Newly stored audio and artwork have independent UUID keys. The shared bake
+  streams FLAC into a temporary file. Provide disk space for uploads and
+  output per concurrent request. Object storage cannot participate in the DB
+  transaction, so cleanup of failed writes is best effort.
+- `private_player` takes precedence over publication, artist ownership and
+  collection membership. Private media never enters the algorithm's candidate
+  pool. An operator hold can retain it on NFC activation. Player deletion is
+  protected while private sounds exist. Removing a layer keeps the sound.
+- Dashboard cards and state reference access-checked `library-media` routes.
+  Require a private bucket with signed URLs and no public CDN aliases.
+  Private S3 GETs expire in five minutes and bypass the public URL cache.
+  Non-S3 test storage streams through Django. Keep MEDIA_ROOT private.
+  The private manifest requires the dashboard flag and an individual receiver
+  credential. A legacy credential doubles as a public NFC key and gets only
+  the public library. Shared socket events for private changes invalidate
+  instead of carrying the mix. A signed download is a bearer grant until
+  expiry. Never log or share it.
+- The receiver progress panel on PLAYING and LIBRARY uses S6 reports. Creation confirms
+  storage and scheduling only. Preparation failures retry at the receiver's
+  next refresh. As with other S5 adds, a failed addition leaves existing
+  available layers in place. A load can transition to a partial mix.
+
+Run `../.venv/bin/python main.py test --noinput dashboard.test_library library.test_private_sounds core.test_bake_limits`
+from `src/server/src`. For a mobile-width smoke test after building Vite, run
+`uv run --offline --no-sync --with playwright python main.py test --noinput dashboard.browser_library`.
+It uses a loopback-only HTTP server, generated audio and memory storage.
+See [release checks](../../../../docs/operator-dashboard/RELEASE.md) for the
+five-layer swap budget and cutover sequence.

@@ -80,7 +80,7 @@ def build_vote_context(request):
     layers = serialize_player_for_carousel(player, request.user, choice) if player else []
 
     throttle_seconds_left = 0
-    if player and not player.sleeping and layers and request.user.is_authenticated:
+    if player and not player.sleeping and player.playing and request.user.is_authenticated:
         listener = Listener.objects.filter(user=request.user).first()
         if listener:
             throttle_seconds_left = get_throttle_seconds_left(listener)
@@ -103,7 +103,7 @@ def serialize_player_for_carousel(player, user=None, choice=None):
     sound_ids = [l.sound_id for l in layer_objs]
     sounds = {
         s.pk: s
-        for s in Sound.objects.filter(pk__in=sound_ids).select_related("artist").prefetch_related("tags")
+        for s in Sound.objects.published().filter(pk__in=sound_ids).select_related("artist").prefetch_related("tags")
     }
 
     saved_ids = set()

@@ -6,7 +6,8 @@ from django.db.models import Q
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.views.decorators.http import require_POST
-from core.audio import bake_sound
+from django.core.exceptions import ValidationError
+from library.uploads import UploadUnavailable, prepared_sound
 from core.models import Cosound, Listener, Sound
 from core.utils import add_card, close_modal, get_artist, show_modal
 from app.utils import serialize_mix
@@ -45,7 +46,7 @@ def library_save(request):
     existing = None
     if not new_sound_count:
         hashid = Cosound.compute_hashid(layers)
-        existing = SoundMix.objects.filter(
+        existing = SoundMix.in_library().filter(
             creator=request.user, cosound__hashid=hashid
         ).first()
 
@@ -106,7 +107,7 @@ def library_save_confirm(request):
     # loses the version saved before, so it is asked about before it is done
     # rather than reported afterwards.
     clash = (
-        SoundMix.objects.filter(creator=request.user, title__iexact=title)
+        SoundMix.in_library().filter(creator=request.user, title__iexact=title)
         .exclude(cosound=cosound)
         .first()
         if title
@@ -213,7 +214,7 @@ def library_saved_list(request):
     saved_mixes = []
     if request.user.is_authenticated:
         mixes = (
-            SoundMix.objects.filter(creator=request.user)
+            SoundMix.in_library().filter(creator=request.user)
             .select_related("cosound")
             .prefetch_related(
                 "cosound__soundlayer_set__sound__tags",
@@ -243,7 +244,7 @@ def library_delete_mix(request, mix_id):
     if not request.user.is_authenticated:
         return HttpResponse("Request Denied.", status=401)
 
-    sound_mix = get_object_or_404(SoundMix, pk=mix_id, creator=request.user)
+    sound_mix = get_object_or_404(SoundMix.in_library(), pk=mix_id, creator=request.user)
     sound_mix.delete()
     response = HttpResponse("")
     response["HX-Trigger"] = json.dumps({"mix-deleted": {"mixId": mix_id}})
@@ -349,7 +350,8 @@ def library_tag_search(request):
     chosen = {n.strip().lower() for n in (request.GET.get("chosen") or "").split("\n") if n.strip()}
 
     sound_tags = Tag.objects.filter(
-        taggit_taggeditem_items__content_type=ContentType.objects.get_for_model(Sound)
+        taggit_taggeditem_items__content_type=ContentType.objects.get_for_model(Sound),
+        taggit_taggeditem_items__object_id__in=Sound.objects.visible_to(request.user).values("id"),
     ).distinct()
     exact = sound_tags.filter(name__iexact=query).exists()
     names = [
@@ -395,37 +397,14 @@ def library_create_sound(request):
         label = "" if field == "__all__" else f"{form.fields[field].label or field}: "
         return JsonResponse({"error": f"{label}{errors[0]}"}, status=400)
 
-    data = form.cleaned_data
     try:
-        baked = bake_sound(
-            data["file"],
-            trim_start=data["trim_start"],
-            trim_end=data["trim_end"],
-            loop_crossfade=data["loop_crossfade"],
-            loudness=data["loudness"],
-            target=data["loudness_target"],
-        )
-    except (OSError, RuntimeError, ValueError):
-        return JsonResponse({"error": "Your sound could not be prepared. Try another file."}, status=400)
-
-    with transaction.atomic():
-        sound = Sound(
-            title=data["title"].strip(),
-            flavor=data["flavor"].strip(),
-            artist=artist,
-            published=False,
-            seamless=True,
-            duration=baked.duration,
-            trim_start=baked.trim_start,
-            trim_end=baked.trim_end,
-            loop_crossfade=baked.loop_crossfade,
-            loudness_lufs=baked.loudness_lufs,
-            loudness_gain_db=baked.loudness_gain_db,
-        )
-        sound.file.save(baked.content.name, baked.content, save=False)
-        sound.art.save(data["art"].name, data["art"], save=False)
-        sound.save()
-        sound.tags.set(data["tags"])
+        with prepared_sound(form.cleaned_data, artist=artist) as sound, transaction.atomic():
+            sound.save()
+            sound.tags.set(form.cleaned_data["tags"])
+    except ValidationError as error:
+        return JsonResponse({"error": error.messages[0]}, status=400)
+    except UploadUnavailable as error:
+        return JsonResponse({"error": str(error)}, status=503)
 
     [layer] = serialize_sounds([sound], user=request.user)
     return JsonResponse({"layer": layer}, status=201)

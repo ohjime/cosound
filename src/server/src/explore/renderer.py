@@ -43,6 +43,9 @@ def get_published_posts():
             post__publication_date__isnull=False,
             cosound__isnull=False,
         )
+        # Fixed mixes cannot drop private layers without changing the article's
+        # numbered references. Hide the entire post, including archive previews.
+        .exclude(cosound__layers__private_player__isnull=False)
         .select_related("post", "cosound")
         .order_by("-post__publication_date", "-post__created_at", "-pk")
     )

@@ -1,4 +1,51 @@
-<section class="mx-auto max-w-lg rounded-box bg-base-200 p-8 text-center">
-    <h2 class="text-xl font-semibold">Library</h2>
-    <p class="mt-2 text-sm text-base-content/75">The player library is coming soon.</p>
+<section data-library data-max-layers="{{ max_layers }}" class="mx-auto max-w-4xl space-y-4" x-data="{ section: 'Sounds' }">
+    <nav aria-label="Library sections" class="flex justify-center">
+        <div class="join">
+            <button type="button" class="join-item btn btn-sm" :class="section === 'Sounds' && 'btn-primary'" :aria-pressed="section === 'Sounds'" @click="section = 'Sounds'">Sounds</button>
+            <button type="button" class="join-item btn btn-sm" :class="section === 'Mixes' && 'btn-primary'" :aria-pressed="section === 'Mixes'" @click="section = 'Mixes'">Mixes</button>
+            <button type="button" class="join-item btn btn-sm" :class="section === 'Posts' && 'btn-primary'" :aria-pressed="section === 'Posts'" @click="section = 'Posts'">Posts</button>
+        </div>
+    </nav>
+    <div x-show="section !== 'Posts'" class="space-y-2">
+        <p class="text-center text-sm text-base-content/75">Adding a sound or loading a mix takes operator control. Changes stay scheduled until receivers confirm playback.</p>
+        <p data-library-status role="status" class="text-center text-sm font-medium"></p>
+    </div>
+    <section x-show="section === 'Sounds'" class="space-y-4" aria-label="Sounds">
+        {% include "dashboard/library_maker.html" %}
+        <div class="flex flex-wrap items-center gap-2">
+            <input class="input min-w-40 flex-1" data-search type="search" aria-label="Search sounds" placeholder="Search by title or artist" />
+            <select data-scope class="select w-auto" aria-label="Filter sounds">
+                <option value="">All sounds</option>
+                <option value="private">Player only</option>
+                <option value="program">Program</option>
+            </select>
+        </div>
+        <ul data-sounds class="grid gap-4 sm:grid-cols-2">
+            {% for sound in sounds %}
+                {% include "dashboard/library_sound.html" %}
+            {% endfor %}
+        </ul>
+        <p data-no-results class="py-4 text-center text-sm" {% if sounds %}hidden{% endif %}>No matching sounds for this player.</p>
+    </section>
+    <section x-cloak x-show="section === 'Mixes'" class="mx-auto max-w-xl space-y-3" aria-label="Mixes">
+        <h2 class="text-xl font-semibold">Your saved mixes</h2>
+        <p class="text-sm">Loading replaces the scheduled mix. Only mixes with sounds available here are shown.</p>
+        <ul class="divide-y divide-base-content/15">
+            {% for mix in mixes %}
+                <li class="flex items-center justify-between gap-4 py-3">
+                    <span class="wrap-anywhere">{{ mix.title|default:"Untitled" }} · #{{ mix.id }}</span>
+                    <button type="button" class="btn btn-sm btn-primary" data-load="{{ mix.id }}" data-url="{% url 'dashboard:load-mix' player.pk %}" disabled>Load mix</button>
+                </li>
+            {% empty %}
+                <li class="py-4 text-sm text-base-content/75">Save a mix from PLAYING to see it here.</li>
+            {% endfor %}
+        </ul>
+    </section>
+    <section x-cloak x-show="section === 'Posts'" aria-label="Posts">
+        <article class="mx-auto max-w-2xl space-y-5 pt-4">
+            <c-core-post-heading :post="post" hideDate="true" />
+            <c-core-post-body :post="post" :body_html="body_html" />
+        </article>
+        {% include "dashboard/discussion.html" %}
+    </section>
 </section>

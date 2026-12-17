@@ -327,6 +327,7 @@ def _listener_evidence(
             saved_sounds=tuple(
                 _sound_evidence(sound)
                 for sound in sorted(listener.collection.all(), key=lambda item: item.pk)
+                if sound.private_player_id is None
             ),
             votes=tuple(votes_by_listener[listener.pk]),
         )

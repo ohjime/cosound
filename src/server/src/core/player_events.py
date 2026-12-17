@@ -73,7 +73,13 @@ def publish_current_mix(player_id, using, refresh_metadata=False):
 
     try:
         player = Player.objects.using(using).select_related("program").get(pk=player_id)
-        mix = player_mix(player)
+        # The group includes legacy sockets authenticated with public vote
+        # keys. For private transitions send only an invalidation. Each
+        # receiver reconciles over its own authenticated HTTP connection.
+        mix = player_mix(player, include_private=False)
+        if (len(mix["layers"]) != len(player.playing.layers)
+                or mix["playback_sync"] != player.playback_sync):
+            return publish_player_changes([player_id])
         # Older sockets have a 4 KiB frame limit. Only capable clients get the
         # larger frame; an oversized or legacy timeline reconciles over HTTP.
         if mix["playback_sync"].get("version") != 1:

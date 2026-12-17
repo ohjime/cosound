@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 from django.db.models import Q
 
+from core.eligibility import previous_layers, private_exclusions
 from core.models import Player, Sound, SpatialRoom, SpatialSpeaker
 from core.player_events import notify_players_changed
 
@@ -185,7 +186,7 @@ def _label(members):
     return f"{members[0].name} · {channels}"
 
 
-def room_snapshot(player, *, admin=False):
+def room_snapshot(player, *, admin=False, include_private=True):
     room = SpatialRoom.objects.filter(player_id=player.pk).first()
     enabled = bool(room and room.enabled)
     snapshot = {"version": 1, "enabled": enabled, "speakers": [], "tracks": [], "off": []}
@@ -227,11 +228,13 @@ def room_snapshot(player, *, admin=False):
 
     ids = [layer.sound_id for layer in player.playing.layers]
     titles = {}
+    if not admin:
+        # A removed layer may still be audible during its synchronized fade.
+        ids.extend(layer["sound_id"] for layer in previous_layers(player))
+    excluded = private_exclusions(player, ids, include_private=include_private)
+    ids = [pk for pk in ids if pk not in excluded]
     if admin:
         titles = dict(Sound.objects.filter(pk__in=ids).values_list("pk", "title"))
-    else:
-        # A removed layer may still be audible during its synchronized fade.
-        ids.extend(layer["sound_id"] for layer in player.playback_sync.get("previous_layers", []))
     positions = room.track_positions if room else {}
     defaults = player.program.track_motion_defaults if player.program_id else {}
     overrides = room.track_motion_overrides if room else {}
@@ -254,13 +257,14 @@ def room_snapshot(player, *, admin=False):
 
 
 @transaction.atomic
-def apply_layout(player_id, edit):
+def apply_layout(player_id, edit, *, include_private=True):
     player = Player.objects.select_for_update().get(pk=player_id)
     room, _ = SpatialRoom.objects.get_or_create(player_id=player_id)
     if edit.revision != room.revision:
         raise LayoutConflict("Another edit was saved. Reload the map to see the latest positions.")
     outputs = {leader.output_id: leader for leader, _ in room_speakers(player_id)}
     playing = {layer.sound_id for layer in player.playing.layers}
+    playing -= private_exclusions(player, playing, include_private=include_private)
     if any(node.id not in outputs for node in edit.speakers) or any(
         node.sound_id not in playing for node in edit.tracks
     ):
@@ -320,7 +324,7 @@ def apply_layout(player_id, edit):
             "enabled", "revision", "track_positions", "track_motion_overrides", "track_motion_starts",
         ])
         notify_players_changed([player.pk])
-    return room_snapshot(player, admin=True)
+    return room_snapshot(player, admin=True, include_private=include_private)
 
 
 def _find_output(player_id, output_id):
@@ -350,7 +354,7 @@ def online_channels(player_id, output_id):
 
 
 @transaction.atomic
-def edit_speakers(player_id, edit):
+def edit_speakers(player_id, edit, *, include_private=True):
     player = Player.objects.select_for_update().get(pk=player_id)
     room, _ = SpatialRoom.objects.get_or_create(player_id=player_id)
     if edit.revision != room.revision:
@@ -374,7 +378,7 @@ def edit_speakers(player_id, edit):
         leader = leaders[requested[0]]
         in_use = edit.turn_on is not None
         if leader.in_use == in_use:
-            return room_snapshot(player, admin=True)
+            return room_snapshot(player, admin=True, include_private=include_private)
         SpatialSpeaker.objects.filter(Q(pk=leader.pk) | Q(group_leader=leader)).update(in_use=in_use)
     else:
         leader = leaders[edit.ungroup]
@@ -387,4 +391,4 @@ def edit_speakers(player_id, edit):
     room.save(update_fields=["revision"])
     # QuerySet.update() skips the model signals that would otherwise notify.
     notify_players_changed([player.pk])
-    return room_snapshot(player, admin=True)
+    return room_snapshot(player, admin=True, include_private=include_private)

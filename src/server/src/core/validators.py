@@ -72,7 +72,7 @@ SOUND_MAX_BYTES = 50 * 1024 * 1024
 
 
 def validate_sound(upload):
-    """Reject an artist's upload that the players could not decode.
+    """Check the source and return its frame count, sample rate and channel count.
 
     Lighter than the chime's check: a sound is meant to be long and may be
     quiet, so this only proves the file opens as audio and holds some. The
@@ -88,7 +88,7 @@ def validate_sound(upload):
     try:
         upload.seek(0)
         with sf.SoundFile(upload) as audio:
-            empty = audio.samplerate <= 0 or audio.frames <= 0
+            frames, rate, channels = audio.frames, audio.samplerate, audio.channels
     except (OSError, RuntimeError, TypeError, ValueError) as error:
         raise ValidationError(
             "Upload a valid WAV, FLAC, OGG, MP3, or AIFF audio file."
@@ -98,5 +98,6 @@ def validate_sound(upload):
             upload.seek(original_position)
         except (AttributeError, OSError, ValueError):
             pass
-    if empty:
+    if rate <= 0 or frames <= 0:
         raise ValidationError("Sound cannot be empty.")
+    return frames, rate, channels

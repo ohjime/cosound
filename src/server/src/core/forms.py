@@ -175,6 +175,10 @@ class PostPreviewForm(forms.ModelForm):
 
 
 class ProgramTrackReverbForm(forms.ModelForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["sound"].queryset = Sound.objects.filter(private_player=None)
+
     send_percent = forms.IntegerField(
         min_value=0, max_value=100, initial=0, label="Reverb (%)", widget=ReverbPercentWidget,
     )
@@ -230,6 +234,9 @@ class PlayerProgramForm(FileFormMixin, forms.ModelForm):
         # now validates the staged file and writes the accepted bytes to their
         # permanent chimes/ key through the default storage.
         super().__init__(*args, **kwargs)
+
+        for key in ("baseline", "collection"):
+            self.fields[key].queryset = Sound.objects.filter(private_player=None)
 
     def clean(self):
         cleaned_data = super().clean()

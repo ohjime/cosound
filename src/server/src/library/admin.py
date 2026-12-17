@@ -3,12 +3,13 @@ from django.urls import reverse
 from django.utils.safestring import mark_safe
 from unfold.admin import ModelAdmin, TabularInline, StackedInline
 
+from core.mix_admin import NonPrivateMixAdminMixin
 from core.models import Listener
 from library.models import SoundMix
 
 
 @admin.register(SoundMix)
-class SoundMixAdmin(ModelAdmin):
+class SoundMixAdmin(NonPrivateMixAdminMixin, ModelAdmin):
     list_display = [
         "creator",
         "title",
@@ -38,7 +39,7 @@ class ListenerAdmin(CurrentListenerAdmin):
         if not obj:
             return ""
         mixes = list(
-            SoundMix.objects.filter(creator=obj.user)
+            SoundMix.in_library().filter(creator=obj.user)
             .select_related("cosound")
             .order_by("-created_at")
         )

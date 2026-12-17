@@ -6,21 +6,16 @@ from django.views.decorators.http import require_GET, require_POST
 from core.models import Comment
 from explore.discussion import build_discussion_context
 from explore.forms import CommentForm
-from explore.models import PublicPost
 from explore.renderer import (
     get_explore_context,
     get_previous_posts_context,
+    get_published_posts,
     render_post,
 )
 
 
 def get_published_post(slug):
-    return get_object_or_404(
-        PublicPost.objects.select_related("post", "cosound"),
-        slug=slug,
-        post__publication_date__isnull=False,
-        cosound__isnull=False,
-    )
+    return get_object_or_404(get_published_posts(), slug=slug)
 
 
 def explore_index(request):

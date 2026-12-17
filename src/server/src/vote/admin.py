@@ -5,6 +5,7 @@ from django.utils.safestring import mark_safe
 
 from unfold.admin import ModelAdmin, TabularInline
 
+from core.mix_admin import NonPrivateMixAdminMixin
 from core.models import Listener, Player
 from core.admin import (
     ListenerAdmin as CoreListenerAdmin,
@@ -13,13 +14,13 @@ from core.admin import (
 from vote.models import Vote
 
 
-class VoteInline(TabularInline):
+class VoteInline(NonPrivateMixAdminMixin, TabularInline):
     model = Vote
     extra = 0
 
 
 @admin.register(Vote)
-class VoteAdmin(ModelAdmin):
+class VoteAdmin(NonPrivateMixAdminMixin, ModelAdmin):
     list_display = ["voter", "player", "pleasant", "created_at"]
 
 
@@ -87,7 +88,10 @@ class ListenerAdmin(CoreListenerAdmin):
     @admin.display(description="Votes")
     def votes_display(self, obj):
         votes = (
-            list(obj.vote_set.select_related("player").order_by("-created_at"))
+            list(
+                obj.vote_set.exclude(cosound__layers__private_player__isnull=False)
+                .select_related("player").order_by("-created_at")
+            )
             if obj
             else []
         )

@@ -253,6 +253,8 @@ CHANNEL_LAYERS = {
         },
     },
 }
+# The receiver holds each prepared loop in RAM, including outgoing fades.
+SOUND_MAX_SECONDS = int(os.environ.get("SOUND_MAX_SECONDS", "180"))
 PLAYER_API_RATE = os.environ.get("PLAYER_API_RATE", "200/m")
 RECEIVER_LEGACY_TOKENS_ENABLED = os.environ.get(
     "RECEIVER_LEGACY_TOKENS_ENABLED", "True"

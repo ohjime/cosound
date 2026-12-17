@@ -5,7 +5,7 @@ from django import forms
 from django.db.models import Q
 from taggit.models import Tag
 
-from core.audio import HOUSE_LOUDNESS_LUFS, LOUDNESS_NUDGE_LU, MIN_REGION_SECONDS
+from core.audio import HOUSE_LOUDNESS_LUFS, LOUDNESS_NUDGE_LU, MIN_REGION_SECONDS, checked_crop
 from core.validators import validate_sound
 
 
@@ -25,7 +25,7 @@ class NewSoundForm(forms.Form):
     and pressed Enter on, and is created with the sound when the mix is saved.
     """
 
-    file = forms.FileField(validators=[validate_sound])
+    file = forms.FileField()
     art = forms.ImageField()
     title = forms.CharField(max_length=255)
     flavor = forms.CharField(max_length=200, required=False)
@@ -40,9 +40,13 @@ class NewSoundForm(forms.Form):
         max_value=HOUSE_LOUDNESS_LUFS + LOUDNESS_NUDGE_LU,
     )
 
+    def __init__(self, *args, artwork_required=True, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["art"].required = artwork_required
+
     def clean_art(self):
         art = self.cleaned_data["art"]
-        if art.size > ARTWORK_MAX_BYTES:
+        if art and art.size > ARTWORK_MAX_BYTES:
             raise forms.ValidationError("Artwork must be 10 MB or smaller.")
         return art
 
@@ -69,9 +73,8 @@ class NewSoundForm(forms.Form):
 
         The crop must leave at least MIN_REGION_SECONDS, and the crossfade can
         fold at most half of what the crop kept — the engine's own ceiling, past
-        which a pass's two fades would cross. Where the crop runs past the file
-        is the bake's business (it stops at the end, as the engine does); here
-        only the two numbers are checked against each other.
+        which a pass's two fades would cross. The maximum duration applies to
+        the actual crop, clamped to the file as in the engine.
         """
         data = super().clean()
         start = data.get("trim_start") or 0.0
@@ -83,6 +86,12 @@ class NewSoundForm(forms.Form):
         fade = data.get("loop_crossfade") or 0.0
         if end is not None and fade > (end - start) / 2:
             self.add_error("loop_crossfade", "A crossfade can fold at most half the sound.")
+        if "file" in data:
+            try:
+                frames, rate, channels = validate_sound(data["file"])
+                checked_crop(frames, rate, channels, start, end)
+            except (forms.ValidationError, ValueError) as error:
+                self.add_error("file", error)
         data["trim_start"] = start
         data["loop_crossfade"] = fade
         if data.get("loudness_target") is None:

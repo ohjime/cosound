@@ -24,3 +24,24 @@ def manifest_sound_url(file):
     if reuse_seconds < 1:
         return file.url
     return _signed_url(storage, file.name, int(time()) // reuse_seconds)
+
+
+PRIVATE_MEDIA_SECONDS = 300
+
+
+def private_storage_url(file):
+    """Sign a fresh private object after authorization. Never use the public LRU.
+
+    Non-S3 storage is streamed by Django, never exposed via MEDIA_URL.
+    """
+    storage = storages["default"] if file.storage is default_storage else file.storage
+    if not isinstance(storage, S3Storage):
+        return None
+    if not storage.querystring_auth or storage.custom_domain:
+        from django.core.exceptions import ImproperlyConfigured
+
+        raise ImproperlyConfigured("Player-only media requires private signed S3 storage.")
+    return storage.url(
+        file.name, expire=PRIVATE_MEDIA_SECONDS,
+        parameters={"ResponseCacheControl": "private, no-store"},
+    )

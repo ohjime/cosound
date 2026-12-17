@@ -7,7 +7,8 @@ from unfold.contrib.import_export.forms import ExportForm, ImportForm
 import json
 from django.contrib import admin, messages
 from django.apps import apps as django_apps
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db.models import Q
 from django.db import transaction
 from django.http import Http404, HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse
 from django.urls import path, reverse
@@ -178,6 +179,19 @@ class SoundResource(resources.ModelResource):
             "published",
         )
 
+    def get_queryset(self):
+        return super().get_queryset().filter(private_player=None)
+
+    def do_instance_save(self, instance, is_create):
+        # Hidden IDs look like new records to import-export. Never let a
+        # hand-supplied PK overwrite a private row or alias its storage keys.
+        keys = [field.name for field in (instance.file, instance.art) if field]
+        if keys and Sound.objects.filter(private_player__isnull=False).filter(
+            Q(file__in=keys) | Q(art__in=keys)
+        ).exists():
+            raise ValidationError("Use a different storage key.")
+        instance.save(force_insert=is_create)
+
     def after_save_instance(self, instance, row, **kwargs):
         raw = row.get("tags") if hasattr(row, "get") else None
         if raw is None:
@@ -257,12 +271,16 @@ class SoundAdmin(FileFormAdmin, ModelAdmin, ImportExportModelAdmin):  # type: ig
         "loudness_gain_db",
     ]
 
+    def get_queryset(self, request):
+        # Scope the change page, exports, bulk actions and autocomplete too.
+        return super().get_queryset(request).filter(private_player=None)
+
     # One save per sound rather than queryset.update(): the save is what tells
     # the players holding a sound to plan again, and an unpublished sound has
     # to leave the air as soon as it is pulled.
     def _set_published(self, request, queryset, published):
         changed = 0
-        for sound in queryset.exclude(published=published):
+        for sound in queryset.filter(private_player=None).exclude(published=published):
             sound.published = published
             sound.save(update_fields=["published", "updated_at"])
             changed += 1
@@ -289,6 +307,9 @@ class ProgramTrackReverbInline(TabularInline):
     extra = 0
     verbose_name = "track reverb override"
     verbose_name_plural = "Track reverb overrides"
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).filter(sound__private_player=None)
 
     def get_autocomplete_fields(self, request):
         # Program editors can select tracks from the collection picker, even
@@ -527,7 +548,7 @@ class PlayerAdmin(ReceiverAdminMixin, ModelAdmin):
         if request.method == "GET":
             if not self.has_view_or_change_permission(request, player):
                 raise PermissionDenied
-            return JsonResponse(room_snapshot(player, admin=True))
+            return JsonResponse(room_snapshot(player, admin=True, include_private=False))
         if request.method != "POST":
             return HttpResponseNotAllowed(["GET", "POST"])
         if not self.has_change_permission(request, player):
@@ -536,7 +557,7 @@ class PlayerAdmin(ReceiverAdminMixin, ModelAdmin):
             edit = LayoutEdit.model_validate_json(request.body)
             if edit.motion and edit.motion.scope == "program" and not request.user.has_perm("core.change_playerprogram"):
                 return JsonResponse({"error": "You can edit room motion, but not the program default."}, status=403)
-            return JsonResponse(apply_layout(player.pk, edit))
+            return JsonResponse(apply_layout(player.pk, edit, include_private=False))
         except LayoutConflict as exc:
             return JsonResponse({"error": str(exc)}, status=409)
         except ValueError:
@@ -586,7 +607,7 @@ class PlayerAdmin(ReceiverAdminMixin, ModelAdmin):
             raise PermissionDenied
         try:
             edit = SpeakerEdit.model_validate_json(request.body)
-            return JsonResponse(edit_speakers(player.pk, edit))
+            return JsonResponse(edit_speakers(player.pk, edit, include_private=False))
         except LayoutConflict as exc:
             return JsonResponse({"error": str(exc)}, status=409)
         except InvalidGroup as exc:
@@ -632,7 +653,7 @@ class PlayerAdmin(ReceiverAdminMixin, ModelAdmin):
             )
 
         sound_ids = [l.get("sound_id") for l in layers if l.get("sound_id") is not None]
-        sounds = {s.pk: s for s in Sound.objects.filter(pk__in=sound_ids)}
+        sounds = Sound.objects.filter(private_player=None).in_bulk(sound_ids)
 
         rows = []
         for layer in layers:
@@ -640,7 +661,9 @@ class PlayerAdmin(ReceiverAdminMixin, ModelAdmin):
             gain = float(layer.get("sound_gain", 0) or 0)
             pct = max(0, min(100, round(gain * 100)))
             sound = sounds.get(sid)
-            title = sound.title if sound else "(missing sound)"
+            if sound is None:
+                continue
+            title = sound.title
             artist = sound.artist_name if sound else ""
             meta = f"{artist} &middot; #{sid}" if artist else f"#{sid}"
             rows.append(f"""
@@ -762,7 +785,7 @@ class ListenerAdmin(ModelAdmin):
             return HttpResponseRedirect(redirect_url)
 
         sound_ids = list(
-            Sound.objects.filter(tags=tag).values_list("pk", flat=True).distinct()
+            Sound.objects.filter(tags=tag, private_player=None).values_list("pk", flat=True).distinct()
         )
         with transaction.atomic():
             listener.collection.clear()
@@ -786,7 +809,7 @@ class ListenerAdmin(ModelAdmin):
 
     @admin.display(description="Saved sounds")
     def collection_display(self, obj):
-        sounds = list(obj.collection.all().order_by("title")) if obj else []
+        sounds = list(obj.collection.filter(private_player=None).order_by("title")) if obj else []
         if not sounds:
             return mark_safe(
                 '<div class="text-sm text-font-subtle-light dark:text-font-subtle-dark">'
@@ -811,6 +834,9 @@ class ListenerAdmin(ModelAdmin):
 
 @admin.register(Cosound)
 class CosoundAdmin(ModelAdmin):
+    def get_queryset(self, request):
+        return super().get_queryset(request).exclude(layers__private_player__isnull=False)
+
     list_display = ["created_at"]
     # Present so other admins can autocomplete a cosound (explore posts pick
     # one this way). `=id` is an exact match rather than the default icontains:

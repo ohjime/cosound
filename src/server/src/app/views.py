@@ -100,7 +100,7 @@ def _library_context(user):
         listener = Listener.objects.filter(user=user).first()
         if listener is not None:
             liked_sound_count = listener.collection.visible_to(user).count()
-        saved_mix_count = SoundMix.objects.filter(creator=user).count()
+        saved_mix_count = SoundMix.in_library().filter(creator=user).count()
 
     return {
         "sounds": [get_empty_layer()],

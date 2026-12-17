@@ -197,25 +197,17 @@ def submit_vote(request):
             {layer.sound_id for layer in prediction_layers}
         )
         locked_sound_ids = set(
-            Sound.objects.select_for_update()
+            Sound.objects.for_player(player).select_for_update()
             .filter(pk__in=prediction_sound_ids)
             .order_by("pk")
             .values_list("pk", flat=True)
         )
 
-        # Treat a prediction whose sounds have since been deleted as needing
-        # repair, matching what the voting card and physical player can use.
-        rendered_layers = serialize_player_for_carousel(
-            player,
-            request.user,
-            choice,
-        )
-        has_unresolved_layers = (
-            len(locked_sound_ids) != len(prediction_sound_ids)
-            or len(rendered_layers) != len(prediction_layers)
-        )
+        # Vote on the room's actual mix. Its public carousel deliberately
+        # omits private layers, even for a signed-in operator.
         needs_activation = (
-            player.sleeping or not rendered_layers or has_unresolved_layers
+            player.sleeping or not prediction_layers
+            or len(locked_sound_ids) != len(prediction_sound_ids)
         )
 
         if needs_activation or activation_requested:
@@ -272,7 +264,7 @@ def submit_vote(request):
     if should_awaken:
         prediction = Algorithm.awaken(player, listener=awaken_listener)
         if prediction is None:
-            has_available_sounds = player.program.collection.exists()
+            has_available_sounds = player.program.collection.published().exists()
             response = HttpResponse("")
             response["HX-Trigger"] = json.dumps(
                 {

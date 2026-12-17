@@ -1,6 +1,7 @@
 from django.contrib import admin
 from django import forms
 
+from core.mix_admin import NonPrivateMixAdminMixin
 from core.post_admin import PostLinkAdmin
 from explore.models import PublicPost
 
@@ -12,7 +13,7 @@ class PublicPostForm(forms.ModelForm):
 
 
 @admin.register(PublicPost)
-class PublicPostAdmin(PostLinkAdmin):
+class PublicPostAdmin(NonPrivateMixAdminMixin, PostLinkAdmin):
     form = PublicPostForm
     autocomplete_fields = ["post", "cosound"]
     fields = ["post", "edit_post", "cosound"]

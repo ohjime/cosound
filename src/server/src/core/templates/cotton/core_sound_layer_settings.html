@@ -1,3 +1,4 @@
+<c-vars loop_only="" />
 <!--
 One layer's settings, laid over its own artwork — what the gear beside the trash
 opens (c-core-sound-carousel). It sits inside the layer's carousel item and
@@ -176,10 +177,11 @@ a line comment would swallow the rest of the object with it.
                 </section>
                 <p class="border-t border-white/15 pt-3 text-amber-200/90">
                     Trim, crossfade and loudness are baked into the file when you save. They can't be changed later.
-                    The timing below is saved with the mix, and can be.
+                    {% if not loop_only %}The timing below is saved with the mix, and can be.{% endif %}
                 </p>
             </div>
         </template>
+        {% if not loop_only %}
         <!-- Timing in this mix: every layer, a new sound included. -->
         <div class="flex flex-col gap-4">
             <section class="flex flex-col gap-2">
@@ -387,5 +389,6 @@ a line comment would swallow the rest of the object with it.
             </section>
             <p class="border-t border-white/15 pt-3 opacity-60" x-show="layer.seamless && !layer.isNew" x-text="layer.loudness_lufs == null ? 'Seamless loop.' : 'Seamless loop, levelled to ' + Number(layer.loudness_lufs).toFixed(1) + ' LUFS.'"></p>
         </div>
+        {% endif %}
     </div>
 </div>

@@ -36,7 +36,7 @@ class Command(BaseCommand):
         dry_run = options["dry_run"]
 
         # Only sounds that haven't been converted yet.
-        pending = Sound.objects.filter(artist__isnull=True)
+        pending = Sound.objects.filter(artist__isnull=True, private_player=None)
         total = pending.count()
         if total == 0:
             self.stdout.write(self.style.SUCCESS("Nothing to convert — every sound already has an artist."))

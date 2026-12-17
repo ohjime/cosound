@@ -25,18 +25,21 @@ files. It is what the artist heard the level against, and measuring it again
 here would need a K-weighting filter the server does not otherwise carry; the
 two caps are enforced here regardless of what is posted.
 
-Everything streams in blocks. A 50 MB upload can be most of an hour of MP3,
-which decoded to float in one piece would be over a gigabyte.
+Only the selected region needs decoding. Input and output both stream in blocks,
+including the byte-for-byte copy of an untouched FLAC.
 """
 
 import math
+from contextlib import ExitStack
 from dataclasses import dataclass
-from io import BytesIO
 from pathlib import PurePath
+from shutil import copyfileobj
+from tempfile import TemporaryFile
 
 import numpy as np
 import soundfile as sf
-from django.core.files.base import ContentFile
+from django.conf import settings
+from django.core.files.base import File
 
 # Where a new sound is levelled to unless the artist nudges it: the venue
 # player's conditioning target (src/player conditioning.py TARGET_LUFS), and the
@@ -60,7 +63,7 @@ DEEP_SUBTYPES = {"PCM_24", "PCM_32", "FLOAT", "DOUBLE"}
 
 @dataclass(frozen=True)
 class BakedSound:
-    content: ContentFile
+    content: File
     duration: float
     trim_start: float
     trim_end: float
@@ -83,6 +86,24 @@ def crop_seconds(total, trim_start=0.0, trim_end=None):
     return start, max(end, start + shortest)
 
 
+def checked_crop(frames, rate, channels, trim_start, trim_end):
+    """Resolve the engine crop to frames before decoding, in both form and bake.
+
+    Limit the *kept* region so a longer source can still be trimmed. At the
+    receiver's 48 kHz, stereo float32 needs 384,000 bytes per second. Also
+    bound the source rate and channel count for the decoder and resampler.
+    """
+    if channels not in (1, 2) or not 8_000 <= rate <= 96_000:
+        raise ValueError("Choose mono or stereo audio sampled at 8–96 kHz.")
+    if frames <= 0:
+        raise ValueError("Sound cannot be empty.")
+    start_s, end_s = crop_seconds(frames / rate, trim_start, trim_end)
+    start, end = round(start_s * rate), min(frames, round(end_s * rate))
+    if end - start > settings.SOUND_MAX_SECONDS * rate:
+        raise ValueError(f"Trim the sound to {settings.SOUND_MAX_SECONDS} seconds or less.")
+    return start, end
+
+
 def level_gain_db(loudness, target, peak):
     """The gain that moves `loudness` to `target`, within both caps.
 
@@ -99,12 +120,11 @@ def level_gain_db(loudness, target, peak):
 
 
 def _read(sound, frame, count):
-    """`count` frames from `frame` on, as float32, padded with silence past EOF."""
+    """Read a complete block from the selected region, rejecting corrupt audio."""
     sound.seek(frame)
     block = sound.read(count, dtype="float32", always_2d=True)
-    if block.shape[0] < count:
-        padding = np.zeros((count - block.shape[0], sound.channels), dtype=np.float32)
-        block = np.concatenate([block, padding])
+    if block.shape[0] != count or not np.isfinite(block).all():
+        raise ValueError("Invalid audio samples.")
     return block
 
 
@@ -137,16 +157,17 @@ def bake_sound(
 ):
     """Trim, fold and level an uploaded sound, and encode it as FLAC.
 
-    Raises ValueError when the upload cannot be read as audio; the form has
-    already made sure it can (core.validators.validate_sound).
+    The form checks upload size and format. Recheck the crop against the actual
+    decoder here. The caller must close baked.content after storage has read it.
     """
     upload.seek(0)
-    name = f"{PurePath(getattr(upload, 'name', '') or 'sound').stem}.flac"
-    with sf.SoundFile(upload) as sound:
+    name = getattr(upload, "name", None)
+    stem = PurePath(name).stem if isinstance(name, str) else "sound"
+    with ExitStack() as cleanup, sf.SoundFile(upload) as sound:
         rate = sound.samplerate
-        start_s, end_s = crop_seconds(sound.frames / rate, trim_start, trim_end)
-        start, end = round(start_s * rate), min(sound.frames, round(end_s * rate))
-        fold = min(round(max(0.0, float(loop_crossfade or 0.0)) * rate), (end - start) // 2)
+        start, end = checked_crop(sound.frames, rate, sound.channels, trim_start, trim_end)
+        fade = min((end - start) / rate, max(0.0, float(loop_crossfade or 0.0)))
+        fold = min(round(fade * rate), (end - start) // 2)
 
         peak = 0.0
         for block in _blocks(sound, start, end, fold):
@@ -154,14 +175,14 @@ def bake_sound(
                 peak = max(peak, float(np.max(np.abs(block))))
         gain_db = level_gain_db(loudness, target, peak)
 
+        buffer = cleanup.enter_context(TemporaryFile())
         untouched = start == 0 and end == sound.frames and fold == 0 and abs(gain_db) < UNITY_DB
         if untouched and sound.format == "FLAC":
             upload.seek(0)
-            content = ContentFile(upload.read(), name=name)
+            copyfileobj(upload, buffer, length=64 * 1024)
         else:
             subtype = "PCM_24" if sound.subtype in DEEP_SUBTYPES else "PCM_16"
             scale = np.float32(10 ** (gain_db / 20))
-            buffer = BytesIO()
             with sf.SoundFile(
                 buffer,
                 mode="w",
@@ -172,13 +193,15 @@ def bake_sound(
             ) as out:
                 for block in _blocks(sound, start, end, fold):
                     out.write(block * scale)
-            content = ContentFile(buffer.getvalue(), name=name)
+        buffer.seek(0)
+        content = File(buffer, name=f"{stem}.flac")
+        cleanup.pop_all()  # The caller now owns the temporary file.
 
     return BakedSound(
         content=content,
         duration=(end - start - fold) / rate,
-        trim_start=start_s,
-        trim_end=end_s,
+        trim_start=start / rate,
+        trim_end=end / rate,
         loop_crossfade=fold / rate,
         loudness_lufs=None if loudness is None else float(loudness) + gain_db,
         loudness_gain_db=gain_db,

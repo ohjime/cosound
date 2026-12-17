@@ -5,6 +5,8 @@ def _visible_to_creator(sound, creator_id):
     the artist who uploaded it. Checked in Python rather than with a query so
     the prefetch the saved list makes still covers it.
     """
+    if sound.private_player_id is not None:
+        return False
     if sound.published:
         return True
     return sound.artist is not None and sound.artist.user_id == creator_id

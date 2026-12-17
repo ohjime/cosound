@@ -184,7 +184,10 @@ class DashboardTests(TestCase):
         snapshot = response.json()
         self.assertEqual(set(snapshot), {"player", "playback_sync", "sleeping", "mix", "version", "server_time", "room"})
         self.assertEqual(snapshot["version"], 100)
-        self.assertEqual(snapshot["player"], {"id": self.player.pk, "name": "Hall"})
+        self.assertEqual(snapshot["player"], {
+            "id": self.player.pk, "name": "Hall", "control_mode": "algorithm",
+            "control_hold_until": None, "can_resume": False, "mix_transition_seconds": 8.0,
+        })
         self.assertEqual(snapshot["playback_sync"], {
             k: self.player.playback_sync[k] for k in ("revision", "fade_seconds", "effective_at")
         })

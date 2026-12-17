@@ -42,7 +42,7 @@ from core.models import (
     Player,
     Prediction,
 )
-from core.predict import AWAKEN_INTENT, PREDICTION_RETRY, REFRESH_INTENT
+from core.predict import AWAKEN_INTENT, PREDICTION_RETRY, REFRESH_INTENT, _operator_gate
 from core.prediction.domain import (
     ListenerEvidence,
     Mix,
@@ -476,6 +476,9 @@ def run_stable_prediction(
                 .select_related("program")
                 .get(pk=player_id)
             )
+            gated = _operator_gate(player, awakening=awakening)
+            if gated is not None:
+                return gated
             program = player.program
             config = _stable_config(program)
             configuration = _configuration_snapshot(program, config)
@@ -602,6 +605,12 @@ def run_stable_prediction(
                 .get(pk=player_id)
             )
 
+            # An operator may have taken control without editing the mix
+            # while we scored outside the lock.
+            gated = _operator_gate(player, awakening=awakening)
+            if gated is not None:
+                return gated
+
             # A queued task can outlive the awake state that scheduled it, and
             # anything could have changed the mix while we were scoring.
             if not awakening and player.sleeping:
@@ -675,7 +684,12 @@ def run_stable_prediction(
                 trace=trace,
             )
 
-            if result.changed:
+            # The selector ignores muted layers. After handback, even an
+            # unchanged audible set must drop them to be a playable prediction.
+            write_mix = result.changed or any(
+                layer.sound_gain == 0 for layer in player.playing.layers
+            )
+            if write_mix:
                 if current_exposure is not None and current_exposure.ended_at is None:
                     _close_exposure(current_exposure, decision_time)
 
@@ -714,7 +728,7 @@ def run_stable_prediction(
             elif result.selected_mix is None and player.current_exposure_id:
                 _set_current_exposure_quietly(player, None)
 
-            if awakening and result.selected_mix is not None and not result.changed:
+            if awakening and result.selected_mix is not None and not write_mix:
                 # A concurrent awaken may already have installed this mix. Mark
                 # that committed playback as awake without opening another
                 # exposure or announcing the same transition twice.

@@ -165,3 +165,61 @@ opt-in Chromium smoke test, run
 `uv run --offline --no-sync --with playwright python main.py test --noinput dashboard.browser_system`
 from `src/server/src` with Playwright cached and Chromium or Google Chrome installed.
 It uses a loopback-only Django test server and command-driven state refreshes.
+
+## S5 · PLAYING controls
+
+Run `core.0031_player_control` before starting the updated web and prediction
+workers. The player snapshot adds `control_mode` (`algorithm` or `operator`),
+`control_hold_until` (ISO timestamp or null), `can_resume` and
+`mix_transition_seconds` under `player`. The transition is the duration for
+the **next** mix change. The current timeline can have a different fade.
+
+Reverse each route as `dashboard:<name>` with `player_id`. POST JSON with
+`X-CSRFToken` and an `expected` object copied from the snapshot at the start
+of the edit. Use `playback_sync.revision` as `revision` and copy both player
+control fields verbatim, including nulls. The server checks all three under
+the player lock. A control change alone can leave the playback revision intact.
+
+| Route name | Extra JSON fields |
+| --- | --- |
+| `take-control` | Optional positive integer `hold_seconds`. Omit or send null to hold indefinitely. |
+| `return-to-algorithm` | None |
+| `gain` | `sound_id`, numeric `gain` from 0 to 1 |
+| `add`, `remove` | `sound_id` |
+| `stop`, `resume` | None |
+| `save-mix` | Optional `title` up to 255 characters |
+| `load-mix` | `mix_id` of the user's SoundMix |
+
+A successful response includes the new `expected` and a `saved_mix` of
+`{id, title}` or null. Use `store.refresh()` to reconcile. HTTP 409 includes
+a fresh snapshot under `state`. Discard the pending edits and let the operator
+review before trying again. HTTP 400 includes an `error` and leaves the player
+unchanged. The JS coalesces gain inputs over 250 ms and flushes on release.
+
+Editing or saving under algorithm control starts an indefinite operator hold.
+A timed hold hands back on the next prediction, including NFC activation.
+The scheduler skips sleeping players, so a stopped room can wait until a tap.
+Returning control clears the stopped mix. Stop remembers exact layer gains,
+then schedules silence through Player.save. Resume rechecks eligibility and
+restores the layers on the shared epoch, even for a legacy prediction above
+the add limit. Adding or loading a replacement clears the stopped mix.
+Playback stays Scheduled until confirmed by receivers.
+
+S8 should extend `core.eligibility.eligible_sounds(player)`, currently the
+player program's published sounds, alongside the receiver manifest. PLAYING
+uses the queryset for the picker and rechecks eligibility at write time.
+Only the creator's saved mixes of 1 to `MAX_ALGORITHM_LAYERS` distinct
+eligible sounds can load. Saving uses the library's Cosound normalization
+(gains round up in 0.05 steps) and never replaces another saved mix. The
+venue uses only layer IDs and gains from a saved mix.
+
+From `src/server/src` run
+`../.venv/bin/python main.py test --noinput dashboard.test_playing core.test_operator_prediction`.
+From `src/server/vite` run `node --test assets/js/dashboard/playing.test.js`.
+
+For a local Playwright conflict check, open the same player as its manager in
+two independent Chromium contexts. On a loopback DEBUG server, start with
+50% gain. Pause the second context's gain POST at 49% using a route handler.
+Set 51% in the first context and wait for HTTP 200, then continue the paused
+request. Expect one HTTP 409, no retry, a visible conflict and 51% in both
+contexts. Check the database revision changed and the epoch stayed fixed.

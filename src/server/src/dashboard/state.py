@@ -93,6 +93,13 @@ def _receiver_status(player):
     return list(installations.values())
 
 
+def _playing_controls(player):
+    return {
+        "can_resume": bool(player.stopped_mix and not player.playing),
+        "mix_transition_seconds": player.mix_transition_seconds,
+    }
+
+
 def build_player_state(player, *, version=None):
     """Call with an authorized Player. Pass the version read before loading it."""
     if version is None:
@@ -102,6 +109,7 @@ def build_player_state(player, *, version=None):
     for field in ("control_mode", "control_hold_until"):
         if hasattr(player, field):
             control[field] = getattr(player, field)
+    control.update(_playing_controls(player))
     return {
         "version": version,
         "player": {"id": player.pk, "name": player.name, **control},

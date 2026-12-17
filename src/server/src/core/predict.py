@@ -10,6 +10,7 @@ from django.tasks import task
 from django.utils import timezone
 from django.utils.module_loading import import_string
 
+from core.eligibility import eligible_sounds
 from core.models import Listener, ListenerPresence, PlaybackExposure, Player, Prediction, Sound
 from vote.models import Vote
 
@@ -19,8 +20,26 @@ AWAKEN_INTENT = "awaken"
 PREDICTION_RETRY = -1
 
 
+def _operator_gate(player: Player, *, awakening: bool) -> int | None:
+    """Check control under the player row lock, before any lifecycle writes.
+
+    An NFC tap may acknowledge a held mix, but cannot repair it or undo Stop.
+    Return None to let the configured policy run, including on expiry.
+    """
+    if player.control_mode != "operator":
+        return None
+    if player.control_hold_until is None or player.control_hold_until > timezone.now():
+        return int(awakening and not player.sleeping and bool(player.playing))
+
+    player.control_mode = "algorithm"
+    player.control_hold_until = None
+    player.stopped_mix = []
+    player.save(update_fields=["control_mode", "control_hold_until", "stopped_mix"])
+    return None
+
+
 def _end_current_exposure(player: Player, when) -> None:
-    """Close stable-mixer attribution before the legacy policy takes over."""
+    """Close stable-mixer attribution before a legacy or operator mix takes over."""
     if player.current_exposure_id is None:
         return
     exposure = (
@@ -53,6 +72,9 @@ def _predict_for_player(player_id: int, *, intent: str = REFRESH_INTENT) -> int:
             .select_related("program")
             .get(pk=player_id)
         )
+        gated = _operator_gate(player, awakening=intent == AWAKEN_INTENT)
+        if gated is not None:
+            return gated
 
         if intent == AWAKEN_INTENT:
             sound_ids = list(
@@ -269,19 +291,19 @@ class Algorithm:
             except Player.DoesNotExist:
                 return None
 
-            layers = list(player.playing.layers)
-            playable_ids = [
-                layer.sound_id for layer in layers if layer.sound_gain > 0
-            ]
+            layers = player.playing.layers
+            sound_ids = [layer.sound_id for layer in layers]
+            # An operator can mute individual layers. Keep the algorithm's
+            # stricter validation for its own predictions.
+            operator = player.control_mode == "operator"
+            sounds = eligible_sounds(player) if operator else player.program.collection.published()
+            audible = sum(layer.sound_gain > 0 for layer in layers)
             prediction_is_playable = bool(
                 not player.sleeping
-                and playable_ids
-                and len(playable_ids) == len(layers)
-                and len(playable_ids) == len(set(playable_ids))
-                and player.program.collection.published()
-                .filter(pk__in=playable_ids)
-                .count()
-                == len(playable_ids)
+                and audible
+                and (operator or audible == len(layers))
+                and len(sound_ids) == len(set(sound_ids))
+                and sounds.filter(pk__in=sound_ids).count() == len(sound_ids)
             )
             if completed == 1 and prediction_is_playable:
                 return player.playing

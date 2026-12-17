@@ -1,10 +1,61 @@
-<section aria-labelledby="mix-title" class="flex flex-col items-center gap-2">
+<section aria-labelledby="mix-title" data-playing data-max-layers="{{ max_layers }}" class="flex flex-col items-center gap-3">
     <h2 id="mix-title" class="text-xl font-semibold">Scheduled</h2>
-    <p class="text-center text-sm text-base-content/75">Receiver playback is unconfirmed.</p>
+    <p class="text-center text-sm text-base-content/80">
+        Changes stay Scheduled until receivers confirm playback.
+        Gain changes fade over the player’s <span data-transition>{{ player.mix_transition_seconds|floatformat:"-2" }}</span> s transition.
+    </p>
+    <fieldset data-toolbar disabled class="flex w-full max-w-4xl flex-col items-center gap-3 rounded-box bg-base-200 px-3 py-4">
+        {% csrf_token %}
+        <div class="flex flex-wrap items-center justify-center gap-2">
+            <strong data-control-mode>{{ player.get_control_mode_display }} control</strong>
+            <select data-hold aria-label="Control duration" class="select select-sm w-auto">
+                <option value="">Until returned</option>
+                <option value="900">15 minutes</option>
+                <option value="3600">1 hour</option>
+                <option value="14400">4 hours</option>
+            </select>
+            <button type="button" class="btn btn-sm btn-primary" data-action="take" data-url="{% url 'dashboard:take-control' player.pk %}">Take control</button>
+            <button type="button" class="btn btn-sm" data-action="return" data-url="{% url 'dashboard:return-to-algorithm' player.pk %}">Return to algorithm</button>
+            <div class="join">
+                <button type="button" class="btn btn-sm join-item" data-action="stop" data-url="{% url 'dashboard:stop' player.pk %}">Stop</button>
+                <button type="button" class="btn btn-sm join-item" data-action="resume" data-url="{% url 'dashboard:resume' player.pk %}">Resume</button>
+            </div>
+        </div>
+        <p data-auto-hint class="text-center text-sm">Editing, stopping, saving or loading a mix takes control until you return it to the algorithm.</p>
+        <div class="grid w-full max-w-72 grid-cols-1 gap-2 lg:max-w-none lg:grid-cols-3">
+            <div class="join min-w-0">
+                <select data-sound aria-label="Available sounds" class="select select-sm join-item min-w-0 flex-1">
+                    <option value="">Choose a sound</option>
+                    {% for sound in sounds %}
+                        <option value="{{ sound.pk }}">{{ sound.title }}{% if sound.artist_name %} · {{ sound.artist_name }}{% endif %}</option>
+                    {% endfor %}
+                </select>
+                <button type="button" class="btn btn-sm join-item w-24" data-action="add" data-url="{% url 'dashboard:add' player.pk %}">Add sound</button>
+            </div>
+            <div class="join min-w-0">
+                <select data-saved aria-label="Your saved mixes" class="select select-sm join-item min-w-0 flex-1">
+                    <option value="">Your mixes</option>
+                    {% for mix in mixes %}
+                        <option value="{{ mix.id }}">{{ mix.title|default:"Untitled" }} · #{{ mix.id }}</option>
+                    {% endfor %}
+                </select>
+                <button type="button" class="btn btn-sm join-item w-24" data-action="load" data-url="{% url 'dashboard:load-mix' player.pk %}">Load mix</button>
+            </div>
+            <div class="join min-w-0">
+                <input data-mix-name type="text" maxlength="255" aria-label="Mix name" placeholder="Mix name" class="input input-sm join-item min-w-0 flex-1" />
+                <button type="button" class="btn btn-sm join-item w-24" data-action="save" data-url="{% url 'dashboard:save-mix' player.pk %}">Save mix</button>
+            </div>
+        </div>
+        <p class="text-center text-xs text-base-content/75">
+            Stop fades to silence. Resume rejoins the loops at their current position.
+            Saved mixes round gains up to the next 5%.
+        </p>
+    </fieldset>
+    <p data-command-status role="status" class="min-h-5 text-center text-sm font-medium"></p>
     <p data-empty-mix role="status" class="my-6 rounded-box bg-base-200 px-8 py-5 text-center" {% if not snapshot.sleeping and snapshot.mix %}hidden{% endif %}>
         {% if snapshot.sleeping %}Sleeping · No mix scheduled{% else %}No layers scheduled{% endif %}
     </p>
-    <ul data-mix aria-label="Scheduled layers" class="flex w-full flex-wrap justify-center gap-x-8 gap-y-10 py-5 empty:hidden">
+    <ul data-mix data-gain-url="{% url 'dashboard:gain' player.pk %}" aria-label="Scheduled layers" class="flex w-full flex-wrap justify-center gap-x-8 gap-y-10 py-5 empty:hidden">
         {% for layer in snapshot.mix %}
             {% include "dashboard/card.html" %}
         {% endfor %}

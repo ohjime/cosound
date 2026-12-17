@@ -547,6 +547,12 @@ class Player(DjangoDB.Model):
     )
     playing: Prediction = SchemaField(default=Prediction)
     playback_sync = DjangoDB.JSONField(default=dict, editable=False)
+    control_mode = DjangoDB.CharField(
+        max_length=9, choices=[("algorithm", "Algorithm"), ("operator", "Operator")],
+        default="algorithm", db_default="algorithm", editable=False,
+    )
+    control_hold_until = DjangoDB.DateTimeField(null=True, blank=True, editable=False)
+    stopped_mix = DjangoDB.JSONField(default=list, db_default=[], editable=False)
     output_delays_ms = DjangoDB.JSONField(default=dict, editable=False)
     mix_transition_seconds = DjangoDB.FloatField(
         default=DEFAULT_MIX_TRANSITION_SECONDS,

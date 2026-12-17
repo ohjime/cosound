@@ -1,10 +1,127 @@
+// Serialize the room's writes. Freeze the precondition on first input, before
+// debouncing. Only a successful response to our own command can advance it
+// for edits queued during that request. Live snapshots may belong to someone else.
+export function playingCommands({ post, refresh, changed, report, saved, conflict }) {
+    const gains = new Map();
+    let active, timer, expected, disposed = false;
+    let dragging = false, rejected = false;
+
+    function remember({ player, playback_sync }) {
+        expected ??= {
+            revision: playback_sync.revision,
+            control_mode: player.control_mode,
+            control_hold_until: player.control_hold_until,
+        };
+    }
+
+    async function send(command) {
+        active = command;
+        changed();
+        report('Sending…');
+        let latest;
+        try {
+            const response = await post(command.url, { ...command.data, expected });
+            const body = await response.json();
+            if (disposed) return;
+            if (response.status === 409) {
+                latest = body.state;
+                report('The mix or control changed. Check the latest settings and try again.', true);
+            } else if (!response.ok) {
+                report(body.error || 'Change rejected. Refresh the page and try again.', true);
+            } else {
+                expected = body.expected;
+                if (body.saved_mix) saved(body.saved_mix);
+                report(command.message);
+                return;
+            }
+            rejected = true;
+        } catch {
+            rejected = true;
+            if (!disposed) report('Could not confirm the change. Check the latest settings.', true);
+        } finally {
+            if (rejected) {
+                clearTimeout(timer);
+                gains.clear();
+                if (latest) conflict(latest);
+            }
+            // Reconcile invalidations that arrived during this write.
+            await refresh();
+            active = null;
+            if (!dragging && !gains.size) {
+                expected = null;
+                rejected = false;
+            }
+            if (!disposed) {
+                if (gains.size && !timer) flush();
+                else changed();
+            }
+        }
+    }
+
+    function flush() {
+        clearTimeout(timer);
+        timer = null;
+        if (active || !gains.size || disposed) return;
+        const [id, command] = gains.entries().next().value;
+        gains.delete(id);
+        return send(command);
+    }
+
+    return {
+        get busy() { return Boolean(active || gains.size || dragging); },
+        get editingMix() { return active && !active.isGain; },
+        draft(id) {
+            if (rejected) return;
+            return gains.get(id)?.data.gain ?? (active?.isGain && active.data.sound_id === id
+                ? active.data.gain : undefined);
+        },
+        beginDrag(state) {
+            dragging = true;
+            remember(state);
+        },
+        endDrag() {
+            if (!dragging) return;
+            dragging = false;
+            if (!active && !gains.size) {
+                expected = null;
+                rejected = false;
+                changed();
+            }
+            flush();
+        },
+        gain(state, url, sound_id, gain) {
+            if (disposed || this.editingMix) return;
+            // Don't resubmit the remainder of a rejected drag with the other
+            // operator's freshly delivered revision.
+            if (rejected) return changed();
+            remember(state);
+            gains.set(sound_id, { url, data: { sound_id, gain }, isGain: true, message: 'Scheduled gain change.' });
+            clearTimeout(timer);
+            timer = setTimeout(flush, 250);
+            changed();
+        },
+        flush,
+        run(state, url, data, message) {
+            if (this.busy || disposed) return;
+            remember(state);
+            return send({ url, data, message });
+        },
+        dispose() {
+            disposed = true;
+            clearTimeout(timer);
+            gains.clear();
+        },
+    };
+}
+
 function updateCard(card, layer) {
     card.dataset.soundId = layer.sound_id;
     for (const key of ['title', 'artist']) {
         const field = card.querySelector(`[data-${key}]`);
         field.title = field.textContent = layer[key] || 'Unknown artist';
     }
-    card.querySelector('[data-gain]').textContent = `Gain ${Math.round(100 * layer.gain)}%`;
+    card.querySelector('[data-gain-slider]').setAttribute('aria-label', `Gain for ${layer.title}`);
+    card.querySelector('[data-action="remove"]').setAttribute('aria-label', `Remove ${layer.title} from mix`);
     const image = card.querySelector('[data-artwork]');
     // A fresh signature every poll shouldn't reload identical artwork.
     const source = image.getAttribute('src');
@@ -22,16 +139,95 @@ const enter = 'motion-safe:motion-preset-expand';
 const exit = 'motion-safe:motion-opacity-out-0';
 
 export function mountPlaying(panel, store) {
-    const list = panel.querySelector('[data-mix]');
-    const template = panel.querySelector('[data-layer-template]');
-    const empty = panel.querySelector('[data-empty-mix]');
+    const root = panel.querySelector('[data-playing]');
+    const list = root.querySelector('[data-mix]');
+    const template = root.querySelector('[data-layer-template]');
+    const empty = root.querySelector('[data-empty-mix]');
+    const toolbar = root.querySelector('[data-toolbar]');
+    const status = root.querySelector('[data-command-status]');
+    const hold = toolbar.querySelector('[data-hold]');
+    const sound = toolbar.querySelector('[data-sound]');
+    const saved = toolbar.querySelector('[data-saved]');
+    const title = toolbar.querySelector('[data-mix-name]');
+    const action = name => toolbar.querySelector(`[data-action="${name}"]`);
     const leaving = new Map();
-    let rendered;
-    const unsubscribe = store.subscribe(({ mix, sleeping }) => {
-        if (rendered === mix) return;
-        rendered = mix;
+    let snapshot, stale;
+
+    const commands = playingCommands({
+        post: (url, data) => fetch(url, {
+            method: 'POST', mode: 'same-origin', redirect: 'error',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': toolbar.querySelector('[name="csrfmiddlewaretoken"]').value,
+            },
+            body: JSON.stringify(data),
+            signal: AbortSignal.timeout(12000),
+        }),
+        refresh: () => store.refresh(),
+        changed: controls,
+        report(message, error) {
+            status.textContent = message;
+            status.classList.toggle('text-error', Boolean(error));
+        },
+        conflict(state) {
+            render(state);
+        },
+        saved(mix) {
+            let option = Array.from(saved.options).find(item => item.value === String(mix.id));
+            if (!option) {
+                option = new Option('', mix.id);
+                saved.add(option, 1);
+            }
+            option.textContent = `${mix.title || 'Untitled'} · #${mix.id}`;
+            saved.value = mix.id;
+            title.value = '';
+        },
+    });
+
+    function controls() {
+        const { player, mix } = snapshot;
+        toolbar.disabled = stale || commands.busy;
+        action('return').disabled = player.control_mode === 'algorithm';
+        action('stop').disabled = action('save').disabled = !mix.length;
+        action('resume').disabled = !player.can_resume;
+        action('load').disabled = !saved.value;
+        action('add').disabled = !sound.value || mix.length >= Number(root.dataset.maxLayers);
+
+        for (const card of list.children) {
+            const id = Number(card.dataset.soundId);
+            const layer = mix.find(item => item.sound_id === id);
+            if (!layer) continue;
+            const slider = card.querySelector('[data-gain-slider]');
+            const value = commands.draft(id) ?? layer.gain;
+            const percent = Math.round(100 * value) + '%';
+            slider.value = value;
+            slider.setAttribute('aria-valuetext', percent);
+            slider.disabled = stale || commands.editingMix;
+            card.querySelector('[data-gain]').textContent = `Gain ${percent}`;
+            card.querySelector('[data-action="remove"]').disabled = toolbar.disabled;
+        }
+    }
+
+    function render(state) {
+        const { mix, sleeping, player } = state;
+        const previous = snapshot;
+        snapshot = state;
+        const automatic = player.control_mode === 'algorithm';
+        const until = player.control_hold_until;
+        const duration = until ? ` until ${new Date(until).toLocaleString()}` : '';
+        toolbar.querySelector('[data-control-mode]').textContent = automatic
+            ? 'Algorithm control' : `Operator control${duration}`;
+        toolbar.querySelector('[data-auto-hint]').hidden = !automatic;
+        action('take').textContent = automatic ? 'Take control' : 'Set hold';
+        root.querySelector('[data-transition]').textContent = player.mix_transition_seconds;
+        if (mix === previous?.mix) return controls();
+        for (const option of sound.options) {
+            option.disabled = mix.some(layer => layer.sound_id === Number(option.value));
+            if (option.disabled && option.selected) sound.value = '';
+        }
         empty.hidden = !sleeping && mix.length > 0;
-        empty.textContent = sleeping ? 'Sleeping · No mix scheduled' : 'No layers scheduled';
+        empty.textContent = player.can_resume ? 'Stopped · Resume to restore the mix'
+            : sleeping ? 'Sleeping · No mix scheduled' : 'No layers scheduled';
 
         const cards = new Map(Array.from(list.children, card => [Number(card.dataset.soundId), card]));
         const focus = document.activeElement;
@@ -67,9 +263,52 @@ export function mountPlaying(panel, store) {
                 card.remove();
             }, 200));
         }
+        controls();
+    }
+
+    const unsubscribe = store.subscribe((state, status) => {
+        stale = status.stale;
+        render(state);
     });
+    const events = new AbortController();
+    const options = { signal: events.signal };
+    toolbar.addEventListener('change', controls, options);
+    list.addEventListener('pointerdown', ({ target }) => {
+        if (target.matches('[data-gain-slider]:enabled')) commands.beginDrag(snapshot);
+    }, options);
+    document.addEventListener('pointerup', commands.endDrag, options);
+    document.addEventListener('pointercancel', commands.endDrag, options);
+    list.addEventListener('input', ({ target }) => {
+        if (!target.matches('[data-gain-slider]')) return;
+        const id = Number(target.closest('[data-sound-id]').dataset.soundId);
+        commands.gain(snapshot, list.dataset.gainUrl, id, target.valueAsNumber);
+    }, options);
+    list.addEventListener('change', commands.flush, options);
+    root.addEventListener('click', event => {
+        const button = event.target.closest('[data-action]');
+        if (!button || button.disabled || stale) return;
+        const { action, url } = button.dataset;
+        const data = {};
+        let message = 'Scheduled mix change.';
+        if (action === 'take') {
+            data.hold_seconds = Number(hold.value) || null;
+            message = 'Operator control set.';
+        }
+        if (action === 'return') message = 'Control returned to the algorithm.';
+        if (action === 'add') data.sound_id = Number(sound.value);
+        if (action === 'remove') data.sound_id = Number(button.closest('[data-sound-id]').dataset.soundId);
+        if (action === 'load') data.mix_id = Number(saved.value);
+        if (action === 'save') {
+            data.title = title.value;
+            message = 'Mix saved to your library.';
+        }
+        commands.run(snapshot, url, data, message);
+    }, options);
+
     return () => {
+        events.abort();
         unsubscribe();
+        commands.dispose();
         leaving.forEach(timer => clearTimeout(timer));
     };
 }

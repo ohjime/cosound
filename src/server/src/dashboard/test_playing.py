@@ -1,0 +1,294 @@
+from datetime import timedelta
+from unittest.mock import patch
+
+from django.test import Client, TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from core.eligibility import eligible_sounds
+from core.models import (
+    MAX_ALGORITHM_LAYERS, AlgorithmDecision, Cosound, Manager, PlaybackExposure,
+    Player, Prediction, Sound, User,
+)
+from library.models import SoundMix
+
+
+ACTIONS = (
+    "take-control", "return-to-algorithm", "gain", "add", "remove",
+    "stop", "resume", "save-mix", "load-mix",
+)
+
+
+@override_settings(OPERATOR_DASHBOARD_ENABLED=True, STORAGES={
+    "default": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+}, MEDIA_URL="/media/")
+class PlayingTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = User.objects.create_user(username="operator", email="manager@example.org")
+        cls.other = User.objects.create_user(
+            username="other", email="other@example.org", is_staff=True, is_superuser=True,
+        )
+        cls.sounds = [
+            Sound.objects.create(title=f"Loop {i}", embeddings=[0] * 5, published=True)
+            for i in range(MAX_ALGORITHM_LAYERS + 1)
+        ]
+        cls.outside = Sound.objects.create(title="Outside", embeddings=[0] * 5, published=True)
+        cls.draft = Sound.objects.create(title="Unpublished", embeddings=[0] * 5)
+        cls.first, cls.second = cls.sounds[:2]
+        prediction = Prediction.new()
+        prediction.add_layer(cls.first.pk, .63)
+        cls.player = Player.objects.create(
+            name="Hall", manager=Manager.objects.create(name="Venue", user=cls.user),
+            playing=prediction, mix_transition_seconds=2,
+        )
+        cls.player.program.collection.add(*cls.sounds, cls.draft)
+        cls.urls = {
+            name: reverse(f"dashboard:{name}", kwargs={"player_id": cls.player.pk})
+            for name in (*ACTIONS, "playing", "state")
+        }
+
+    def setUp(self):
+        self.client.force_login(self.user)
+        self.enterContext(patch("dashboard.views.dashboard_version", return_value=1))
+        self.enterContext(patch("dashboard.state.dashboard_version", return_value=2))
+        self.expected = self.precondition(self.state())
+
+    def state(self):
+        return self.client.get(self.urls["state"]).json()
+
+    def precondition(self, state):
+        return {
+            "revision": state["playback_sync"]["revision"],
+            "control_mode": state["player"]["control_mode"],
+            "control_hold_until": state["player"]["control_hold_until"],
+        }
+
+    def post(self, action, status=200, **data):
+        response = self.client.post(
+            self.urls[action], {"expected": self.expected, **data}, content_type="application/json",
+        )
+        self.assertEqual(response.status_code, status, response.content[:300])
+        self.player.refresh_from_db()
+        if status == 200:
+            self.expected = response.json()["expected"]
+            self.assertEqual(self.expected["revision"], self.player.playback_sync["revision"])
+            self.assertEqual(self.player.control_mode, "algorithm" if action == "return-to-algorithm" else "operator")
+        return response.json()
+
+    def mix(self, title, sounds, creator=None):
+        return SoundMix.objects.create(
+            creator=creator or self.user, title=title,
+            cosound=Cosound.get_or_create_from_layers([(s.pk, .75) for s in sounds]),
+        )
+
+    def test_all_commands_reject_get_anonymous_non_manager_disabled_and_missing_csrf(self):
+        csrf = Client(enforce_csrf_checks=True)
+        csrf.force_login(self.user)
+        other = Client()
+        other.force_login(self.other)
+        anonymous = Client()
+        for name in ACTIONS:
+            with self.subTest(name=name):
+                url = self.urls[name]
+                self.assertEqual(self.client.get(url).status_code, 405)
+                self.assertEqual(anonymous.post(url).status_code, 404)
+                self.assertEqual(other.post(url).status_code, 404)
+                self.assertEqual(csrf.post(url).status_code, 403)
+                with override_settings(OPERATOR_DASHBOARD_ENABLED=False):
+                    self.assertEqual(self.client.post(url).status_code, 404)
+        csrf.get(self.urls["playing"])
+        result = csrf.post(
+            self.urls["take-control"], {"expected": self.expected},
+            content_type="application/json", HTTP_X_CSRFTOKEN=csrf.cookies["csrftoken"].value,
+        )
+        self.assertEqual(result.status_code, 200)
+
+    def test_all_commands_conflict_on_changed_revision_mode_or_hold_even_before_argument_validation(self):
+        for key, value in (
+            ("revision", "old"), ("control_mode", "operator"),
+            ("control_hold_until", "2030-01-01T00:00:00Z"),
+        ):
+            for name in ACTIONS:
+                with self.subTest(name=name, key=key):
+                    state = self.post(name, 409, expected={**self.expected, key: value})["state"]
+                    self.assertEqual(self.precondition(state), self.expected)
+                    self.assertEqual(state["version"], 2)
+                    self.assertEqual(state["mix"][0]["gain"], .63)
+                    self.assertIn("room", state)
+                    self.assertNotIn("token", state["player"])
+        self.assertFalse(SoundMix.objects.exists())
+
+    def test_control_only_writes_invalidate_older_views_and_preserve_timeline(self):
+        original = self.expected
+        sync = self.player.playback_sync
+        controls = self.state()["player"]
+        self.assertEqual(controls["control_mode"], "algorithm")
+        self.assertIsNone(controls["control_hold_until"])
+        self.assertFalse(controls["can_resume"])
+        self.assertEqual(controls["mix_transition_seconds"], 2)
+        start = timezone.now()
+        self.post("take-control", hold_seconds=900)
+        until = self.player.control_hold_until
+        self.assertGreaterEqual(until, start + timedelta(seconds=900))
+        self.assertLessEqual(until, timezone.now() + timedelta(seconds=900))
+        self.assertEqual(self.player.playback_sync, sync)
+        self.assertEqual(self.expected, self.precondition(self.state()))
+        stale = self.post("stop", 409, expected=original)
+        self.assertEqual(self.precondition(stale["state"]), self.expected)
+        self.post("gain", sound_id=self.first.pk, gain=.4)
+        self.assertEqual(self.player.control_hold_until, until)
+        self.post("take-control")
+        self.assertIsNone(self.player.control_hold_until)
+        held = self.player.playback_sync
+        self.post("return-to-algorithm")
+        self.assertEqual(self.player.playback_sync, held)
+        self.assertIsNone(self.player.control_hold_until)
+
+    def test_gain_uses_existing_envelope_closes_exposure_and_publishes(self):
+        decision = AlgorithmDecision.objects.create(player=self.player, policy_version="v1", outcome="selected")
+        exposure = PlaybackExposure.objects.create(
+            player=self.player, opening_decision=decision, mix_key="old", layers=[],
+        )
+        self.player.current_exposure = exposure
+        self.player.save(update_fields=["current_exposure"])
+        before = self.player.playback_sync
+        original = self.expected
+        with patch("core.player_signals.publish_current_mix") as publish:
+            with self.captureOnCommitCallbacks(execute=True):
+                self.post("gain", sound_id=self.first.pk, gain=0)
+                publish.assert_not_called()
+            publish.assert_called_once()
+        exposure.refresh_from_db()
+        self.assertIsNotNone(exposure.ended_at)
+        self.assertIsNone(self.player.current_exposure)
+        sync = self.player.playback_sync
+        self.assertNotEqual(sync["revision"], before["revision"])
+        self.assertEqual(sync["epoch"], before["epoch"])
+        self.assertEqual(sync["fade_seconds"], 2)
+        self.assertEqual(self.player.playing.layers[0].sound_gain, 0)
+        self.assertFalse(self.player.sleeping)
+        stale = self.post("gain", 409, sound_id=self.first.pk, gain=.1, expected=original)
+        self.assertEqual(stale["state"]["mix"][0]["gain"], 0)
+        with patch("core.player_signals.publish_current_mix") as publish:
+            with self.captureOnCommitCallbacks(execute=True):
+                self.post("gain", sound_id=self.first.pk, gain=1)
+            publish.assert_called_once_with(self.player.pk, "default", False)
+        self.assertEqual(self.player.playing.layers[0].sound_gain, 1)
+
+    def test_malformed_commands_do_not_take_control(self):
+        for body in ("[1]", "null", "{", "{}"):
+            response = self.client.post(self.urls["stop"], body, content_type="application/json")
+            self.assertEqual(response.status_code, 400)
+        for gain in (-.01, 1.01, None, "1", True, float("nan"), float("inf")):
+            self.post("gain", 400, sound_id=self.first.pk, gain=gain)
+        for seconds in (0, -5, True, "4", 10**40):
+            self.post("take-control", 400, hold_seconds=seconds)
+        self.post("gain", 400, sound_id=self.second.pk, gain=.2)
+        self.post("add", 400, sound_id=True)
+        self.post("remove", 400, sound_id=self.second.pk)
+        self.post("resume", 400)
+        self.assertEqual(self.player.control_mode, "algorithm")
+        self.assertEqual(self.precondition(self.state()), self.expected)
+
+    def test_add_enforces_program_publication_uniqueness_and_limit(self):
+        self.assertCountEqual(eligible_sounds(self.player), self.sounds)
+        for sound in (self.first, self.draft, self.outside):
+            self.post("add", 400, sound_id=sound.pk)
+        self.assertEqual(self.player.control_mode, "algorithm")
+        for sound in self.sounds[1:-1]:
+            self.post("add", sound_id=sound.pk)
+        self.post("add", 400, sound_id=self.sounds[-1].pk)
+        self.assertEqual(len(self.player.playing.layers), MAX_ALGORITHM_LAYERS)
+        self.assertEqual(self.player.playing.layers[-1].sound_gain, 1)
+
+    def test_remove_only_edits_the_mix_and_is_not_stop(self):
+        saved = self.mix("Keep", [self.first])
+        self.post("remove", sound_id=self.first.pk)
+        self.assertTrue(eligible_sounds(self.player).filter(pk=self.first.pk).exists())
+        self.assertTrue(saved.cosound.layers.filter(pk=self.first.pk).exists())
+        self.assertTrue(self.player.sleeping)
+        self.post("resume", 400)
+
+    def test_stop_and_resume_preserve_exact_gains_and_loop_epoch(self):
+        self.post("add", sound_id=self.second.pk)
+        mix = self.player.playing
+        before = self.player.playback_sync
+        self.post("stop")
+        self.assertTrue(self.player.sleeping)
+        self.assertFalse(self.player.playing)
+        self.assertTrue(self.state()["player"]["can_resume"])
+        self.assertEqual(self.player.playback_sync["fade_seconds"], 2)
+        self.assertNotEqual(before["revision"], self.player.playback_sync["revision"])
+        self.post("stop", 400)
+        self.post("resume")
+        self.assertEqual(self.player.playing, mix)
+        self.assertEqual(self.player.playback_sync["epoch"], before["epoch"])
+        self.assertFalse(self.player.stopped_mix)
+        self.assertFalse(self.player.sleeping)
+
+    def test_stopped_mix_cannot_revive_ineligible_layers_or_replace_a_new_mix(self):
+        self.post("stop")
+        self.player.program.collection.remove(self.first)
+        self.post("resume", 400)
+        self.assertTrue(self.player.sleeping)
+        self.post("add", sound_id=self.second.pk)
+        self.assertFalse(self.player.stopped_mix)
+        self.post("resume", 400)
+        self.post("stop")
+        self.post("return-to-algorithm")
+        self.assertFalse(self.player.stopped_mix)
+
+    def test_resume_restores_an_existing_legacy_mix_larger_than_the_add_limit(self):
+        legacy = Prediction.new()
+        for sound in self.sounds:
+            legacy.add_layer(sound.pk, gain=.23)
+        self.player.update(legacy)
+        self.expected = self.precondition(self.state())
+        self.post("stop")
+        self.post("resume")
+        self.assertEqual(self.player.playing, legacy)
+
+    def test_save_round_trip_uses_library_normalization_without_overwriting(self):
+        before = self.player.playback_sync
+        result = self.post("save-mix", title="  Clouds  ")
+        saved = SoundMix.objects.get(creator=self.user, title="Clouds")
+        self.assertEqual(result["saved_mix"], {"id": saved.pk, "title": "Clouds"})
+        self.assertEqual(before, self.player.playback_sync)
+        self.post("save-mix", title="Clouds")
+        self.post("save-mix", 400, title="Overwrite")
+        self.post("gain", sound_id=self.first.pk, gain=.25)
+        self.post("save-mix", 400, title="clouds")
+        self.assertEqual(SoundMix.objects.count(), 1)
+        self.assertEqual(Cosound.objects.count(), 1)
+        self.post("return-to-algorithm")
+        self.post("load-mix", mix_id=saved.pk)
+        self.assertEqual(self.player.playing.layers[0].sound_gain, .65)
+        self.post("stop")
+        self.post("save-mix", 400, title="Silence")
+
+    def test_load_and_picker_are_owner_only_and_all_or_nothing(self):
+        valid = self.mix("Available mix", [self.second])
+        invalid = [
+            self.mix("Other account", [self.first], creator=self.other),
+            self.mix("Draft mix", [self.first, self.draft]),
+            self.mix("Another room", [self.first, self.outside]),
+            self.mix("Too many", self.sounds),
+            self.mix("Duplicate", [self.first, self.first]),
+            self.mix("Empty mix", []),
+        ]
+        response = self.client.get(self.urls["playing"], HTTP_HX_REQUEST="true")
+        self.assertContains(response, valid.title)
+        self.assertContains(response, "data-track-status")
+        self.assertContains(response, "Scheduled until receivers confirm")
+        self.assertContains(response, self.second.title)
+        for title in (self.draft.title, self.outside.title):
+            self.assertNotContains(response, title)
+        for mix in invalid:
+            self.assertNotContains(response, mix.title)
+            self.post("load-mix", 400, mix_id=mix.pk)
+        self.assertEqual(self.player.control_mode, "algorithm")
+        self.assertEqual(self.player.playing.layers[0].sound_id, self.first.pk)
+        self.post("load-mix", mix_id=valid.pk)
+        self.assertEqual(self.player.playing.layers[0].sound_id, self.second.pk)

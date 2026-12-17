@@ -1,0 +1,143 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { setImmediate as settle } from 'node:timers/promises';
+import { playingCommands } from './playing.js';
+
+const initial = {
+    player: { control_mode: 'algorithm', control_hold_until: null },
+    playback_sync: { revision: 'first' },
+};
+const acknowledged = { revision: 'second', control_mode: 'operator', control_hold_until: null };
+
+function fixture(t) {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const requests = [], messages = [], conflicts = [];
+    const refresh = t.mock.fn();
+    const commands = playingCommands({
+        post: (url, body) => new Promise(resolve => {
+            requests.push({
+                url, body,
+                async answer(status = 200, result = { expected: acknowledged }) {
+                    resolve({ status, ok: status === 200, json: async () => result });
+                    await settle();
+                },
+            });
+        }),
+        refresh,
+        report: (...message) => messages.push(message),
+        conflict: snapshot => conflicts.push(snapshot),
+        changed() {},
+    });
+    t.after(() => commands.dispose());
+    return {
+        requests, messages, conflicts, refresh, commands,
+        tick: ms => t.mock.timers.tick(ms),
+        drag: (gain, state = initial) => commands.gain(state, '/gain/', 42, gain),
+    };
+}
+
+test('gain inputs debounce on the trailing edge and release flushes once', async t => {
+    const { commands, requests, tick, drag } = fixture(t);
+    drag(.1);
+    tick(200);
+    drag(.58);
+    tick(249);
+    assert.equal(requests.length, 0);
+    assert.equal(commands.draft(42), .58);
+    tick(1);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(requests[0].body, {
+        expected: { revision: 'first', ...initial.player },
+        sound_id: 42, gain: .58,
+    });
+    commands.flush();
+    await requests[0].answer();
+    assert.equal(commands.busy, false);
+    drag(0);
+    commands.flush();
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].body.gain, 0);
+    await requests[1].answer();
+    tick(500);
+    assert.equal(requests.length, 2);
+});
+
+test('the original precondition survives live updates and only our own success advances it', async t => {
+    const { commands, requests, tick, drag } = fixture(t);
+    const concurrent = {
+        player: { control_mode: 'operator', control_hold_until: '2026-12-12T09:10:00Z' },
+        playback_sync: { revision: 'concurrent' },
+    };
+    drag(.2);
+    drag(.3, concurrent);
+    tick(250);
+    assert.deepEqual(requests[0].body.expected, { revision: 'first', ...initial.player });
+    drag(.4, concurrent);
+    drag(.5, concurrent);
+    commands.flush();
+    assert.equal(requests.length, 1);
+    assert.equal(commands.draft(42), .5);
+    await requests[0].answer();
+    assert.deepEqual(requests[1].body, { expected: acknowledged, sound_id: 42, gain: .5 });
+    await requests[1].answer();
+    assert.equal(commands.draft(42), undefined);
+});
+
+test('409 reconciles the fresh snapshot and discards queued changes without retry', async t => {
+    const { commands, requests, messages, conflicts, refresh, tick, drag } = fixture(t);
+    drag(.3);
+    commands.flush();
+    drag(.4);
+    commands.gain(initial, '/gain/', 7, 1);
+    const state = { mix: [{ sound_id: 42, gain: .1 }] };
+    await requests[0].answer(409, { state });
+    tick(500);
+    assert.deepEqual(conflicts, [state]);
+    assert.match(messages.at(-1)[0], /changed/);
+    assert.equal(messages.at(-1)[1], true);
+    assert.equal(refresh.mock.callCount(), 1);
+    assert.equal(requests.length, 1);
+    assert.equal(commands.busy, false);
+    assert.equal(commands.draft(42), undefined);
+    assert.equal(commands.draft(7), undefined);
+});
+
+test('a discrete command excludes concurrent edits and includes the exact hold', async t => {
+    const { commands, requests, tick, drag } = fixture(t);
+    const player = { control_mode: 'operator', control_hold_until: '2026-12-17T11:00:00.039Z' };
+    commands.run({ ...initial, player }, '/stop/', {}, 'Scheduled');
+    commands.run(initial, '/add/', { sound_id: 3 }, 'Scheduled');
+    drag(.3);
+    tick(300);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(requests[0].body, { expected: { revision: 'first', ...player } });
+    await requests[0].answer(400, { error: 'Nothing scheduled.' });
+    assert.equal(commands.busy, false);
+});
+
+test('tab cleanup cancels an unsent slider write', t => {
+    const { commands, requests, drag, tick } = fixture(t);
+    drag(.76);
+    commands.dispose();
+    tick(500);
+    assert.equal(requests.length, 0);
+});
+
+test('a conflict midway through a pointer drag blocks remaining inputs until release', async t => {
+    const { commands, requests, tick, drag } = fixture(t);
+    commands.beginDrag(initial);
+    drag(.25);
+    tick(250);
+    await requests[0].answer(409, { state: initial });
+    drag(.4);
+    tick(500);
+    commands.endDrag();
+    assert.equal(requests.length, 1);
+    assert.equal(commands.busy, false);
+    commands.beginDrag(initial);
+    drag(.7);
+    commands.endDrag();
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].body.gain, .7);
+    await requests[1].answer();
+});

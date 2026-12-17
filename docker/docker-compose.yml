@@ -33,9 +33,12 @@ services:
     env_file: [env/.env]
     environment:
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+    # Port 8000 is reachable only on the Compose network, where Caddy replaces
+    # any client-sent X-Forwarded-For with the real address. Trusting it gives
+    # Django the client IP that login throttling keys on, not Caddy's own.
     command: sh -c "gunicorn config.asgi:application -k uvicorn_worker.UvicornWorker
                     --bind 0.0.0.0:8000 --workers $${WEB_CONCURRENCY:-1} --chdir src
-                    --access-logfile - --log-level warning"
+                    --forwarded-allow-ips='*' --access-logfile - --log-level warning"
     expose: ["8000"]
     depends_on:
       db: { condition: service_healthy }

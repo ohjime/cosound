@@ -52,4 +52,5 @@ EXPOSE 8000
 # docker-compose overrides `command` for the worker / scheduler / release services.
 CMD ["gunicorn", "config.asgi:application", "-k", "uvicorn_worker.UvicornWorker", \
      "--bind", "0.0.0.0:8000", "--workers", "1", "--chdir", "src", \
+     "--forwarded-allow-ips", "*", \
      "--access-logfile", "-", "--log-level", "warning"]

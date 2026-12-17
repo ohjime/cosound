@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Receiver provisioned | CoSound</title>
+        <style>
+            :root { color-scheme: light dark; font: 1rem/1.55 system-ui, sans-serif; }
+            main { max-width: 42rem; margin: 6vh auto; padding: 0 1rem; }
+            h1 { margin-bottom: 0; font-size: 1.6rem; }
+            h2 { margin-top: 2rem; font-size: 1.2rem; }
+            code { display: block; padding: 1rem; border-radius: .5rem; user-select: all;
+                   overflow-wrap: anywhere; background: color-mix(in srgb, CanvasText 7%, Canvas); }
+            .token { border: 1px solid; font-size: 1.1rem; }
+        </style>
+    </head>
+    <body>
+        <main>
+            <h1>Receiver provisioned</h1>
+            <p>{{ receiver.player.name }} · {{ receiver.name }}</p>
+            <p><strong>Copy this token now.</strong> It cannot be displayed again. If lost, revoke the credential and provision another.</p>
+            <code class="token">{{ token }}</code>
+            <h2>Remote player command</h2>
+            <p>Run this in Bash from the repository root. Paste the token at the hidden prompt to keep it out of shell history and process arguments.</p>
+            <code>(set +x; umask 077; read -rsp 'Receiver token: ' COSOUND_API_KEY &amp;&amp; echo &amp;&amp; [[ -n $COSOUND_API_KEY ]] &amp;&amp; export COSOUND_API_KEY COSOUND_ON_DEMAND_ASSETS=1 &amp;&amp; make player run=remote master_gain=0.70)</code>
+            <p>Adjust master_gain between 0 and 1 for the speaker level. For local development, omit run=remote and use a credential issued by your local server.</p>
+            <p>For a Pi, follow the receiver credentials runbook instead. Clear the clipboard after installation.</p>
+            <p><a href="{{ back }}">Return to receivers</a></p>
+        </main>
+    </body>
+</html>

@@ -1,5 +1,8 @@
 from django.conf import settings
+from django.db import transaction
+from django.views.decorators.debug import sensitive_variables
 from ninja import NinjaAPI
+from ninja.errors import AuthenticationError, HttpError
 from ninja.security import APIKeyHeader
 from ninja.throttling import AuthRateThrottle
 
@@ -7,6 +10,8 @@ from app.sound_links import manifest_sound_url
 from core.models import Player
 from core.player_mix import player_mix
 from core.spatial_room import ReceiverPresence, register_outputs
+from receivers.auth import authenticate_player
+from receivers.models import Receiver
 
 api = NinjaAPI()
 
@@ -14,11 +19,14 @@ api = NinjaAPI()
 class PlayerTokenAuth(APIKeyHeader):
     param_name = "X-API-Key"
 
+    @sensitive_variables("key")
     def authenticate(self, request, key):
-        try:
-            return Player.objects.select_related("program", "manager").get(token=key)
-        except Player.DoesNotExist:
+        credentials = authenticate_player(key)
+        if credentials is None:
             return None
+        # Keep request.auth (and the throttle key) scoped to the player.
+        request.receiver = credentials.receiver
+        return credentials.player
 
 
 class PlayerRateThrottle(AuthRateThrottle):
@@ -69,7 +77,20 @@ def get_cosound(request) -> dict[str, float]:
     auth=PlayerTokenAuth(),
     throttle=[PresenceThrottle(settings.PLAYER_API_RATE)],
 )
+@transaction.atomic
 def report_spatial_presence(request, payload: ReceiverPresence):
+    if request.receiver is not None:
+        # Serialize first reports and commit the binding only with the outputs.
+        receiver = Receiver.objects.select_for_update().filter(
+            pk=request.receiver.pk, player=request.auth, revoked_at=None,
+        ).first()
+        if receiver is None:
+            raise AuthenticationError()
+        if receiver.instance_id is None:
+            receiver.instance_id = payload.instance_id
+            receiver.save(update_fields=["instance_id"])
+        elif receiver.instance_id != payload.instance_id:
+            raise HttpError(403, "Receiver cannot report for this instance.")
     register_outputs(request.auth.pk, payload)
     return {"ok": True}
 

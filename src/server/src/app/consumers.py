@@ -7,6 +7,7 @@ import math
 import time
 from collections import deque
 from contextlib import suppress
+from secrets import compare_digest
 
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
@@ -16,6 +17,8 @@ from redis.exceptions import RedisError
 
 from core.models import Player
 from core.player_events import mix_credential_tag, player_group_name
+from receivers.auth import authenticate_player
+from receivers.models import LegacyTokenUse, Receiver
 
 logger = logging.getLogger(__name__)
 SUBSCRIPTION_REFRESH_SECONDS = 60
@@ -24,8 +27,25 @@ MAX_CLOCK_PROBES_PER_SECOND = 16
 
 
 @database_sync_to_async
-def authenticated_player_id(token):
-    return Player.objects.filter(token=token).values_list("pk", flat=True).first()
+def authenticated_player_id(player, receiver, *, record_use):
+    """Recheck the original identity without loading the whole mix on each event."""
+    if receiver is not None:
+        current = Receiver.objects.filter(
+            pk=receiver.pk, player_id=player.pk, token_hash=receiver.token_hash, revoked_at=None,
+        ).values_list("player__token", "instance_id").first()
+        if current is None or (record_use and not receiver.mark_seen()):
+            return None
+        # The first presence or a vote-key rotation may postdate this connection.
+        player.token, receiver.instance_id = current
+        return player.pk
+    if not settings.RECEIVER_LEGACY_TOKENS_ENABLED:
+        return None
+    current = Player.objects.filter(pk=player.pk).values_list("token", flat=True).first()
+    if current is None or not compare_digest(current, player.token):
+        return None
+    if record_use:
+        LegacyTokenUse.record(player)
+    return player.pk
 
 
 class PlayerConsumer(AsyncJsonWebsocketConsumer):
@@ -82,12 +102,18 @@ class PlayerConsumer(AsyncJsonWebsocketConsumer):
         # No cookie or query-string authentication: the Python player supplies
         # its existing API key in the upgrade request's header.
         self.accepts_mix = (b"x-cosound-mix-version", b"1") in headers
-        self.token = tokens[0].decode("latin1")
-        self.player_id = await authenticated_player_id(self.token)
-        if self.player_id is None:
+        # latin1 never raises on arbitrary header bytes; authenticate_player
+        # rejects anything that is not printable ASCII.
+        credentials = await database_sync_to_async(authenticate_player)(tokens[0].decode("latin1"))
+        if credentials is None:
             await self.close(code=4401)
             return
-        self.credential_tag = mix_credential_tag(self.player_id, self.token)
+        self.player = credentials.player
+        self.player_id = self.player.pk
+        self.receiver = credentials.receiver
+        # The publisher tags the room snapshot with the player's vote key,
+        # independent of which receiver authenticated this connection.
+        self.credential_tag = mix_credential_tag(self.player_id, self.player.token)
         self.group_name = player_group_name(self.player_id)
         try:
             await self._subscribe()
@@ -107,17 +133,19 @@ class PlayerConsumer(AsyncJsonWebsocketConsumer):
         async with asyncio.timeout(CHANNEL_TIMEOUT_SECONDS):
             await self.channel_layer.group_add(self.group_name, self.channel_name)
 
-    async def _authorized(self):
-        if await authenticated_player_id(self.token) != self.player_id:
+    async def _authorized(self, *, record_use=False):
+        current_id = await authenticated_player_id(self.player, self.receiver, record_use=record_use)
+        if current_id != self.player_id:
             await self.close(code=4401)
             return False
+        self.credential_tag = mix_credential_tag(self.player_id, self.player.token)
         return True
 
     async def _maintain_subscription(self):
         try:
             while True:
                 await asyncio.sleep(SUBSCRIPTION_REFRESH_SECONDS)
-                if not await self._authorized():
+                if not await self._authorized(record_use=True):
                     return
                 # Renew expiry for installations that remain connected for days.
                 await self._subscribe()
@@ -132,7 +160,11 @@ class PlayerConsumer(AsyncJsonWebsocketConsumer):
         if tag is not None:
             if event.get("player_id") != self.player_id:
                 return
-            if tag != self.credential_tag:
+            if self.receiver is not None:
+                # A matching room tag alone cannot prove a receiver is active.
+                if not await self._authorized() or not compare_digest(tag, self.credential_tag):
+                    return
+            elif not compare_digest(tag, self.credential_tag):
                 # This may be a stale event on a newly authorized socket. Only
                 # close if the socket's own credential is actually obsolete.
                 await self._authorized()

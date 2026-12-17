@@ -180,6 +180,7 @@ INSTALLED_APPS = [
     "profile",
     "allauth",
     "allauth.account",
+    "receivers",
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
@@ -253,6 +254,9 @@ CHANNEL_LAYERS = {
     },
 }
 PLAYER_API_RATE = os.environ.get("PLAYER_API_RATE", "200/m")
+RECEIVER_LEGACY_TOKENS_ENABLED = os.environ.get(
+    "RECEIVER_LEGACY_TOKENS_ENABLED", "True"
+).strip().lower() in ("1", "true", "yes", "on")
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID")
 AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")

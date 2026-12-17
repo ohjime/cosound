@@ -1,0 +1,60 @@
+{% if original and has_change_permission and not is_popup %}
+    <section id="receivers" class="my-6 flex flex-col gap-4 rounded-default border border-base-200 dark:border-base-800 p-6">
+        <h2 class="text-lg font-semibold">Receivers</h2>
+        <p>
+            Legacy receiver access is <strong>{{ legacy_enabled|yesno:"enabled,disabled" }}</strong>.
+            Last legacy use (UTC) {{ original.legacy_token_use.last_used_at|date:"Y-m-d H:i:s"|default:"never recorded" }}.
+            {% if legacy_enabled %}Anyone with a vote link can still connect as a receiver.{% endif %}
+        </p>
+        <div class="overflow-x-auto">
+            <table class="w-full text-left">
+                <thead>
+                    <tr>
+                        <th>Name</th>
+                        <th>Key prefix</th>
+                        <th>Bound instance</th>
+                        <th>Last seen (UTC)</th>
+                        <th>Revoked (UTC)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for receiver in original.receivers.all %}
+                        <tr class="border-t border-base-200 dark:border-base-800">
+                            <td class="py-3 pr-3">{{ receiver.name }}</td>
+                            <td class="pr-3"><code>{{ receiver.token_prefix }}…</code></td>
+                            <td class="pr-3"><code>{{ receiver.instance_id|default:"Unbound" }}</code></td>
+                            <td class="pr-3">{{ receiver.last_seen_at|date:"Y-m-d H:i:s"|default:"Never" }}</td>
+                            <td>
+                                {% if receiver.revoked_at %}
+                                    {{ receiver.revoked_at|date:"Y-m-d H:i:s" }}
+                                {% else %}
+                                    <form method="post" action="{% url 'admin:core_player_revoke_receiver' original.pk receiver.pk %}">
+                                        {% csrf_token %}
+                                        <button class="text-red-600 underline" type="submit" onclick="return confirm('Revoke this receiver? It will need a new credential to reconnect.')">Revoke</button>
+                                    </form>
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr><td class="py-3" colspan="5">No receivers provisioned yet.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <p>Use one credential per installation. Save any other Player edits first. The token appears only once.</p>
+        <form method="post" action="{% url 'admin:core_player_provision_receiver' original.pk %}" class="flex flex-wrap items-center gap-3">
+            {% csrf_token %}
+            <label for="receiver-name">Receiver name</label>
+            <input name="name" id="receiver-name" required maxlength="80" placeholder="e.g. Lobby Pi" class="rounded-default border border-base-300 dark:border-base-700 px-3 py-2">
+            <button type="submit" class="rounded-default bg-primary-600 text-white px-3 py-2 font-medium">Provision receiver</button>
+        </form>
+        <details>
+            <summary class="cursor-pointer">Replace the vote key</summary>
+            <p>This invalidates printed NFC links and any legacy credentials. Provisioned receivers keep working.</p>
+            <form method="post" action="{% url 'admin:core_player_regenerate_token' original.pk %}">
+                {% csrf_token %}
+                <button type="submit" class="text-red-600 underline" onclick="return confirm('Replace the vote key and invalidate printed NFC links?')">Regenerate vote key</button>
+            </form>
+        </details>
+    </section>
+{% endif %}

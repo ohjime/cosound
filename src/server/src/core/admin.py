@@ -32,6 +32,7 @@ from core.spatial_room import (
     InvalidGroup, LayoutConflict, LayoutEdit, OutputTest, SpeakerEdit,
     apply_layout, edit_speakers, online_channels, room_snapshot,
 )
+from receivers.admin import ReceiverAdminMixin
 
 
 logger = logging.getLogger(__name__)
@@ -368,7 +369,7 @@ class PlayerProgramAdmin(FileFormAdminMixin, PostLinkAdmin):
 
 
 @admin.register(Player)
-class PlayerAdmin(ModelAdmin):
+class PlayerAdmin(ReceiverAdminMixin, ModelAdmin):
     form = PlayerForm
     change_form_outer_before_template = "admin/room_layout.html"
     list_display = ["name", "manager", "sleeping", "activated_at"]
@@ -502,7 +503,17 @@ class PlayerAdmin(ModelAdmin):
                 name="core_player_room_speakers",
             ),
             path(
-                "<path:object_id>/regenerate-token/",
+                "<int:object_id>/receivers/provision/",
+                self.admin_site.admin_view(self.provision_receiver_view),
+                name="core_player_provision_receiver",
+            ),
+            path(
+                "<int:object_id>/receivers/<int:receiver_id>/revoke/",
+                self.admin_site.admin_view(self.revoke_receiver_view),
+                name="core_player_revoke_receiver",
+            ),
+            path(
+                "<int:object_id>/regenerate-token/",
                 self.admin_site.admin_view(self.regenerate_token_view),
                 name="core_player_regenerate_token",
             ),
@@ -584,89 +595,26 @@ class PlayerAdmin(ModelAdmin):
             return JsonResponse({"error": "Invalid speaker change. Reload the map and try again."}, status=400)
 
     def regenerate_token_view(self, request, object_id):
-        player = self.get_object(request, object_id)
-        if player is None:
-            messages.error(request, "Player not found.")
-            return HttpResponseRedirect(reverse("admin:core_player_changelist"))
+        if request.method != "POST":
+            return HttpResponseNotAllowed(["POST"])
+        player = self.credential_player(request, object_id)
         player.token = secrets.token_hex(32)
         player.save(update_fields=["token"])
-        messages.success(request, "Token regenerated.")
+        messages.success(request, "Vote key regenerated. Replace the old NFC links.")
         return HttpResponseRedirect(
             reverse("admin:core_player_change", args=[player.pk])
         )
 
-    @admin.display(description="Token")
+    @admin.display(description="Vote key")
     def token_display(self, obj):
-        if not obj or not obj.token:
-            return mark_safe(
-                '<div class="text-sm text-font-subtle-light dark:text-font-subtle-dark">—</div>'
-            )
-        token = obj.token
-        refresh_url = reverse("admin:core_player_regenerate_token", args=[obj.pk])
-        btn_style = (
-            "display:inline-block;padding:8px 16px;margin-bottom:8px;"
-            "border-radius:6px;color:#fff;font-weight:600;border:none;"
-            "cursor:pointer;align-self:flex-start;"
+        if not obj or not obj.pk:
+            return "Save this player first."
+        return format_html(
+            '<input type="text" readonly value="{}" aria-label="Vote key" class="font-mono w-full">'
+            '<p>Use this key for NFC links. For playback, '
+            '<a class="underline" href="#receivers">provision a receiver</a>.</p>',
+            obj.token,
         )
-        return mark_safe(f"""
-            <div class="flex flex-col gap-2 w-full">
-                <div class="py-6 text-md text-font-light dark:text-font-dark">
-                    This Token is used to Identify this Player during API calls.
-                </div>
-              <input type="text" readonly value="{token}"
-                class="font-mono text-xs bg-base-50 dark:bg-base-900 border border-base-200 dark:border-base-800 rounded-default px-2 py-1 w-full min-w-0 text-ellipsis overflow-hidden whitespace-nowrap"
-                onclick="this.select()" />
-              <div class="flex flex-col w-full">
-                <button type="button"
-                  style="{btn_style}background:#2563eb;"
-                  onclick="navigator.clipboard.writeText('{token}').then(() => {{ const t=this.innerText; this.innerText='✓ Copied'; setTimeout(() => this.innerText=t, 1500); }})">
-                  📋 Copy Token
-                </button>
-                <div class="py-6 text-md text-font-light dark:text-font-dark">
-                    On each playback computer, open the
-                    <a href="https://github.com/ohjime/cosound/tree/feature/spatial-room-mix" target="_blank" rel="noopener" class="underline">spatial room player branch</a>.
-                    From that checkout, run the player command below. Use this same Player token on every computer in the room.
-                    Use the Remote command if the player is running remotely (production),
-                    or the Local command if the player is running locally (development).
-                    Use the <strong>Master</strong> slider to set the player's master volume (0–100). The copied
-                    command will start the player at that level; the value is converted to a 0.0–1.0 gain.
-                </div>
-                <div class="flex items-center gap-3 mb-2">
-                  <label for="master-slider-{obj.pk}" class="text-sm font-medium text-font-default-light dark:text-font-default-dark">Master</label>
-                  <input id="master-slider-{obj.pk}" type="range" min="0" max="100" value="70"
-                    class="flex-1"
-                    oninput="document.getElementById('master-value-{obj.pk}').innerText = this.value;" />
-                  <span id="master-value-{obj.pk}" class="w-10 text-right tabular-nums text-sm text-font-default-light dark:text-font-default-dark">70</span>
-                </div>
-                <button type="button"
-                  style="{btn_style}background:#0f766e;"
-                  onclick="(() => {{ const v = (document.getElementById('master-slider-{obj.pk}').value / 100).toFixed(2); const cmd = `make player token={token} master_gain=${{v}}`; navigator.clipboard.writeText(cmd).then(() => {{ const t=this.innerText; this.innerText='✓ Copied'; setTimeout(() => this.innerText=t, 1500); }}); }})()">
-                  📋 Copy Local Player Command
-                </button>
-                <button type="button"
-                  style="{btn_style}background:#7c3aed;"
-                  onclick="(() => {{ const v = (document.getElementById('master-slider-{obj.pk}').value / 100).toFixed(2); const cmd = `make player run=remote token={token} master_gain=${{v}}`; navigator.clipboard.writeText(cmd).then(() => {{ const t=this.innerText; this.innerText='✓ Copied'; setTimeout(() => this.innerText=t, 1500); }}); }})()">
-                  📋 Copy Remote Player Command
-                </button>
-                
-                <button type="button"
-                  style="{btn_style}background:#dc2626;"
-                  onclick="
-                    if (!confirm('Regenerate token? The old token will stop working.')) return;
-                    const csrftoken = document.cookie.split('; ').find(r => r.startsWith('csrftoken='))?.split('=')[1];
-                    fetch('{refresh_url}', {{
-                      method: 'POST',
-                      headers: {{ 'X-CSRFToken': csrftoken }},
-                      credentials: 'same-origin',
-                    }}).then(r => {{
-                      if (r.ok || r.redirected) location.reload();
-                      else alert('Failed to refresh token');
-                    }});">
-                  ↻ Refresh Token
-                </button>
-              </div>
-            </div>
-            """)
 
     @admin.display(description="Last Updated Cosound")
     def playing_display(self, obj):

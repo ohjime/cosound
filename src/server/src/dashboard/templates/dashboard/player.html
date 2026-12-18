@@ -11,6 +11,7 @@
         <a class="link link-hover absolute left-4 top-4 text-xs text-base-content/60" href="{% url 'dashboard:index' %}">← Players</a>
         <div class="absolute right-4 top-4 flex max-w-36 flex-col items-end gap-0.5 text-right text-xs leading-tight text-base-content/60 sm:max-w-[40%]">
             <p data-connection role="status">Connecting…</p>
+            <a data-dashboard-reload hidden class="link font-semibold" href="{% url 'dashboard:player' player.pk %}">Reload player controls</a>
             <p data-receiver-status role="status" class="max-w-full truncate"></p>
         </div>
         <div class="flex w-full justify-center">
@@ -33,11 +34,22 @@
                     {% endfor %}
                     <span data-home-tab-marker aria-hidden="true" class="motion-safe:ease-out! motion-safe:duration-150!"></span>
                 </div>
-                <p data-home-tab-status role="status" class="sr-only mt-2 text-sm text-base-content/75"></p>
+                <p data-home-tab-status role="status" class="sr-only mt-2 text-center text-sm text-base-content/75"></p>
+                <p data-tab-recovery hidden class="text-center text-sm">
+                    <button type="button" data-tab-retry class="btn btn-sm btn-ghost">Try again</button>
+                    <a data-tab-open data-player-url="{% url 'dashboard:player' player.pk %}" class="link ml-2"></a>
+                </p>
             </nav>
             {% include "dashboard/status.html" %}
-            <div id="tab_content" role="region" aria-label="Selected player section" class="flex w-full flex-col items-center">
-                {% include "dashboard/panel.html" %}
+            <div class="relative w-full">
+                <div id="tab_content" role="region" aria-label="Selected player section" class="flex w-full flex-col items-center">
+                    {% include "dashboard/panel.html" %}
+                </div>
+                <!-- Outside the inert panel. The tab status announces loading to screen readers. -->
+                <div data-dashboard-loader aria-hidden="true" class="text-sm text-base-content/75">
+                    <span class="flex gap-1.5 text-primary"><i></i><i></i><i></i></span>
+                    Loading contents
+                </div>
             </div>
         </div>
     </main>

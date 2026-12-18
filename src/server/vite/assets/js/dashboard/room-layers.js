@@ -1,4 +1,4 @@
-import { normalizeUiLayer } from '../soundscape-store.js';
+import { MAX_LAYERS, normalizeUiLayer } from '../soundscape-store.js';
 
 // The PLAYING tab draws the room with the very card Explore uses: the shared
 // `c-core-sound-*` components bound to `Alpine.store('soundLayers')`. Here that
@@ -34,12 +34,13 @@ const clamp = value => Math.max(0, Math.min(100, Math.round(Number(value) || 0))
  * actions: gain(id, 0..1) debounced; gains({id: 0..1}, message) one revision;
  * add(); remove(id); stop(); resume(); wake().
  */
-export function createRoomLayersStore(actions, { maxLayers = 5 } = {}) {
+export function createRoomLayersStore(actions, { maxLayers = MAX_LAYERS } = {}) {
     // Stop empties the scheduled mix. Keep the selected sound and muted
     // fader levels only while that exact mix can still be resumed.
     let stopped;
     return {
         isRoom: true,
+        connect(handlers) { actions = handlers; },
         layers: [],
         currentIndex: 0,
         maxLayers,
@@ -75,7 +76,7 @@ export function createRoomLayersStore(actions, { maxLayers = 5 } = {}) {
             return this.allowAdd && !this.isFull;
         },
         get currentIsDraft() {
-            return false;
+            return Boolean(this.currentLayer?.isDraft);
         },
         get savableLayers() {
             return this.layers;
@@ -90,13 +91,13 @@ export function createRoomLayersStore(actions, { maxLayers = 5 } = {}) {
             return false;
         },
         get canSave() {
-            return this.layers.length > 0;
+            return this.layers.length > 0 && !this.currentIsDraft;
         },
         get saveBlockedReason() {
             return this.layers.length ? '' : "Can't save empty Cosound.";
         },
         get saveLayers() {
-            return this.layers.map(layer => ({
+            return this.layers.filter(layer => !layer.isDraft).map(layer => ({
                 sound_id: layer.sound_id,
                 sound_gain: this.isSilenced(layer) ? 0 : layer.gain / 100,
             }));
@@ -122,14 +123,14 @@ export function createRoomLayersStore(actions, { maxLayers = 5 } = {}) {
         },
 
         setGain(layer, value) {
-            if (!layer) return;
+            if (!layer || layer.isDraft) return;
             if (!layer.isolated && this.anyIsolated()) this.clearIsolation();
             layer.gain = clamp(value);
             layer.mute = false;
             actions.gain(layer.sound_id, layer.gain / 100);
         },
         toggleMute(layer) {
-            if (!layer) return;
+            if (!layer || layer.isDraft) return;
             if (layer.mute && !layer.isolated && this.anyIsolated()) this.clearIsolation();
             layer.mute = !layer.mute;
             return actions.gains(
@@ -138,7 +139,7 @@ export function createRoomLayersStore(actions, { maxLayers = 5 } = {}) {
             );
         },
         toggleIsolate(layer) {
-            if (!layer) return;
+            if (!layer || layer.isDraft) return;
             const gains = {};
             if (layer.isolated) {
                 // Restore only the layers this solo silenced. A manual mute
@@ -169,7 +170,7 @@ export function createRoomLayersStore(actions, { maxLayers = 5 } = {}) {
         _shift(delta, message) {
             const gains = {};
             for (const layer of this.layers) {
-                if (this.isSilenced(layer)) continue;
+                if (layer.isDraft || this.isSilenced(layer)) continue;
                 layer.gain = clamp(layer.gain + delta);
                 gains[layer.sound_id] = layer.gain / 100;
             }
@@ -183,16 +184,18 @@ export function createRoomLayersStore(actions, { maxLayers = 5 } = {}) {
         },
 
         get transportLabel() {
+            if (this.currentIsDraft) return 'Choose a sound to play';
             if (this.paused) return 'Resume this Cosound';
             return this.isEmpty ? 'Play this Cosound' : 'Pause this Cosound';
         },
         togglePlayback() {
+            if (this.currentIsDraft) return actions.add();
             if (this.paused) return this.resume();
             if (this.isEmpty) return actions.wake();
             return this.pause();
         },
         pause() {
-            if (!this.isEmpty) return actions.stop();
+            if (!this.isEmpty && !this.currentIsDraft) return actions.stop();
         },
         resume() {
             if (this.paused) return actions.resume();
@@ -202,11 +205,14 @@ export function createRoomLayersStore(actions, { maxLayers = 5 } = {}) {
         // The indicator awaits a promise. The picker opens now and only a
         // later snapshot adds the sound, so there is no blank to select.
         async addBlankLayer() {
-            if (this.canAddLayer) await actions.add();
+            // The shared carousel asks for a replacement after removing
+            // the last draft. A room returns to Wake up in that case.
+            if (!this.isEmpty && this.canAddLayer) await actions.add();
         },
         removeLayer(index) {
             const layer = this.layers[index];
-            if (layer) actions.remove(layer.sound_id);
+            if (layer?.isDraft) actions.cancelDraft();
+            else if (layer) actions.remove(layer.sound_id);
         },
         updateLayer() {},
         toggleSettings() {},
@@ -220,7 +226,23 @@ export function createRoomLayersStore(actions, { maxLayers = 5 } = {}) {
          * operator is still moving, and mutes/isolation this page made, as long
          * as the room still agrees with them.
          */
-        sync(mix, { paused = false, draft = () => undefined } = {}) {
+        sync(mix, { paused = false, draft = () => undefined, blank = false } = {}) {
+            // An empty manual mix belongs to this editor. Never send a
+            // synthetic sound id or a placeholder gain to the receiver.
+            if (blank && !mix.length && !paused) {
+                if (!this.currentIsDraft) {
+                    this.currentIndex = 0;
+                    this.layers = [normalizeUiLayer({
+                        sound_id: 'draft-1', sound_title: '', sound_artist: '', gain: 50,
+                        is_draft: true, is_local: true, tags: 'Void',
+                        flavor: 'Choose your first sound to start the mix.',
+                    })];
+                    this.loadedCount = this.loadingTotal = 1;
+                }
+                stopped = null;
+                this.paused = false;
+                return null;
+            }
             const previous = this.currentIndex;
             const visible = stopped?.visible ?? this.currentLayer?.sound_id;
             const existing = stopped?.layers ?? this.layers;
@@ -264,5 +286,67 @@ export function createRoomLayersStore(actions, { maxLayers = 5 } = {}) {
             if (!next.length || index === previous) return null;
             return this.currentIndex;
         },
+    };
+}
+
+// The initial HTTP response already includes everything needed to draw the
+// mix. Install it before Alpine walks the page, without waiting for a socket,
+// a second snapshot, or the separately downloaded dashboard controls.
+export function primeRoom(dashboard, Alpine) {
+    const root = dashboard.querySelector('[data-playing]');
+    if (!root) {
+        Alpine.store('soundLayers', { isRoom: false });
+        return;
+    }
+    const snapshot = JSON.parse(dashboard.querySelector('#dashboard-state').textContent);
+    Alpine.store('soundLayers', createRoomLayersStore({}, { maxLayers: Number(root.dataset.maxLayers) }));
+    const room = Alpine.store('soundLayers');
+    room.sync(snapshot.mix, { paused: snapshot.player.can_resume });
+    displayRoom(root.querySelector('[data-room-card]'), room);
+}
+
+// Own the outer deck explicitly. Only the contents of a mounted deck depend
+// on Alpine. The first mount is walked by Alpine.start, subsequent mounts by
+// initTree, including a wake after a tab swap. Heartbeats leave the DOM alone.
+export function displayRoom(card, room, Alpine, animateWake = false) {
+    const empty = card.querySelector('[data-empty-mix]');
+    const live = card.querySelector('[data-live-mix]');
+    if (room.isEmpty) {
+        if (live) {
+            // A second pause can interrupt a wake before the fade finishes.
+            for (const animation of empty.getAnimations()) animation.cancel();
+            empty.inert = false;
+            Alpine.mutateDom(() => {
+                Alpine.destroyTree(live);
+                live.remove();
+            });
+        }
+        empty.hidden = false;
+        return;
+    }
+    if (live) return;
+    const next = card.querySelector('[data-room-template]').content.firstElementChild.cloneNode(true);
+    if (Alpine) {
+        Alpine.mutateDom(() => {
+            card.append(next);
+            Alpine.initTree(next);
+        });
+        window.htmx.process(next);
+    } else card.append(next);
+
+    // Keep the sleeping frame above the live one for one crossfade. Incoming
+    // controls are usable immediately. A fresh tab already has its own entry.
+    if (!animateWake || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        empty.hidden = true;
+        return;
+    }
+    empty.inert = true;
+    const fade = empty.animate([{ opacity: 1 }, { opacity: 0 }], {
+        duration: 600, easing: 'ease-in-out', fill: 'forwards',
+    });
+    fade.onfinish = () => {
+        empty.hidden = true;
+        empty.inert = false;
+        fade.cancel();
     };
 }

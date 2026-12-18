@@ -1,5 +1,49 @@
+import { revealIndicators, showWakeOverlay } from './wake-overlay.js';
+
+// A vote is recorded now, but the scheduler chooses the next mix later.
+// Read only while the listener is here. Back off when the mix is held.
+export function followNextMix(url, receive, doc = document, initialDelay = 0) {
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer, inFlight = false, interval = 5000;
+
+    function stop() {
+        clearTimeout(timer);
+        controller.abort();
+    }
+
+    async function check() {
+        clearTimeout(timer);
+        if (signal.aborted || doc.hidden || inFlight) return;
+        inFlight = true;
+        try {
+            const response = await fetch(url, {
+                mode: 'same-origin', cache: 'no-store', redirect: 'error',
+                signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+            });
+            if (response.status === 404) return stop();
+            const data = response.ok && await response.json();
+            if (!signal.aborted && !doc.hidden && Array.isArray(data?.layers) && await receive(data)) return stop();
+        } catch {
+            // A lost refresh never resubmits the vote or resets its cooldown.
+        } finally {
+            inFlight = false;
+        }
+        if (!signal.aborted && !doc.hidden) {
+            timer = setTimeout(check, interval);
+            interval = Math.min(15000, interval + 5000);
+        }
+    }
+
+    doc.addEventListener('visibilitychange', check, { signal });
+    if (initialDelay) timer = setTimeout(check, initialDelay);
+    else check();
+    return stop;
+}
+
 /** Metadata for the venue's current prediction, scoped to this card. */
 export function voteDisplay(initialLayers = [], initialSleeping = false) {
+    let root, wake, stopFollowing, refreshAfterWake;
     return {
         layers: initialLayers.map((layer) => ({ ...layer })),
         currentIndex: 0,
@@ -8,9 +52,7 @@ export function voteDisplay(initialLayers = [], initialSleeping = false) {
         showVoteHint: false,
         voteHintTimer: null,
         playerSleeping: Boolean(initialSleeping),
-        activationMode: Boolean(initialSleeping),
-        renderedActivationCard: Boolean(initialSleeping),
-        activationComplete: false,
+        waking: false,
         activationError: "",
         voteError: "",
         voteSubmitting: false,
@@ -19,6 +61,7 @@ export function voteDisplay(initialLayers = [], initialSleeping = false) {
         deadline: 0,
 
         init() {
+            root = this.$el;
             const payload = this.$el?.querySelector("[data-vote-layers] script");
             if (payload) {
                 try {
@@ -30,19 +73,26 @@ export function voteDisplay(initialLayers = [], initialSleeping = false) {
             }
             this.title = this.$el?.dataset.postTitle || "";
             this.playerSleeping = this.$el?.dataset.playerSleeping === "true";
-            this.activationMode = this.playerSleeping;
-            this.renderedActivationCard = this.activationMode;
             this.secondsLeft = Number(this.$el?.dataset.throttleSecondsLeft) || 0;
             this.startCooldown(this.secondsLeft);
+            if (root?.dataset.layersUrl && root.querySelector("[data-wake-disabled]")) {
+                // Only the server knows when the manager has resumed, released
+                // control or let a timed hold expire. Never POST to find out.
+                stopFollowing = followNextMix(root.dataset.layersUrl, data => {
+                    if (data.wake_disabled) return false;
+                    return this.reloadForActivation();
+                }, document, 5000);
+            }
         },
 
         destroy() {
+            stopFollowing?.();
             if (this.timer) clearInterval(this.timer);
             this.clearVoteHint();
         },
 
         get carouselSlides() {
-            if (this.activationMode) return [];
+            if (this.playerSleeping) return [];
             const soundSlides = this.layers.map((layer, index) => ({
                 ...layer,
                 kind: "layer",
@@ -87,6 +137,31 @@ export function voteDisplay(initialLayers = [], initialSleeping = false) {
             this.pleasant = null;
             this.clearVoteHint();
             this.startCooldown(detail?.seconds_left);
+            stopFollowing?.();
+            if (root?.dataset.layersUrl) {
+                stopFollowing = followNextMix(root.dataset.layersUrl, data => this.applyMix(data));
+            }
+        },
+
+        applyMix({ sleeping, layers }) {
+            if (sleeping) return this.reloadForActivation();
+            const previous = this.layers;
+            if (layers.length === previous.length && layers.every((layer, i) =>
+                layer.sound_id === previous[i].sound_id && layer.sound_gain === previous[i].sound_gain
+            )) return false;
+
+            // Show the new sound first. For gain-only updates preserve the
+            // listener's selection and keep the artwork aligned with it.
+            const current = this.currentLayer?.sound_id;
+            const added = layers.findIndex(next => !previous.some(old => old.sound_id === next.sound_id));
+            const index = added >= 0 ? added : Math.max(0, layers.findIndex(layer => layer.sound_id === current));
+            this.layers = layers.map(layer => ({ ...layer }));
+            this.currentIndex = index;
+            this.$nextTick?.(() => {
+                this.select(index);
+                revealIndicators(root, previous.length);
+            });
+            return true;
         },
 
         setVoteChoice(value, button) {
@@ -104,6 +179,7 @@ export function voteDisplay(initialLayers = [], initialSleeping = false) {
         },
 
         beginVoteSubmission() {
+            stopFollowing?.();
             this.voteError = "";
             this.voteSubmitting = true;
         },
@@ -128,33 +204,52 @@ export function voteDisplay(initialLayers = [], initialSleeping = false) {
             this.showVoteHint = false;
         },
 
-        handlePlayerActivated(detail) {
-            if (Array.isArray(detail?.layers)) {
-                this.layers = detail.layers.map((layer) => ({ ...layer }));
-            }
-            this.playerSleeping = false;
-            // A scheduler can put the room to sleep after an active card was
-            // rendered but before its vote is submitted. The backend wakes it
-            // instead of recording that stale vote. Keep that already-rendered
-            // card in normal mode so its carousel can display the fresh layer;
-            // only the dedicated activation card owns the confirmation view.
-            this.activationMode = this.renderedActivationCard;
-            this.activationComplete = this.renderedActivationCard;
+        beginActivation() {
             this.activationError = "";
-            this.currentIndex = Math.min(
-                this.currentIndex,
-                Math.max(0, this.carouselSlides.length - 1),
-            );
-            this.startCooldown(0);
+            this.waking = true;
+            root.querySelector('#deck').inert = true;
+            wake = showWakeOverlay(root.querySelector("[data-wake-overlay]"));
+        },
+
+        beforeActivationSwap(detail) {
+            if (wake?.swapDelay && detail.target === root.querySelector('#deck') && detail.swapOverride === 'innerHTML') {
+                detail.swapOverride += ` swap:${wake.swapDelay}ms`;
+            }
+        },
+
+        async finishActivation(successful) {
+            if (!wake) return;
+            const current = wake;
+            wake = null;
+            await current.finish();
+            if (!root.isConnected) return;
+            this.waking = false;
+            root.querySelector('#deck').inert = false;
+            if (refreshAfterWake) this.reloadForActivation();
+            if (!successful) this.activationError = "Couldn’t confirm activation. Please try again.";
+        },
+
+        handlePlayerActivated(detail) {
+            stopFollowing?.();
+            this.layers = Array.isArray(detail?.layers) ? detail.layers.map(layer => ({ ...layer })) : [];
+            this.playerSleeping = false;
+            this.activationError = "";
+            this.currentIndex = 0;
+            this.pleasant = null;
+            this.clearVoteHint();
+            this.startCooldown(detail?.seconds_left);
+            // Stale live submissions reuse the carousel already on screen.
+            if (!this.waking) this.$nextTick?.(() => this.select(0));
         },
 
         handleActivationUnavailable(detail) {
-            if (!this.renderedActivationCard) {
-                this.reloadForActivation();
+            if (!this.playerSleeping || detail?.disabled) {
+                // A manager can take control while a listener still has an
+                // older Wake up button. Finish its overlay before replacing it.
+                if (this.waking) refreshAfterWake = true;
+                else this.reloadForActivation();
                 return;
             }
-            this.activationMode = true;
-            this.activationComplete = false;
             this.activationError = detail?.message || "This room has no sounds available yet.";
         },
 
@@ -162,8 +257,16 @@ export function voteDisplay(initialLayers = [], initialSleeping = false) {
             this.voteError = detail?.message || "Could not vote anonymously. Please try again.";
         },
 
-        reloadForActivation() {
-            globalThis.location?.reload?.();
+        async reloadForActivation() {
+            // A failed swap leaves the original card mounted. Keep the
+            // visible-page checks running until its replacement takes over.
+            if (!root.isConnected) return true;
+            try {
+                await window.htmx.ajax("GET", root.dataset.cardUrl, { target: root, swap: "outerHTML" });
+            } catch {
+                return false;
+            }
+            return !root.isConnected;
         },
 
         handleThrottle(seconds) {

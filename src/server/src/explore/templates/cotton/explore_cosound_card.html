@@ -26,53 +26,43 @@ The `isEmpty` guards mirror the library card's. A published post always has laye
 reads `currentLayer.gain` unguarded, so the card must survive a cosound whose
 layers were deleted underneath it rather than throw on render.
 -->
-<c-core-card showExit="false" bgColor="bg-[#1f3f23]" ringColor="ring-[#2d2d2d]">
-    <c-core-sound-loading />
-    <figure class="relative ring-7 ring-neutral-content/70 rounded-t-md mx-6 mt-7 overflow-visible bg-base-300">
-        <div class="static aspect-square w-full rounded-t-md overflow-hidden">
-            <c-core-sound-indicator-dock>
-                <c-core-sound-card-header>
-                    <template x-if="!$store.soundLayers.isEmpty">
-                        <c-core-sound-indicator />
-                    </template>
-                </c-core-sound-card-header>
-            </c-core-sound-indicator-dock>
-            <c-core-sound-card-figure>
+<c-core-mix-card>
+    <c-slot name="card_loader"><c-core-sound-loading /></c-slot>
+    <c-slot name="layer_dock">
+        <c-core-sound-indicator-dock>
+            <c-core-sound-card-header>
                 <template x-if="!$store.soundLayers.isEmpty">
-                    <c-core-sound-carousel />
+                    <c-core-sound-indicator />
                 </template>
-            </c-core-sound-card-figure>
-        </div>
-        <!-- The arrows are positioned against the figure; contents keeps the
-             empty-state guard out of that layout relationship. -->
+            </c-core-sound-card-header>
+        </c-core-sound-indicator-dock>
+    </c-slot>
+    <c-slot name="art">
+        <c-core-sound-card-figure>
+            <template x-if="!$store.soundLayers.isEmpty">
+                <c-core-sound-carousel />
+            </template>
+        </c-core-sound-card-figure>
+    </c-slot>
+    <c-slot name="arrows">
         <template x-if="!$store.soundLayers.isEmpty">
-            <div class="contents">
-                <c-core-sound-arrows />
-            </div>
+            <div class="contents"><c-core-sound-arrows /></div>
         </template>
-    </figure>
-    <template x-if="!$store.soundLayers.isEmpty">
-        <c-core-sound-slider />
-    </template>
-    <div class="relative ring-5 ring-amber-600/60 mx-4 mb-4 rounded-xs rounded-b-2xl bg-white/65 text-black">
-        <div class="h-30 overflow-y-auto py-2 px-4">
-            <c-core-sound-card-body>
-                <c-core-sound-details />
-            </c-core-sound-card-body>
-        </div>
-        <div class="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-neutral-content/80 to-transparent rounded-b-2xl">
-        </div>
-    </div>
-    <div class="absolute z-10 bottom-0 left-1/2 -translate-x-1/2 ring-6 ring-[#2d2d2d]/60 drop-shadow-2xl flex justify-center rounded-t-2xl bg-base-100 w-fit">
-        <!-- The colon form, not an interpolated string attribute. Writing the
-             title into the attribute HTML-escapes it, and the transport then
-             runs escapejs over *that*, so a title with an apostrophe in it
-             reaches the save dialog as `&#x27;`. Passing the value itself
-             leaves escapejs as the only escaping it goes through. -->
-        {% if room %}
-            <c-core-sound-master room="true" />
-        {% else %}
-            <c-core-sound-master :save_title="post.post.title" />
-        {% endif %}
-    </div>
-</c-core-card>
+    </c-slot>
+    <c-slot name="strip">
+        <template x-if="!$store.soundLayers.isEmpty">
+            <c-core-sound-slider />
+        </template>
+    </c-slot>
+    <c-slot name="story"><c-core-sound-card-body><c-core-sound-details /></c-core-sound-card-body></c-slot>
+    <!-- The colon form, not an interpolated string attribute. Writing the
+         title into the attribute HTML-escapes it, and the transport then
+         runs escapejs over *that*, so a title with an apostrophe in it
+         reaches the save dialog as `&#x27;`. Passing the value itself
+         leaves escapejs as the only escaping it goes through. -->
+    {% if room %}
+        <c-core-sound-master room="true" />
+    {% else %}
+        <c-core-sound-master :save_title="post.post.title" />
+    {% endif %}
+</c-core-mix-card>

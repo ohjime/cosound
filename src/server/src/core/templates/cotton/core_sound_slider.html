@@ -108,7 +108,7 @@ slider has to sit through that on every page that mounts it.
              class="relative h-2 w-full rounded-full bg-amber-500 transition-[filter]"
              :class="[(_disabled() || _faded()) ? 'grayscale' : '', _disabled() ? 'cursor-not-allowed' : 'cursor-pointer']"
              @pointerdown="trackTap($event)">
-            <div class="absolute top-1/2 -translate-y-16 -translate-x-1/2 size-22 scale-y-75 scale-x-125 flex items-center justify-center pointer-events-none transition-[filter,scale,opacity] duration-300"
+            <div data-gain-handle class="absolute top-1/2 -translate-y-16 -translate-x-1/2 size-22 scale-y-75 scale-x-125 flex items-center justify-center pointer-events-none transition-[filter,scale,opacity] duration-300"
                  :class="[(_disabled() || _faded()) ? 'grayscale' : '', _disabled() ? 'scale-80' : '']"
                  :style="`left: ${display}%`">
                 <svg xmlns="http://www.w3.org/2000/svg"

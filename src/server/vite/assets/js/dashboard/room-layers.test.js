@@ -191,3 +191,29 @@ test('the card transport pauses an active room, resumes a paused mix, and wakes 
     store.togglePlayback();
     assert.deepEqual(calls, [['stop'], ['resume'], ['wake']]);
 });
+
+test('an empty manual card stays local until a committed layer replaces it', () => {
+    const calls = [];
+    const room = createRoomLayersStore({
+        add: () => calls.push('pick'), cancelDraft: () => calls.push('cancel'),
+    });
+    room.sync([], { blank: true });
+    const blank = room.currentLayer;
+    assert.equal(room.currentIsDraft, true);
+    assert.equal(room.canSave, false);
+    assert.deepEqual(room.saveLayers, []);
+    room.toggleMute(blank);
+    room.setGain(blank, 20);
+    room.toggleIsolate(blank);
+    room.masterVolumeUp();
+    room.sync([], { blank: true });
+    assert.equal(room.currentLayer, blank);
+    assert.equal(blank.gain, 50);
+    room.togglePlayback();
+    room.removeLayer(0);
+    assert.deepEqual(calls, ['pick', 'cancel']);
+    room.sync([rain], { blank: true });
+    assert.equal(room.currentLayer.sound_id, 1);
+    assert.equal(room.currentIsDraft, false);
+    assert.equal(room.canSave, true);
+});

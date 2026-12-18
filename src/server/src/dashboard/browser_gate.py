@@ -5,6 +5,7 @@ import os
 import re
 import socket
 from contextlib import asynccontextmanager
+from contextvars import Context
 from unittest.mock import patch
 
 import uvicorn
@@ -26,7 +27,10 @@ async def local_server():
     config = uvicorn.Config(ASGIStaticFilesHandler(application), lifespan="off", log_config=None, access_log=False)
     server = uvicorn.Server(config)
     with socket.create_server(("127.0.0.1", 0)) as listener:
-        task = asyncio.create_task(server.serve(sockets=[listener]))
+        # A real server does not inherit the Django test method's sync
+        # executor. Sharing it can attach cancelled requests to another
+        # test's event loop when Chromium navigates away during a read.
+        task = asyncio.create_task(server.serve(sockets=[listener]), context=Context())
         try:
             yield f"http://127.0.0.1:{listener.getsockname()[1]}"
         finally:

@@ -17,10 +17,11 @@ would still be inside the width it measures.
     <template x-for="(layer, index) in $store.soundLayers.layers" :key="layer.sound_id">
         <button type="button"
                 class="font-mono join-item btn-sm btn btn-neutral border-none h-7 rounded-none"
-                :class="[ (isOriginalMix && $store.soundLayers.layers.length === 1) ? 'px-2 min-w-7.5 w-auto' : 'w-7.5', $store.soundLayers.currentIndex === index ? (!isOriginalMix || $store.soundLayers.layers.length > 1 ? '!text-white text-xl font-extrabold' : '!text-white text-xs font-bold tracking-wider') : 'text-gray-300 text-xs font-light', layer.isDraft ? 'underline decoration-dotted underline-offset-2' : '', $store.soundLayers.swappingLayer ? '!bg-neutral-content transition-none' : '', $store.soundLayers.currentIndex === index && $store.soundLayers.swappingLayer ? 'text-shadow-lg/30 motion-preset-pulse-sm motion-delay-500 pointer-events-none' : '', $store.soundLayers.currentIndex !== index && $store.soundLayers.swappingLayer ? '!text-neutral/40 pointer-events-none' : '' ]"
+                :class="[ (isOriginalMix && $store.soundLayers.layers.length === 1) ? 'px-2 min-w-7.5 w-auto' : 'w-[var(--indicator-width,1.875rem)] px-0', $store.soundLayers.currentIndex === index ? (!isOriginalMix || $store.soundLayers.layers.length > 1 ? '!text-white text-xl font-extrabold' : '!text-white text-xs font-bold tracking-wider') : 'text-gray-300 text-xs font-light', layer.isDraft ? 'underline decoration-dotted underline-offset-2' : '', $store.soundLayers.swappingLayer ? '!bg-neutral-content transition-none' : '', $store.soundLayers.currentIndex === index && $store.soundLayers.swappingLayer ? 'text-shadow-lg/30 motion-preset-pulse-sm motion-delay-500 pointer-events-none' : '', $store.soundLayers.currentIndex !== index && $store.soundLayers.swappingLayer ? '!text-neutral/40 pointer-events-none' : '' ]"
                 :style="$store.soundLayers.swappingLayer ? '' : `opacity: ${($store.soundLayers.isSilenced(layer) ? 50 : 50 + (layer.gain || 0) * 0.5) / 100};`"
-                @click="$store.soundLayers.currentIndex !== index ? $dispatch('carousel-goto', index) : (!layer.isDraft && $store.soundLayers.toggleMute(layer))"
-                x-text="(isOriginalMix && $store.soundLayers.layers.length === 1) ? 'SINGLE' : (index + 1)"></button>
+                @click="$store.soundLayers.currentIndex !== index ? $dispatch('carousel-goto', index) : (!layer.isDraft && $store.soundLayers.toggleMute(layer))">
+            <span data-layer-label x-text="(isOriginalMix && $store.soundLayers.layers.length === 1) ? 'SINGLE' : (index + 1)"></span>
+        </button>
     </template>
     <!-- Adds an empty layer and rides the carousel over to it. The goto is
          dispatched from here rather than from the store so the store stays out
@@ -28,11 +29,11 @@ would still be inside the width it measures.
          c-core-sound-carousel installs. -->
     <template x-if="$store.soundLayers.canAddLayer">
         <button type="button"
-                class="font-mono join-item btn-sm btn btn-neutral border-none w-7.5 h-7 rounded-none text-base font-light text-gray-300"
+                class="font-mono join-item btn-sm btn btn-neutral border-none w-[var(--indicator-width,1.875rem)] px-0 h-7 rounded-none text-base font-light text-gray-300"
                 aria-label="Add a layer"
                 title="Add a layer"
                 :class="$store.soundLayers.swappingLayer ? '!bg-neutral-content !text-neutral/40 pointer-events-none transition-none' : ''"
                 :style="$store.soundLayers.swappingLayer ? '' : 'opacity: 0.75;'"
-                @click="$store.soundLayers.addBlankLayer().then(layer => layer && $dispatch('carousel-goto', $store.soundLayers.currentIndex))">+</button>
+                @click="$store.soundLayers.addBlankLayer().then(layer => layer && $dispatch('carousel-goto', $store.soundLayers.currentIndex))"><span data-layer-label>+</span></button>
     </template>
 </div>

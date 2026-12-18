@@ -18,6 +18,8 @@ from core.player_mix import player_mix
 from core.predict import Algorithm
 from library.models import SoundMix
 
+from .views_playing import MAX_MANUAL_LAYERS
+
 
 ACTIONS = (
     "algorithm", "extend", "take-control", "return-to-algorithm", "gain", "gains", "add", "remove",
@@ -49,8 +51,8 @@ class PlayingTests(TestCase):
             username="other", email="other@example.org", is_staff=True, is_superuser=True,
         )
         cls.sounds = [
-            Sound.objects.create(title=f"Loop {i}", embeddings=[0] * 5, published=True)
-            for i in range(MAX_ALGORITHM_LAYERS + 1)
+            Sound.objects.create(title=f"Loop {i}", embeddings=[0] * 5, published=True, duration=30)
+            for i in range(MAX_MANUAL_LAYERS + 1)
         ]
         cls.outside = Sound.objects.create(title="Outside", embeddings=[0] * 5, published=True)
         cls.draft = Sound.objects.create(title="Unpublished loop", embeddings=[0] * 5)
@@ -339,6 +341,7 @@ class PlayingTests(TestCase):
         self.assertEqual(self.player.control_mode, "algorithm")
         self.assertEqual(self.precondition(self.state()), self.expected)
 
+    @override_settings(SOUND_MAX_SECONDS=180)
     def test_add_enforces_program_publication_uniqueness_and_limit(self):
         self.assertCountEqual(eligible_sounds(self.player), self.sounds)
         for sound in (self.first, self.draft, self.outside):
@@ -347,8 +350,70 @@ class PlayingTests(TestCase):
         for sound in self.sounds[1:-1]:
             self.post("add", sound_id=sound.pk)
         self.post("add", 400, sound_id=self.sounds[-1].pk)
-        self.assertEqual(len(self.player.playing.layers), MAX_ALGORITHM_LAYERS)
+        self.assertEqual(len(self.player.playing.layers), 8)
         self.assertEqual(self.player.playing.layers[-1].sound_gain, 1)
+        self.assertEqual(MAX_ALGORITHM_LAYERS, 5)
+
+    @override_settings(SOUND_MAX_SECONDS=50)
+    def test_eight_short_layers_can_be_added_saved_and_loaded_at_the_duration_limit(self):
+        # Seven 30-second loops plus a 40-second player-only loop = 5 × 50.
+        local = Sound.objects.create(
+            title="Local", private_player=self.player, duration=40, embeddings=[0] * 5,
+        )
+        for sound in self.sounds[1:7] + [local]:
+            self.post("add", sound_id=sound.pk)
+        saved = self.post("save-mix", title="Eight short loops")["saved_mix"]
+        playing = self.client.get(self.urls["playing"], HTTP_HX_REQUEST="true")
+        library = self.client.get(self.urls["library"], HTTP_HX_REQUEST="true")
+        self.assertContains(playing, 'data-max-layers="8"')
+        self.assertContains(library, 'data-max-layers="8"')
+        self.assertContains(library, saved["title"])
+        self.post("stop")
+        self.post("load-mix", mix_id=saved["id"])
+        self.assertEqual(
+            [layer.sound_id for layer in self.player.playing.layers],
+            [sound.pk for sound in self.sounds[:7]] + [local.pk],
+        )
+        self.assertFalse(self.player.stopped_mix)
+        self.assertEqual(len(player_mix(self.player)["layers"]), 8)
+
+    @override_settings(SOUND_MAX_SECONDS=40)
+    def test_long_or_unknown_layers_cannot_exceed_the_receiver_budget_on_add_or_load(self):
+        # Four 30-second loops plus an unknown length leave 40 seconds.
+        Sound.objects.filter(pk=self.sounds[4].pk).update(duration=None)
+        sixth = self.sounds[5]
+        Sound.objects.filter(pk=sixth.pk).update(duration=40.1)
+        for sound in self.sounds[1:5]:
+            self.post("add", sound_id=sound.pk)
+        self.post("gain", sound_id=self.first.pk, gain=0)
+        before = self.expected
+        too_long = self.mix("Too long", self.sounds[:6])
+        for action, data in (("add", {"sound_id": sixth.pk}), ("load-mix", {"mix_id": too_long.pk})):
+            with self.subTest(action=action):
+                error = self.post(action, 400, **data)["error"]
+                self.assertIn("200 seconds", error)
+                self.assertIn("40 seconds each", error)
+                self.assertEqual(self.precondition(self.state()), before)
+                self.assertEqual(len(self.player.playing.layers), 5)
+        Sound.objects.filter(pk=sixth.pk).update(duration=None)
+        self.post("add", sound_id=sixth.pk)
+        self.assertEqual(len(self.player.playing.layers), 6)
+
+    @override_settings(SOUND_MAX_SECONDS=10)
+    def test_long_legacy_mixes_still_allow_gain_save_and_resume(self):
+        original = self.mix("Long five", self.sounds[:5])
+        self.post("load-mix", mix_id=original.pk)
+        legacy = self.player.playing
+        legacy.add_layer(self.sounds[5].pk)
+        self.player.update(legacy)
+        self.expected = self.precondition(self.state())
+        self.post("gain", sound_id=self.first.pk, gain=.25)
+        saved = self.post("save-mix", title="Long six")["saved_mix"]
+        held = self.player.playing
+        self.post("stop")
+        self.post("load-mix", 400, mix_id=saved["id"])
+        self.post("resume")
+        self.assertEqual(self.player.playing, held)
 
     def test_remove_only_edits_the_mix_and_is_not_stop(self):
         saved = self.mix("Keep", [self.first])
@@ -470,6 +535,7 @@ class PlayingTests(TestCase):
         self.post("stop")
         self.post("resume")
         self.assertEqual(self.player.playing, legacy)
+        self.post("save-mix", 400, title="Too many")
         self.post("gains", gains={sound.pk: .33 for sound in self.sounds})
         self.assertTrue(all(layer.sound_gain == .33 for layer in self.player.playing.layers))
 

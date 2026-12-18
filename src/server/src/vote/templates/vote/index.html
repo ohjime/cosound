@@ -59,7 +59,7 @@
                     {% endif %}
                 {% endif %}
                 <div data-vote-card-spacing class="flex w-full flex-col items-center" style="{% if program %}margin-top: {{ program.post.vote_card_gap }}px; margin-bottom: {{ program.post.vote_tabs_gap }}px{% else %}margin-top: 24px; margin-bottom: 44px{% endif %}">
-                    <c-vote-display :layers="layers" :program="program" :choice="choice" :sleeping="sleeping" :throttle_seconds_left="throttle_seconds_left" />
+                    {% include "vote/index.html#display" %}
                 </div>
                 <div x-data="voteInfoTabs('{% if program %}description{% else %}about{% endif %}', '{% if program %}{{ dom_id|escapejs }}{% endif %}')"
                      @auth-success.window="if (active === 'comments') refreshVoters()"
@@ -137,6 +137,14 @@
 
 {% partialdef tab_about %}
     <c-app-about-article />
+{% endpartialdef %}
+
+{% partialdef display %}
+    <c-vote-display :layers="layers" :program="program" :choice="choice" :sleeping="sleeping" :throttle_seconds_left="throttle_seconds_left" />
+{% endpartialdef %}
+
+{% partialdef active_card %}
+    <c-vote-card :layers="layers" :throttle_seconds_left="throttle_seconds_left" />
 {% endpartialdef %}
 
 {% partialdef post_login %}

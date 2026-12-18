@@ -7,7 +7,7 @@
             :disabled="secondsLeft > 0 || playerSleeping"
             {% if throttle_seconds_left %}style="display: none" disabled{% endif %}
             class="vote-submit btn btn-sm col-start-1 row-start-1 h-9 w-full gap-2 px-2 text-base font-extrabold max-[260px]:px-1 max-[260px]:text-xs"
-            hx-post="{% url 'vote:submit_vote' %}?{{ request.GET.urlencode }}"
+            hx-post="{% url 'vote:submit_vote' %}?{% firstof vote_query request.GET.urlencode %}"
             :hx-vals="submissionPayload" hx-trigger="vote:submit" hx-swap="none" hx-disabled-elt="this" hx-request='{"timeout":20000}'
             @click="if (requestVote()) $dispatch('vote:submit')"
             @htmx:before-request="beginVoteSubmission()"

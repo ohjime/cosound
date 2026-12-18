@@ -45,7 +45,7 @@ artist, story and tags.
             x-init="$nextTick(() => htmx.process($el))"
             hx-on:htmx:before-swap="document.querySelectorAll('#card-figure, #card-body').forEach(el => el.classList.add('htmx-swapping'))"
             @click="$store.soundLayers.currentIndex = index; $store.soundLayers.swappingLayer = true" {% else %}
-            disabled {% endif %}>
+            :disabled="!$store.soundLayers.isRoom" @click="$store.soundLayers.isRoom && $store.soundLayers.addBlankLayer()" {% endif %}>
             <span
                 class="relative z-10 flex size-20 items-center justify-center rounded-full border-2 border-current bg-black/35 px-2 text-base leading-tight opacity-90 shadow-lg backdrop-blur-sm transition">
                 Empty Layer
@@ -55,7 +55,7 @@ artist, story and tags.
                 {% if swap_url %}
                 Press here to add a sound
                 {% else %}
-                No sound here yet
+                <span x-text="$store.soundLayers.isRoom ? 'Choose a sound' : 'No sound here yet'">No sound here yet</span>
                 {% endif %}
             </span>
         </button>

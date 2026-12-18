@@ -4,13 +4,35 @@ export function installHomeTabMotion(doc = document, win = window, htmx = win.ht
     const pending = new WeakMap();
     const requests = new WeakMap();
     const observers = new WeakMap();
-    const fadeDuration = 150;
+    const fadeDuration = 150; // Home exit, including time for a slow loader to fade
+    const slowDelay = 2000;
     const motion = () => !win.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const announce = (group, message, error = false) => {
         const status = group.parentElement.querySelector('[data-home-tab-status]');
         if (!status) return;
         status.textContent = message;
         status.classList.toggle('sr-only', !error);
+        const recovery = group.parentElement.querySelector('[data-tab-recovery]');
+        if (recovery) recovery.hidden = !error;
+    };
+    const reportFailure = (group, tab, xhr, redirected) => {
+        const recovery = group.parentElement.querySelector('[data-tab-recovery]');
+        if (!recovery) return announce(group, 'Could not load that tab. Try again.', true);
+        const name = tab.getAttribute('aria-label');
+        const gated = redirected || [401, 403, 404].includes(xhr.status);
+        let message = `${name} didn’t respond. Check your connection.`;
+        if (gated) message = `Check your sign-in to open ${name}.`;
+        else if (xhr.status === 429) message = 'Too many requests. Wait a moment before trying again.';
+        else if (xhr.status >= 400) message = `${name} is unavailable (HTTP ${xhr.status}).`;
+        else if (xhr.status) message = `The server didn’t return the ${name} panel.`;
+        announce(group, message, true);
+        const open = recovery.querySelector('[data-tab-open]');
+        open.href = gated ? open.dataset.playerUrl : tab.getAttribute('hx-get');
+        open.textContent = gated ? 'Open player sign-in' : `Open ${name} as a page`;
+        recovery.querySelector('[data-tab-retry]').onclick = () => {
+            tab.focus();
+            tab.click();
+        };
     };
     const choose = (group, tab) => {
         if (!tab) return;
@@ -52,10 +74,37 @@ export function installHomeTabMotion(doc = document, win = window, htmx = win.ht
         state.group.dataset.homeTabPhase = phase;
     };
     const finish = (state) => {
+        setPhase(state, 'entering');
         state.target.removeAttribute('aria-busy');
         state.target.inert = false;
         delete state.group.dataset.homeTabPhase;
         pending.delete(state.group);
+    };
+    // Fetch and fade the current panel in parallel. Only slow requests
+    // have a second exit, for the loader. A later press can cancel either.
+    const afterExit = (state, callback) => {
+        state.ready = true;
+        win.clearTimeout(state.timer);
+        const now = win.performance.now();
+        if (state.target.dataset.homeTabPhase === 'waiting') state.exitAt = now + fadeDuration;
+        setPhase(state, 'leaving');
+        const commit = () => { if (current(state)) callback(); };
+        if (motion() && state.exitAt > now) state.timer = win.setTimeout(commit, state.exitAt - now);
+        else commit();
+    };
+    const restore = (state, failed = false) => {
+        const { group, tab, xhr, redirected } = state;
+        const loaded = loadedTab(group);
+        if (loaded) {
+            state.tab = loaded;
+            loaded.checked = true;
+            choose(group, loaded);
+        }
+        afterExit(state, () => {
+            finish(state);
+            if (failed) reportFailure(group, tab, xhr, redirected);
+            else announce(group, `${loaded.getAttribute('aria-label')} loaded`);
+        });
     };
     // htmx:confirm runs before hx-sync aborts the old request. Retire that
     // request first, so its synchronous afterRequest cannot restore the old
@@ -69,16 +118,19 @@ export function installHomeTabMotion(doc = document, win = window, htmx = win.ht
             event.preventDefault(); // A radio press can emit both click and change.
             return;
         }
-        if (prior) pending.delete(group);
-        if (tab !== loadedTab(group)) return;
+        if (tab !== loadedTab(group)) {
+            if (prior) {
+                win.clearTimeout(prior.timer);
+                pending.delete(group);
+            }
+            return;
+        }
         // Returning to the visible panel cancels the switch in place. Do not
         // replace the card, its fader draft or a library upload with a refetch.
         event.preventDefault();
         if (prior) {
-            delete prior.target.dataset.homeTabPhase;
-            finish(prior);
+            restore(prior);
             prior.xhr.abort();
-            announce(group, `${tab.getAttribute('aria-label')} loaded`);
         }
         align(group);
     });
@@ -88,7 +140,10 @@ export function installHomeTabMotion(doc = document, win = window, htmx = win.ht
         if (!group || !tab.matches('[data-home-tab]') || detail.target?.id !== 'tab_content') return;
         const prior = pending.get(group);
         if (prior) win.clearTimeout(prior.timer);
-        const state = { tab, group, xhr: detail.xhr, target: detail.target, ready: false, started: win.performance.now() };
+        const state = {
+            tab, group, xhr: detail.xhr, target: detail.target, ready: false,
+            dashboard: group.hasAttribute('data-dashboard-tabs'), exitAt: win.performance.now() + fadeDuration,
+        };
         pending.set(group, state);
         requests.set(detail.xhr, state);
         tab.checked = true;
@@ -98,40 +153,57 @@ export function installHomeTabMotion(doc = document, win = window, htmx = win.ht
         state.target.setAttribute('aria-busy', 'true');
         state.target.inert = true;
         announce(group, `Loading ${tab.getAttribute('aria-label')}`);
+        if (state.dashboard) {
+            state.timer = win.setTimeout(() => {
+                if (current(state) && !state.ready) setPhase(state, 'waiting');
+            }, slowDelay);
+        }
     });
+    // Do not let an HTMX redirect discard a mounted editor or upload. The
+    // manager can open the canonical player page to sign in again.
+    doc.addEventListener('htmx:beforeOnLoad', event => {
+        const { xhr } = event.detail;
+        const state = requests.get(xhr);
+        if (!state?.dashboard) return;
+        // django-htmx's error-page handler replaces the entire document
+        // in debug mode. Tab errors have their own recovery UI and must
+        // never replace an editor, even after the session expires.
+        if (xhr.status >= 400) {
+            event.stopImmediatePropagation();
+            event.preventDefault();
+            return;
+        }
+        if (!current(state)) return event.preventDefault();
+        if (['HX-Redirect', 'HX-Location', 'HX-Refresh'].some(name => xhr.getResponseHeader(name))) {
+            state.redirected = true;
+            event.preventDefault();
+        }
+    }, { capture: true });
     doc.addEventListener('htmx:beforeSwap', ({ detail }) => {
         const state = requests.get(detail.xhr);
-        if (!state || !detail.shouldSwap || detail.isError || detail.target !== state.target) return;
+        if (!state) return;
+        const allowed = detail.shouldSwap && !detail.isError && detail.target === state.target;
         detail.shouldSwap = false;
-        if (!current(state)) return;
-        state.ready = true;
-        setPhase(state, 'leaving');
-        const commit = () => {
-            if (!current(state)) return;
+        if (!allowed || !current(state) || state.ready) return;
+        const name = state.tab.id.replace('home-tab-', '');
+        // A login page or a full document can arrive as HTTP 200. Only
+        // dashboard/panel.html for the requested tab may replace a draft.
+        if (state.dashboard) {
+            const panel = /^\s*<div\b[^>]*\sdata-dashboard-tab\s*=\s*["'](\w+)["']/i.exec(detail.serverResponse);
+            if (panel?.[1] !== name) return;
+        }
+        afterExit(state, () => {
             htmx.swap(state.target, detail.serverResponse, { swapStyle: 'innerHTML' }, {
                 contextElement: state.tab,
                 eventInfo: detail,
             });
-            state.group.dataset.homeTabLoaded = state.tab.id.replace('home-tab-', '');
-            setPhase(state, 'entering');
+            state.group.dataset.homeTabLoaded = name;
             finish(state);
             announce(state.group, `${state.tab.getAttribute('aria-label')} loaded`);
-        };
-        // A timed exit on the dashboard hides the still-mounted player,
-        // delays controls and leaves a window for another press mid-swap.
-        const remaining = !state.group.hasAttribute('data-dashboard-tabs') && motion()
-            ? Math.max(0, fadeDuration - (win.performance.now() - state.started)) : 0;
-        if (remaining > 0) state.timer = win.setTimeout(commit, remaining);
-        else commit();
+        });
     });
     doc.addEventListener('htmx:afterRequest', ({ detail }) => {
         const state = requests.get(detail.xhr);
-        if (!state || !current(state) || state.ready) return;
-        const loaded = loadedTab(state.group);
-        if (loaded) loaded.checked = true;
-        choose(state.group, loaded);
-        delete state.target.dataset.homeTabPhase;
-        finish(state);
-        announce(state.group, 'Could not load that tab. Try again.', true);
+        if (state && current(state) && !state.ready) restore(state, true);
     });
 }

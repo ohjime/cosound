@@ -22,6 +22,8 @@ from .permissions import can_operate
 from .state import algorithm_enabled, build_player_state, sound_card_info
 from .views import dashboard_required, render_tab
 
+MAX_MANUAL_LAYERS = 8
+
 
 def _discussion(request, player):
     return build_discussion_context(
@@ -42,7 +44,7 @@ def _mix_choices(user, sounds):
                 filter=Q(cosound__soundlayer__sound_id__in=sounds),
             ),
         )
-        .filter(size=F("available"), size__range=(1, MAX_ALGORITHM_LAYERS))
+        .filter(size=F("available"), size__range=(1, MAX_MANUAL_LAYERS))
         .order_by("-updated_at").values("id", "title")
     )
 
@@ -71,9 +73,9 @@ def playing(request, player):
     sounds = eligible_sounds(player)
     return render_tab(
         request, player, "playing",
-        algorithm_enabled=algorithm_enabled(player),
         sounds=_picker(player, sounds),
-        max_layers=MAX_ALGORITHM_LAYERS,
+        max_layers=MAX_MANUAL_LAYERS,
+        sleep_layers=range(player.program.algorithm_min_layers),
         room_heading=_heading(player),
         **_discussion(request, player),
     )
@@ -106,19 +108,30 @@ def _id(data, key):
 
 
 def _check_sounds(player, ids):
-    available = (
+    durations = dict(
         eligible_sounds(player).select_for_update().filter(pk__in=ids)
-        .order_by("pk").values_list("pk", flat=True)
+        .order_by("pk").values_list("pk", "duration")
     )
-    if set(available) != set(ids):
+    if durations.keys() != set(ids):
         raise ValidationError("A sound is unavailable for this player.")
+    return durations
 
 
-def _check_mix(player, layers):
-    ids = [layer.sound_id for layer in layers]
-    if not 1 <= len(ids) <= MAX_ALGORITHM_LAYERS or len(set(ids)) != len(ids):
-        raise ValidationError(f"Choose a mix of 1 to {MAX_ALGORITHM_LAYERS} distinct sounds.")
-    _check_sounds(player, ids)
+def _check_mix(player, ids, *, for_playback):
+    if not 1 <= len(ids) <= MAX_MANUAL_LAYERS or len(set(ids)) != len(ids):
+        raise ValidationError(f"Choose a mix of 1 to {MAX_MANUAL_LAYERS} distinct sounds.")
+    durations = _check_sounds(player, ids)
+    if for_playback and len(ids) > MAX_ALGORITHM_LAYERS:
+        # Receivers keep whole loops in memory. Include muted layers since
+        # the manager can turn them back up without loading another mix.
+        clip = settings.SOUND_MAX_SECONDS
+        limit = MAX_ALGORITHM_LAYERS * clip
+        total = sum(seconds if seconds is not None and seconds > 0 else clip for seconds in durations.values())
+        if total > limit:
+            raise ValidationError(
+                f"For more than {MAX_ALGORITHM_LAYERS} layers, use shorter sounds. "
+                f"Combined length must be at most {limit} seconds. Unknown lengths count as {clip} seconds each."
+            )
 
 
 def _save_mix(user, player, title):
@@ -126,7 +139,7 @@ def _save_mix(user, player, title):
         raise ValidationError("Enter a mix name up to 255 characters.")
     title = title.strip()
     layers = player.playing.layers
-    _check_mix(player, layers)
+    _check_mix(player, [layer.sound_id for layer in layers], for_playback=False)
     cosound = Cosound.get_or_create_from_layers([(layer.sound_id, layer.sound_gain) for layer in layers])
     owned = SoundMix.objects.filter(creator=user)
     if title and owned.filter(title__iexact=title).exclude(cosound=cosound).exists():
@@ -169,9 +182,13 @@ def _edit_mix(player, user, action, data):
         sound_id = _id(data, "sound_id")
         layer = next((item for item in layers if item.sound_id == sound_id), None)
         if action == "add":
-            if layer or len(layers) >= MAX_ALGORITHM_LAYERS:
-                raise ValidationError(f"Add up to {MAX_ALGORITHM_LAYERS} different sounds.")
-            _check_sounds(player, [sound_id])
+            if layer or len(layers) >= MAX_MANUAL_LAYERS:
+                raise ValidationError(f"Add up to {MAX_MANUAL_LAYERS} different sounds.")
+            if len(layers) >= MAX_ALGORITHM_LAYERS:
+                ids = [item.sound_id for item in layers] + [sound_id]
+                _check_mix(player, ids, for_playback=True)
+            else:
+                _check_sounds(player, [sound_id])
             player.playing.add_layer(sound_id)
         elif layer is None:
             raise ValidationError("This sound is no longer in the mix.")
@@ -200,11 +217,11 @@ def _edit_mix(player, user, action, data):
         if saved is None:
             raise ValidationError("Mix unavailable.")
         player.playing = Prediction.new()
-        for layer in saved.cosound.soundlayer_set.order_by("pk")[:MAX_ALGORITHM_LAYERS + 1]:
+        for layer in saved.cosound.soundlayer_set.order_by("pk")[:MAX_MANUAL_LAYERS + 1]:
             if not 0 <= layer.gain <= 1:
                 raise ValidationError("This mix contains an invalid gain.")
             player.playing.add_layer(layer.sound_id, float(layer.gain))
-        _check_mix(player, player.playing.layers)
+        _check_mix(player, [layer.sound_id for layer in player.playing.layers], for_playback=True)
     else:
         raise Http404
     if action != "stop":

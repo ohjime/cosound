@@ -1,6 +1,13 @@
-<div data-vote-reactions role="group" aria-label="Choose your vote"
+<c-vars resting="" />
+<div {% if resting %}data-sleep-indicator aria-hidden="true"{% else %}data-vote-reactions role="group" aria-label="Choose your vote"{% endif %}
      class="mx-6 grid h-14 min-w-0 shrink-0 grid-cols-[minmax(0,min(24%,2.25rem))_minmax(0,1fr)_minmax(0,min(24%,2.25rem))] items-center gap-[min(2%,0.5rem)]">
-    <c-vote-reaction value="0" label="Dislike" />
-    <div data-vote-color-line aria-hidden="true" class="vote-reaction-line h-2 w-full min-w-0 rounded-full"></div>
-    <c-vote-reaction value="1" label="Like" />
+    {% if resting %}
+        <span data-sleep-dot class="size-7 max-w-full justify-self-center"></span>
+        <span data-sleep-line class="vote-reaction-line relative h-2 w-full min-w-0 rounded-full"></span>
+        <span data-sleep-dot class="size-7 max-w-full justify-self-center"></span>
+    {% else %}
+        <c-vote-reaction value="0" label="Dislike" />
+        <div data-vote-color-line aria-hidden="true" class="vote-reaction-line h-2 w-full min-w-0 rounded-full"></div>
+        <c-vote-reaction value="1" label="Like" />
+    {% endif %}
 </div>

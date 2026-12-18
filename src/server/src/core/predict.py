@@ -28,16 +28,23 @@ def _program_audio(program):
     return program.collection.published().exclude(file="")
 
 
+def operator_control_active(player: Player) -> bool:
+    """Read the effective hold without releasing expired control on a page view."""
+    return player.control_mode == "operator" and (
+        player.control_hold_until is None or player.control_hold_until > timezone.now()
+    )
+
+
 def _operator_gate(player: Player, *, awakening: bool) -> int | None:
     """Check control under the player row lock, before any lifecycle writes.
 
     An NFC tap may acknowledge a held mix, but cannot repair it or undo Stop.
     Return None to let the configured policy run, including on expiry.
     """
+    if operator_control_active(player):
+        return int(awakening and not player.sleeping and bool(player.playing))
     if player.control_mode != "operator":
         return None
-    if player.control_hold_until is None or player.control_hold_until > timezone.now():
-        return int(awakening and not player.sleeping and bool(player.playing))
 
     player.control_mode = "algorithm"
     player.control_hold_until = None

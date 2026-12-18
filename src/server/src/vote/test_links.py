@@ -6,7 +6,7 @@ from django.contrib import admin
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 
-from core.models import Manager, Player, Prediction, Sound, User
+from core.models import Listener, ListenerPresence, Manager, Player, Prediction, Sound, User
 from vote.admin import PlayerAdmin
 from vote.links import vote_key, vote_url
 from vote.models import Vote
@@ -18,12 +18,15 @@ class VoteLinkTests(TestCase):
         cls.owner = User.objects.create_user(username="host", email="host@example.org")
         manager = Manager.objects.create(user=cls.owner, name="Venue manager")
         cls.player = Player.objects.create(manager=manager, name="Venue")
-        sound = Sound.objects.create(title="Rain", published=True, embeddings=[0] * 5)
-        private = Sound.objects.create(title="Private recording", private_player=cls.player, embeddings=[0] * 5)
-        cls.player.program.collection.add(sound)
+        cls.sound = Sound.objects.create(title="Rain", file="sounds/rain.wav", published=True, embeddings=[0] * 5)
+        cls.private = Sound.objects.create(
+            title="Private recording", private_player=cls.player, file="sounds/private.wav",
+            published=True, embeddings=[0] * 5,
+        )
+        cls.player.program.collection.add(cls.sound)
         mix = Prediction.new()
-        mix.add_layer(sound.pk, .5)
-        mix.add_layer(private.pk, .3)
+        mix.add_layer(cls.sound.pk, .5)
+        mix.add_layer(cls.private.pk, .3)
         cls.player.update(mix)
 
     @override_settings(OPERATOR_DASHBOARD_ENABLED=True)
@@ -87,6 +90,84 @@ class VoteLinkTests(TestCase):
         self.assertEqual(redirect.url, f"{link}#local-discussion-{self.player.program_id}")
         self.assertContains(self.client.get(discussion), "Hello")
 
+    def test_layers_only_returns_public_carousel_metadata_and_never_counts_as_a_visit(self):
+        post = self.player.program.post
+        post.publication_date = None
+        post.save(update_fields=["publication_date"])
+        self.sound.tags.add("Water")
+        url = reverse("vote:layers", query={"player": vote_key(self.player)})
+        # One player row, the public sounds with artists, and prefetched tags.
+        with self.assertNumQueries(3):
+            response = self.client.get(url)
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertEqual(response.json(), {"sleeping": False, "layers": [{
+            "kind": "layer", "sound_id": self.sound.pk, "sound_gain": .5, "gain": 50,
+            "sound_title": "Rain", "sound_artist": "", "artist_url": "", "artwork_url": "",
+            "flavor": "", "tags": "Water", "saved": False,
+        }]})
+        self.client.force_login(self.owner)
+        self.assertEqual(self.client.get(url).json(), response.json())
+        self.assertFalse(Listener.objects.exists())
+        listener = Listener.objects.create(user=self.owner)
+        listener.collection.add(self.sound, self.private)
+        presence = ListenerPresence.objects.create(player=self.player, listener=listener)
+        expected = response.json()
+        expected["layers"][0]["saved"] = True
+        self.assertEqual(self.client.get(url).json(), expected)
+        self.assertEqual(ListenerPresence.objects.get().visited_at, presence.visited_at)
+        self.assertFalse(Vote.objects.exists())
+
+    def test_card_refresh_keeps_the_voting_link_and_does_not_extend_presence(self):
+        self.client.force_login(self.owner)
+        listener = Listener.objects.create(user=self.owner)
+        presence = ListenerPresence.objects.create(player=self.player, listener=listener)
+        query = {"player": vote_key(self.player), "section": "hall", "choice": "0"}
+        response = self.client.get(reverse("vote:card", query=query))
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertContains(response, "data-vote-display")
+        self.assertContains(response, "section=hall")
+        self.assertContains(response, "choice=0")
+        self.assertContains(response, "Rain")
+        self.assertNotContains(response, "Private recording")
+        self.assertNotContains(response, "data-vote-panels")
+        self.assertEqual(ListenerPresence.objects.get().visited_at, presence.visited_at)
+        self.assertEqual(self.client.get(reverse("vote:card")).status_code, 404)
+
+    def test_layers_is_get_only_and_never_wakes_a_sleeping_player(self):
+        url = reverse("vote:layers")
+        for params in ({}, {"player": "unknown"}, {"player": vote_key(self.player) + "x"}):
+            self.assertEqual(self.client.get(url, params).status_code, 404)
+        valid = reverse("vote:layers", query={"player": vote_key(self.player)})
+        self.assertEqual(self.client.post(valid).status_code, 405)
+        self.player.update(Prediction.new())
+        self.assertEqual(self.client.get(valid).json(), {"sleeping": True, "layers": []})
+        self.player.refresh_from_db()
+        self.assertTrue(self.player.sleeping)
+        self.assertFalse(ListenerPresence.objects.exists())
+
+    def test_explicit_activation_cannot_reveal_a_held_private_mix(self):
+        self.client.force_login(self.owner)
+        self.player.control_mode = "operator"
+        self.player.save(update_fields=["control_mode"])
+        private_mix = Prediction.new()
+        private_mix.add_layer(self.private.pk)
+        self.player.update(private_mix)
+        query = {"player": vote_key(self.player)}
+        self.assertEqual(
+            self.client.get(reverse("vote:layers"), query).json(), {"sleeping": False, "layers": []},
+        )
+        response = self.client.post(
+            reverse("vote:submit_vote", query=query), {"activation": "1"}, HTTP_HX_REQUEST="true",
+        )
+        self.assertEqual(response.content, b"")
+        self.assertNotIn("HX-Retarget", response)
+        self.assertEqual(set(json.loads(response["HX-Trigger"])), {"player-activation-unavailable"})
+        self.assertNotIn(self.private.title, response["HX-Trigger"])
+        self.assertFalse(ListenerPresence.objects.exists())
+        self.assertFalse(Vote.objects.exists())
+        self.player.refresh_from_db()
+        self.assertEqual(self.player.playing, private_mix)
+
     def test_signed_key_does_not_bypass_publication_checks(self):
         post = self.player.program.post
         post.publication_date = None
@@ -115,3 +196,9 @@ class VoteLinkTests(TestCase):
         self.player.save(update_fields=["token"])
         self.assertNotEqual(key, vote_key(self.player))
         self.assertIsNone(self.client.get(reverse("vote:vote"), {"player": key}).context["player"])
+        self.assertEqual(self.client.get(reverse("vote:layers"), {"player": key}).status_code, 404)
+        stale = self.client.post(
+            reverse("vote:submit_vote", query={"player": key}), {"activation": "1"}, HTTP_HX_REQUEST="true",
+        )
+        self.assertEqual(set(json.loads(stale["HX-Trigger"])), {"player-activation-unavailable"})
+        self.assertEqual(stale.content, b"")

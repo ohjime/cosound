@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { voteDisplay } from "./vote-display.js";
+import { followNextMix, voteDisplay } from "./vote-display.js";
 
 const layers = [
     { sound_id: 11, sound_title: "Rain", sound_artist: "Artist", sound_gain: 0.35, saved: false },
@@ -87,7 +87,7 @@ test("empty and malformed predictions remain safe to render", () => {
     assert.equal(display.currentSlide, null);
     assert.deepEqual(display.carouselSlides, []);
     assert.equal(display.isEmpty, true);
-    assert.equal(display.activationMode, false);
+    assert.equal(display.playerSleeping, false);
     assert.equal(display.isFirst, true);
     assert.equal(display.isLast, true);
     assert.deepEqual(JSON.parse(JSON.parse(display.savePayload()).layers), []);
@@ -131,21 +131,22 @@ test("sleeping metadata enables activation even when stale layers are present", 
     display.init();
 
     assert.equal(display.playerSleeping, true);
-    assert.equal(display.activationMode, true);
     assert.deepEqual(display.carouselSlides, []);
 });
 
-test("activation success keeps the confirmation view and accepts fresh layers", () => {
+test("activation opens the first real layer immediately and honors an existing cooldown", () => {
     const display = voteDisplay([], true);
-    display.handlePlayerActivated({ layers });
+    display.handlePlayerActivated({ layers, seconds_left: 17 });
+    display.destroy();
 
     assert.equal(display.playerSleeping, false);
-    assert.equal(display.activationMode, true);
-    assert.equal(display.activationComplete, true);
     assert.equal(display.activationError, "");
     assert.deepEqual(display.layers, layers);
     assert.notEqual(display.layers[0], layers[0]);
-    assert.deepEqual(display.carouselSlides, []);
+    assert.equal(display.currentLayer.sound_title, "Rain");
+    assert.deepEqual(display.carouselSlides.map(slide => slide.indicatorLabel), ["1", "2"]);
+    assert.equal(display.secondsLeft, 17);
+    assert.equal(display.requestVote(), false);
 });
 
 test("a room that sleeps after rendering an active card keeps its normal carousel when woken", () => {
@@ -154,9 +155,7 @@ test("a room that sleeps after rendering an active card keeps its normal carouse
 
     display.handlePlayerActivated({ layers: replacement });
 
-    assert.equal(display.renderedActivationCard, false);
-    assert.equal(display.activationMode, false);
-    assert.equal(display.activationComplete, false);
+    assert.equal(display.playerSleeping, false);
     assert.deepEqual(
         display.carouselSlides.map((slide) => slide.kind),
         ["layer"],
@@ -172,15 +171,14 @@ test("an unavailable wake on an already-rendered active card reloads into activa
     display.handleActivationUnavailable();
 
     assert.equal(reloads, 1);
-    assert.equal(display.activationMode, false);
+    assert.equal(display.playerSleeping, false);
 });
 
 test("unavailable activation stays actionable and shows a calm message", () => {
     const display = voteDisplay([], true);
     display.handleActivationUnavailable({ message: "Add sounds to this room first." });
 
-    assert.equal(display.activationMode, true);
-    assert.equal(display.activationComplete, false);
+    assert.equal(display.playerSleeping, true);
     assert.equal(display.activationError, "Add sounds to this room first.");
     display.handleActivationUnavailable();
     assert.equal(display.activationError, "This room has no sounds available yet.");
@@ -190,12 +188,74 @@ test("anonymous vote authentication errors stay on the vote presentation", () =>
     const display = voteDisplay(layers);
     display.handleVoteAuthUnavailable({ message: "Try that vote again." });
 
-    assert.equal(display.activationMode, false);
+    assert.equal(display.playerSleeping, false);
     assert.equal(display.voteError, "Try that vote again.");
     display.handleVoteSuccess();
     assert.equal(display.voteError, "");
 });
 
+
+test("mix changes preserve the selection on gain edits and select an added sound", () => {
+    const display = voteDisplay(layers);
+    display.secondsLeft = 25;
+    display.select(1);
+    assert.equal(display.applyMix({ layers }), false);
+    const adjusted = [layers[0], { ...layers[1], sound_gain: 0.5 }];
+    assert.equal(display.applyMix({ layers: adjusted }), true);
+    assert.equal(display.currentLayer.sound_id, 22);
+    assert.equal(display.currentLayer.sound_gain, 0.5);
+    assert.equal(display.applyMix({ layers: [...adjusted, { sound_id: 33 }] }), true);
+    assert.equal(display.currentLayer.sound_id, 33);
+    assert.equal(display.secondsLeft, 25);
+    let reloaded = false;
+    display.reloadForActivation = () => { reloaded = true; return true; };
+    assert.equal(display.applyMix({ sleeping: true, layers: [] }), true);
+    assert.equal(reloaded, true);
+});
+
+test("voting follows the next mix while visible, retries a failed read, then stops", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const doc = Object.assign(new EventTarget(), { hidden: false });
+    const display = voteDisplay(layers);
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    let calls = 0;
+    t.mock.method(globalThis, "fetch", async () => {
+        calls++;
+        if (calls === 2) throw new Error("offline");
+        return Response.json({ layers: calls === 1 ? layers : [{ sound_id: 33 }] });
+    });
+    const stop = followNextMix("/layers", data => display.applyMix(data), doc);
+    t.after(stop);
+    await flush();
+    assert.equal(calls, 1);
+    doc.hidden = true;
+    doc.dispatchEvent(new Event("visibilitychange"));
+    t.mock.timers.tick(30000);
+    assert.equal(calls, 1);
+    doc.hidden = false;
+    doc.dispatchEvent(new Event("visibilitychange"));
+    await flush();
+    assert.equal(calls, 2);
+    assert.equal(display.currentLayer.sound_id, 11);
+    t.mock.timers.tick(10000);
+    await flush();
+    assert.equal(display.currentLayer.sound_id, 33);
+    t.mock.timers.tick(60000);
+    doc.dispatchEvent(new Event("visibilitychange"));
+    assert.equal(calls, 3);
+});
+
+test("leaving the card discards an in-flight mix update", async t => {
+    const doc = Object.assign(new EventTarget(), { hidden: false });
+    const request = Promise.withResolvers();
+    t.mock.method(globalThis, "fetch", () => request.promise);
+    let updates = 0;
+    const stop = followNextMix("/layers", () => { updates++; }, doc);
+    stop();
+    request.resolve(Response.json({ layers }));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(updates, 0);
+});
 
 test("tag links start neutral and an attempted submission shows a temporary hint", () => {
     for (const choice of ["0", "1"]) {

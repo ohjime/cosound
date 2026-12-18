@@ -114,6 +114,12 @@ and retest. The upload cap alone cannot guarantee a safe mixed catalog.
   test files. Compare against the current library's measured peak. Run five
   layers with spatial processing and reverb, then swap
   all five for five others repeatedly, with both cold and warm caches.
+- [ ] Test a manual eight-layer mix and a swap to eight different sounds.
+  For six to eight layers the server limits new additions and loads to the
+  combined duration of five maximum-length uploads, including muted tracks.
+  At the default setting, eight loops averaging 112.5 seconds reach that
+  limit. Check CPU load, memory and missed buffers on the Pi with effects
+  enabled. The same total duration still leaves more simultaneous voices.
 - [ ] On-time arrivals reach target at 0, 2, 8 and 30 s from `effective_at`.
   Check late starts, recovery after a device gap and wake-up for a local
   ramp from silence. Verify continued loop phase, actual output and reporting.

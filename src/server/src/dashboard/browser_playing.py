@@ -17,6 +17,7 @@ from playwright.async_api import async_playwright, expect
 
 from core.models import Manager, Player, Prediction, Sound, SpatialSpeaker, User
 from receivers.models import ReceiverStatus
+from vote.models import Vote
 
 from .browser_gate import local_server
 
@@ -86,6 +87,12 @@ class DashboardBrowserCase(TransactionTestCase):
             )
             try:
                 yield browser
+                # Let outstanding local state and editor requests finish before
+                # closing Chromium and shutting down the loopback server.
+                await asyncio.gather(*(
+                    page.wait_for_load_state("networkidle")
+                    for context in browser.contexts for page in context.pages
+                ))
                 self.assertEqual(self.errors, [])
             finally:
                 await browser.close()
@@ -95,6 +102,7 @@ class PlayingBrowserTests(DashboardBrowserCase):
     async def test_tabs_follow_last_press_and_recover_from_restored_radio(self):
         async with self.browser() as browser:
             page = await self.open_page(browser, self.sessions[0])
+            await expect(page.locator("[data-post-fields]")).to_be_visible()
             group = page.locator("[data-dashboard-tabs]")
             system = group.get_by_role("radio", name="SYSTEM")
             playing = group.get_by_role("radio", name="PLAYING")
@@ -135,8 +143,11 @@ class PlayingBrowserTests(DashboardBrowserCase):
             release = asyncio.Event()
 
             async def slow_library(route):
+                # Delay delivery of the panel. Forwarding already-aborted
+                # requests on release creates a second, spurious disconnect.
+                response = await route.fetch()
                 await release.wait()
-                await route.continue_()
+                await route.fulfill(response=response)
 
             await page.route(self.url("library"), slow_library)
             try:
@@ -157,6 +168,7 @@ class PlayingBrowserTests(DashboardBrowserCase):
             await playing.click()
             await settled("playing")
             await expect(page.get_by_role("slider", name="Gain for Rain")).to_be_visible()
+            await expect(page.locator("[data-post-fields]")).to_be_visible()
 
     async def test_card_survives_a_delayed_dashboard_bundle_on_direct_visit(self):
         async with self.browser() as browser:
@@ -171,13 +183,144 @@ class PlayingBrowserTests(DashboardBrowserCase):
             await page.route("**/vite/index-*.js", hold_bundle)
             try:
                 await page.reload(wait_until="commit")
-                await expect(page.locator("[data-empty-mix]")).to_be_visible()
-                await expect(page.locator("[data-room-title]")).to_have_text("Loading mix…")
+                await expect(page.get_by_role("slider", name="Gain for Rain", include_hidden=True)).to_be_visible()
+                await expect(page.locator("[data-room-card]")).to_have_attribute("inert", "")
+                await expect(page.locator("[data-empty-mix]")).to_be_hidden()
             finally:
                 release.set()
             await expect(page.locator("[data-empty-mix]")).to_be_hidden()
             await expect(page.get_by_role("slider", name="Gain for Rain")).to_be_visible()
             await expect(page.locator("[data-live-mix] [data-core-card]")).to_have_count(1)
+            await expect(page.locator("[data-post-fields]")).to_be_visible()
+
+            # A failed controls download still leaves the actual mix and a
+            # working link to recover the controls without going to admin.
+            await page.route("**/vite/index-*.js", lambda route: route.abort(), times=1)
+            await page.reload()
+            await expect(page.locator("[data-empty-mix]")).to_be_hidden()
+            await expect(page.locator("[data-live-mix] [data-core-card]")).to_be_visible()
+            await page.get_by_role("link", name="Reload player controls").click()
+            await expect(page.get_by_role("slider", name="Gain for Rain")).to_be_enabled()
+            await expect(page.locator("[data-dashboard-reload]")).to_be_hidden()
+
+    async def check_resting_copy(self, card):
+        await expect(card.locator("[data-room-title]")).to_be_visible()
+        await expect(card.locator("[data-room-title]")).to_have_text("Sleeping")
+        await expect(card.locator("[data-sleep-artist]")).to_have_text("Mr. Sleepy Head")
+        await expect(card.locator("[data-sleep-status]")).to_have_text("[ Rest ]")
+        await expect(card.locator("[data-room-note]")).to_have_text(
+            "This room is resting. Wake it up to start a soundscape from its collection."
+        )
+
+    async def check_sleep_preview(self, card, diameter):
+        marks = card.locator("[data-sleep-header] [data-sleep-mark]")
+        await expect(marks).to_have_text(["?"] * self.player.program.algorithm_min_layers)
+        await expect(card.locator("[data-sleep-pointer]")).to_have_count(0)
+        await self.check_resting_copy(card)
+        for selector, size in (("[data-room-title]", "20px"), ("[data-sleep-artist]", "16px")):
+            await expect(card.locator(selector)).to_be_visible()
+            await expect(card.locator(selector)).to_have_css("font-size", size)
+            await expect(card.locator(selector)).to_have_css("font-weight", "700")
+        dots = card.locator("[data-sleep-dot]")
+        await expect(dots).to_have_count(2)
+        self.assertEqual(await dots.evaluate_all("""dots => dots.map(dot => [
+            getComputedStyle(dot).width, getComputedStyle(dot, '::after').width
+        ])"""), [[diameter, "14px"]] * 2)
+        await expect(card.locator("[data-sleep-line]")).to_have_css("height", "8px")
+
+    async def click_wake(self, button, overlay, *, reduced=False):
+        await expect(overlay).to_be_hidden()
+        # Measure in the browser. Polling for visibility alone can add hundreds
+        # of milliseconds to an instant response and mask an early dismissal.
+        await overlay.evaluate("""el => {
+            const times = window.wakeTimes = [];
+            const samples = window.wakeSamples = [];
+            const entrances = window.labelEntrances = new Set();
+            const root = el.parentElement;
+            function sample() {
+                const label = root.querySelector('[data-layer-label]');
+                if (label) {
+                    const visible = getComputedStyle(label).visibility === 'visible';
+                    label.getAnimations().forEach(animation => entrances.add(animation));
+                    samples.push([performance.now(), visible ? Number(getComputedStyle(label).opacity) : 0,
+                        el.hidden ? 0 : Number(getComputedStyle(el).opacity)]);
+                }
+                if (!el.hidden) requestAnimationFrame(sample);
+            }
+            const watch = new MutationObserver(() => {
+                times.push(performance.now());
+                if (el.hidden) watch.disconnect();
+                else requestAnimationFrame(sample);
+            });
+            watch.observe(el, { attributes: true, attributeFilter: ['hidden'] });
+        }""")
+        await button.click()
+        await expect(overlay).to_be_visible()
+        await expect(overlay).to_contain_text("Waking up…")
+        if reduced:
+            self.assertEqual(await overlay.evaluate("el => el.getAnimations({subtree: true}).length"), 0)
+        await expect(overlay).to_be_hidden()
+        started, finished = await overlay.evaluate("() => window.wakeTimes")
+        self.assertGreaterEqual(finished - started, 820 if reduced else 1900)
+        if not reduced:
+            samples = await overlay.evaluate("() => window.wakeSamples")
+            self.assertGreaterEqual(samples[0][0] - started, 240)
+            self.assertEqual(await overlay.evaluate("() => window.labelEntrances.size"), 1)
+            # A visible final row before the stagger would jump back to zero.
+            opacity = [alpha for _, alpha, _ in samples]
+            self.assertEqual(opacity[0], 0)
+            self.assertEqual(opacity[-1], 1)
+            self.assertEqual(opacity, sorted(opacity))
+            self.assertTrue(any(0 < alpha < 1 and veil > 0 for _, alpha, veil in samples))
+            fade = [time for time, _, veil in samples if .1 < veil < .9]
+            self.assertGreater(fade[-1] - fade[0], 400)
+
+    async def test_slow_wake_failure_is_retryable_and_remote_sync_has_no_overlay(self):
+        self.player.playing = Prediction.new()
+        await self.player.asave(update_fields=["playing"])
+        async with self.browser() as browser:
+            page = await self.open_page(browser, self.sessions[0], reduced_motion="reduce")
+            remote = await self.open_page(browser, self.sessions[1])
+            overlay = page.locator("[data-room-card] [data-wake-overlay]")
+            wake = page.locator("[data-action=activate]")
+            url = self.url("wake")
+            release = asyncio.Event()
+            requests = []
+
+            async def unavailable(route):
+                requests.append(route.request.method)
+                await release.wait()
+                await route.fulfill(status=503, json={"error": "Please retry wake."})
+
+            await page.route(url, unavailable)
+            try:
+                async with page.expect_request(url):
+                    await wake.click()
+                await expect(overlay).to_be_visible()
+                await wake.evaluate("button => button.click()")
+                # Even past the full animation budget, a pending request must
+                # still own the overlay and block a second activation.
+                await asyncio.sleep(1.35)
+                await expect(overlay).to_be_visible()
+                self.assertEqual(requests, ["POST"])
+            finally:
+                release.set()
+            await expect(page.locator("[data-command-status]")).to_contain_text("Please retry wake.")
+            await expect(overlay).to_be_hidden()
+            await expect(wake).to_be_enabled()
+            await page.unroute(url, unavailable)
+
+            other = remote.locator("[data-room-card] [data-wake-overlay]")
+            await other.evaluate("""el => {
+                window.wakeCount = 0;
+                new MutationObserver(() => {
+                    if (!el.hidden) window.wakeCount++;
+                }).observe(el, {attributes: true, attributeFilter: ['hidden']});
+            }""")
+            await self.hold_after(page, "wake", lambda: self.click_wake(wake, overlay, reduced=True))
+            for window in (page, remote):
+                await expect(window.get_by_role("slider", name="Gain for Rain")).to_be_visible()
+            self.assertEqual(await remote.evaluate("window.wakeCount"), 0)
 
     async def test_sleeping_player_opens_with_controls_and_can_wake_mute_pause_and_turn_off(self):
         self.player.playing = Prediction.new()
@@ -189,13 +332,98 @@ class PlayingBrowserTests(DashboardBrowserCase):
             card = page.locator("[data-empty-mix]")
             layer = page.get_by_role("slider", name="Gain for Rain")
             await expect(card).to_be_visible()
-            await expect(card).to_contain_text("Sleeping")
+            await self.check_sleep_preview(card, "24px")
+            overlay = page.locator("[data-room-card] [data-wake-overlay]")
+            wake = card.get_by_role("button", name="Wake up")
             await expect(page.locator("[data-transport], [data-share-vote], [data-hold-actions]")).to_have_count(0)
-            await expect(card.get_by_role("button", name="Play this Cosound")).to_be_enabled()
-            await self.hold_after(page, "wake", card.get_by_role("button", name="Play this Cosound").click)
+            await expect(wake).to_be_enabled()
+            # Measure the actual frame before and after wake. A decorative
+            # sleep control should occupy the corresponding live control's slot.
+            frame = """card => {
+                const origin = card.getBoundingClientRect();
+                const box = el => {
+                    const rect = el.getBoundingClientRect(), style = getComputedStyle(el);
+                    return [rect.x - origin.x, rect.y - origin.y, rect.width, rect.height,
+                            style.borderRadius, style.backgroundColor, style.boxShadow];
+                };
+                const pill = card.querySelector('figure .ring-4');
+                return {
+                    outer: box(card).slice(0, 5),
+                    finish: getComputedStyle(card).backgroundColor,
+                    artwork: box(card.querySelector('figure')),
+                    heading: box(pill).slice(0, 2),
+                    arrows: Array.from(card.querySelectorAll('figure button.scale-x-75'), box),
+                    story: box(card.querySelector('.ring-5')),
+                    dock: box(card.querySelector('.ring-6')),
+                    rail: box(card.querySelector('[role=slider], [data-sleep-line]')).slice(0, 4),
+                    circle: box(card.querySelector('[aria-label="Mute this layer"], [data-sleep-dot]')).slice(2, 4)
+                };
+            }"""
+            asleep = await card.locator("[data-core-card]").evaluate(frame)
+            self.assertEqual(asleep["circle"], [24, 24])
+            self.assertEqual(asleep["heading"][0] - asleep["artwork"][0], 16)
+            self.assertEqual(len(asleep["arrows"]), 2)
+            await expect(wake).to_have_css("font-size", "18px")
+            await overlay.evaluate("""overlay => {
+                window.gainFrames = [];
+                function record() {
+                    const handle = document.querySelector('[data-live-mix] [data-gain-handle]');
+                    if (handle && getComputedStyle(handle).visibility === 'visible') {
+                        const style = getComputedStyle(handle);
+                        const pct = 100 * parseFloat(style.left) / handle.parentElement.clientWidth;
+                        window.gainFrames.push([pct, Number(style.opacity)]);
+                    }
+                    if (!overlay.hidden) requestAnimationFrame(record);
+                }
+                const watch = new MutationObserver(() => {
+                    watch.disconnect();
+                    requestAnimationFrame(record);
+                });
+                watch.observe(overlay, {attributes: true, attributeFilter: ['hidden']});
+            }""")
+            await card.evaluate("""empty => {
+                window.wakeFrames = [];
+                const watch = new MutationObserver(() => {
+                    if (!empty.inert) return;
+                    watch.disconnect();
+                    function record() {
+                        if (empty.hidden) return;
+                        const live = document.querySelector('[data-live-mix]');
+                        if (live && live.getBoundingClientRect().top === empty.getBoundingClientRect().top) {
+                            window.wakeFrames.push(Number(getComputedStyle(empty).opacity));
+                        }
+                        requestAnimationFrame(record);
+                    }
+                    record();
+                });
+                watch.observe(empty, {attributes: true, attributeFilter: ['inert']});
+            }""")
+            await self.hold_after(page, "wake", lambda: self.click_wake(wake, overlay))
             await expect(layer).to_be_visible()
             await expect(card).to_be_hidden()
+            await layer.locator("[data-gain-handle]").evaluate("""async handle => {
+                await Promise.allSettled(handle.getAnimations().map(animation => animation.finished));
+            }""")
+            frames = await page.evaluate("window.wakeFrames")
+            self.assertTrue(any(.1 < alpha < .9 for alpha in frames), frames)
+            self.assertGreater(frames[0], frames[-1])
+            awake = await page.locator("[data-live-mix] [data-core-card]").evaluate(frame)
+            self.assertEqual(asleep.pop("finish"), "rgb(74, 53, 29)")
+            self.assertEqual(awake.pop("finish"), "rgb(31, 63, 35)")
+            self.assertEqual(asleep, awake)
             level = await layer.get_attribute("aria-valuenow")
+            # The first frames reveal a centered pointer. Only the visual
+            # position moves, and the final value belongs to the actual mix.
+            samples = await page.evaluate("window.gainFrames")
+            self.assertTrue(any(abs(pct - 50) < 0.1 and opacity < 1 for pct, opacity in samples), samples)
+            target = float(level)
+            if abs(target - 50) > 1:
+                low, high = sorted((50, target))
+                self.assertTrue(any(low + .1 < pct < high - .1 for pct, _ in samples), samples)
+            position = await layer.evaluate("""track =>
+                100 * parseFloat(getComputedStyle(track.querySelector('[data-gain-handle]')).left) / track.clientWidth
+            """)
+            self.assertAlmostEqual(position, target, delta=.1)
 
             # SYSTEM owns room-wide actions. PLAYING should follow its changes
             # without local audio or another toolbar.
@@ -225,19 +453,39 @@ class PlayingBrowserTests(DashboardBrowserCase):
                 await press("mute", "Unmute")
             await expect(system.locator("[data-muted-message]")).to_be_hidden()
             await self.hold_after(page, "stop", page.get_by_role("button", name="Pause this Cosound").click)
-            await expect(card).to_contain_text("Paused")
+            await self.check_resting_copy(card)
             await expect(system.locator("[data-no-tracks]")).to_be_visible()
-            await self.hold_after(page, "resume", card.get_by_role("button", name="Resume this Cosound").click)
+            await self.hold_after(page, "resume", lambda: self.click_wake(wake, overlay))
             await expect(layer).to_have_attribute("aria-valuenow", level)
             await expect(system.locator("[data-room-tracks] button")).to_have_count(1)
             await press("sleep", "Sleep")
-            await expect(card).to_contain_text("Sleeping")
+            await self.check_resting_copy(card)
             await press("off", "Turn off")
-            await expect(card).to_contain_text("Player off")
             await expect(page.get_by_role("switch")).to_be_checked()
-            await self.hold_after(page, "wake", card.get_by_role("button", name="Play this Cosound").click)
-            await expect(page.get_by_role("switch")).not_to_be_checked()
+            await self.check_resting_copy(card)
+            await self.click_wake(wake, overlay)
+            blank = page.get_by_role("button", name="Empty Layer Choose a sound")
+            await expect(blank).to_be_visible()
+            await expect(page.get_by_role("switch")).to_be_checked()
+            await expect(page.locator("[data-live-mix] .empty-layer-galaxy")).to_be_visible()
+            await self.player.arefresh_from_db()
+            self.assertTrue(self.player.sleeping)
+            self.assertEqual(self.player.control_mode, "operator")
+            await page.get_by_role("radio", name="SYSTEM").click()
+            await expect(page.locator("[data-system]")).to_be_visible()
+            await page.get_by_role("radio", name="PLAYING").click()
+            await expect(blank).to_be_visible()
+            await page.get_by_role("button", name="Remove current layer").click()
+            await expect(card).to_be_visible()
+            await self.check_resting_copy(card)
+            await expect(page.locator("[data-sound-picker]")).to_be_hidden()
+            await wake.click()
+            await expect(overlay).to_be_hidden()
+            await blank.click()
+            await self.hold_after(page, "add", page.locator("[data-add-sound]").first.click)
             await expect(layer).to_be_visible()
+            await expect(page.get_by_role("switch")).to_be_checked()
+            await expect(page.locator("[data-live-mix] .empty-layer-galaxy")).to_have_count(0)
             for window in (system, page):
                 self.assertTrue(await window.evaluate("document.documentElement.scrollWidth <= innerWidth"))
 
@@ -404,7 +652,7 @@ class PlayingBrowserTests(DashboardBrowserCase):
 
             # The square artwork must shrink with the deck, or its bottom
             # and right controls get clipped on phones.
-            figure = page.locator("[data-room-card] figure")
+            figure = page.locator("[data-live-mix] figure")
             await expect(figure).to_be_visible()
             self.assertTrue(await figure.evaluate("""el => {
                 const bounds = el.getBoundingClientRect();
@@ -453,8 +701,9 @@ class PlayingBrowserTests(DashboardBrowserCase):
             await expect(page.get_by_role("slider", name="Gain for Forest")).to_have_attribute("aria-valuenow", "100")
             await press("stop", "Pause this Cosound")
             await expect(page.get_by_role("slider")).to_have_count(0)
-            await expect(page.locator("[data-empty-mix] #library-master button")).to_have_count(3)
-            await press("resume", "Resume this Cosound")
+            await expect(page.locator("[data-empty-mix] [data-sleep-transport] button")).to_have_count(1)
+            await press("resume", "Wake up")
+            await expect(page.locator("[data-wake-overlay]")).to_be_hidden()
             await expect(second).to_be_visible()
             await self.player.arefresh_from_db()
             self.assertEqual(self.player.playing.layers[1].sound_id, private.pk)
@@ -462,3 +711,209 @@ class PlayingBrowserTests(DashboardBrowserCase):
             await expect(page.get_by_role("slider", name="Gain for Forest")).to_be_visible()
             await press("remove", "Remove current layer")
             await expect(second).to_have_count(0)
+
+    async def test_manual_layers_fill_from_left_and_center_only_at_eight(self):
+        sounds = [await Sound.objects.acreate(
+            title=f"Loop {i}", file=f"sounds/loop-{i}.wav", duration=20,
+            published=True, embeddings=[0] * 5,
+        ) for i in range(2, 9)]
+        await self.player.program.collection.aadd(*sounds)
+        for sound in sounds[:4]:
+            self.player.playing.add_layer(sound.pk)
+        await self.player.asave(update_fields=["playing"])
+
+        async with self.browser() as browser:
+            page = await self.open_page(browser, self.sessions[0], viewport={"width": 375, "height": 812})
+            dock = page.locator("[data-layer-dock]")
+
+            async def check(count, manager):
+                labels = [str(i) for i in range(1, count + 1)]
+                if manager and count < 8:
+                    labels.append("+")
+                await expect(dock.locator("[data-layer-label]")).to_have_text(labels)
+                await page.wait_for_function("""count => {
+                    const dock = document.querySelector('[data-layer-dock]');
+                    const frame = dock.closest('figure').getBoundingClientRect();
+                    const rect = dock.getBoundingClientRect();
+                    const offset = count === 8 ? (frame.width - rect.width) / 2 : 16;
+                    return Math.abs(rect.left - frame.left - offset) <= 1 && rect.right <= frame.right;
+                }""", arg=count)
+
+            await check(5, True)
+            for count, sound in enumerate(sounds[4:], start=6):
+                await page.get_by_role("button", name="Add a layer").click()
+                choice = page.locator(f'[data-add-sound="{sound.pk}"]')
+                await self.hold_after(page, "add", choice.click)
+                await check(count, True)
+            await page.goto(self.origin + self.vote_path)
+            await check(8, False)
+            await page.set_viewport_size({"width": 1280, "height": 860})
+            await check(8, False)
+            await self.player.arefresh_from_db()
+            self.player.playing.layers.pop()
+            await self.player.asave(update_fields=["playing"])
+            await page.reload()
+            await check(7, False)
+
+    async def test_vote_manual_sleep_respects_manager_control_even_on_a_stale_page(self):
+        original = self.player.playing
+        self.player.playing = Prediction.new()
+        await self.player.asave(update_fields=["playing"])
+        async with self.browser() as browser:
+            page = await self.open_page(browser, self.sessions[0], reduced_motion="reduce")
+            await page.goto(self.origin + self.vote_path)
+            display = page.locator("[data-vote-display]")
+            wake = display.locator("[data-activation-authenticated]")
+            await expect(wake).to_be_enabled()
+
+            # The manager takes control after the listener already opened Vote.
+            self.player.control_mode = "operator"
+            await self.player.asave(update_fields=["control_mode"])
+            await wake.click()
+            disabled = display.locator("[data-wake-disabled]")
+            await expect(disabled).to_be_disabled()
+            await expect(disabled).to_have_text("Paused")
+            await expect(display.locator("[data-room-title]")).to_have_text("Sleeping")
+            await expect(display.locator("[data-room-note]")).to_contain_text("Only the manager")
+            await expect(display.locator("[data-nfc-vote]")).to_have_count(0)
+            await self.player.arefresh_from_db()
+            self.assertTrue(self.player.sleeping)
+            self.assertFalse(await Vote.objects.aexists())
+
+            # An anonymous visitor sees the same restriction. When the manager
+            # resumes, the live layers return without another tap or a login.
+            await page.context.clear_cookies()
+            await page.reload()
+            await expect(disabled).to_be_disabled()
+            await expect(display.locator("dialog")).to_have_count(0)
+            # A transient card-render failure must not strand the listener
+            # on Paused after the room has resumed.
+            card_url = self.origin + reverse("vote:card") + "**"
+            await page.route(card_url, lambda route: route.fulfill(status=503), times=1)
+            self.player.playing = original
+            async with page.expect_response(card_url, timeout=8000) as first:
+                await self.player.asave(update_fields=["playing"])
+            self.assertEqual((await first.value).status, 503)
+            await expect(disabled).to_be_disabled()
+            await expect(display.locator("figure")).to_contain_text("Rain", timeout=10000)
+            await expect(display.locator("[data-vote-reaction]")).to_have_count(2)
+            await expect(disabled).to_have_count(0)
+            self.assertFalse(await Vote.objects.aexists())
+
+    async def test_vote_sign_in_only_shows_the_veil_on_the_resumed_wake_request(self):
+        self.player.program.baseline_id = self.player.playing.layers[0].sound_id
+        await self.player.program.asave(update_fields=["baseline"])
+        self.player.playing = Prediction.new()
+        await self.player.asave(update_fields=["playing"])
+        async with self.browser() as browser:
+            page = await self.open_page(browser, self.sessions[0])
+            await page.context.clear_cookies()
+            await page.goto(self.origin + self.vote_path)
+            display = page.locator("[data-vote-display]")
+            overlay = display.locator("[data-wake-overlay]")
+            await display.locator("#activation-options-button").click()
+            await display.locator("[data-activation-auth]").click()
+            login = page.locator("#core_modal #anonymous_login_button")
+            await expect(login).to_be_visible()
+            await expect(overlay).to_be_hidden()
+            # The login modal replays the original sign-in button on success.
+            await self.click_wake(login, overlay)
+            await expect(display.locator("figure")).to_contain_text("Rain")
+            self.assertFalse(await Vote.objects.aexists())
+
+    async def test_sleeping_card_on_vote_keeps_both_guest_paths_and_signed_in_action(self):
+        forest = await Sound.objects.acreate(
+            title="Night forest", flavor="Owls calling", file="sounds/forest.wav",
+            published=True, embeddings=[0] * 5,
+        )
+        self.player.program.algorithm_min_layers = 3
+        self.player.program.baseline_id = self.player.playing.layers[0].sound_id
+        await self.player.program.asave(update_fields=["algorithm_min_layers", "baseline"])
+        self.player.playing = Prediction.new()
+        await self.player.asave(update_fields=["playing"])
+        async with self.browser() as browser:
+            page = await self.open_page(browser, self.sessions[0], viewport={"width": 390, "height": 844},
+                                        reduced_motion="reduce")
+            await self.check_sleep_preview(page.locator("[data-empty-mix]"), "24px")
+            await expect(page.locator("[data-post-fields]")).to_be_visible()
+            player_width = await page.locator("[data-sleep-card] figure").evaluate("el => el.clientWidth")
+            submit = self.origin + reverse("vote:submit_vote")
+            layers = self.origin + reverse("vote:layers") + "**"
+            payloads = []
+
+            def record_submit(request):
+                if request.method == "POST" and request.url.startswith(submit):
+                    payloads.append(request.post_data)
+
+            page.on("request", record_submit)
+            await page.goto(self.origin + self.vote_path)
+            card = page.locator("[data-player-activation-card]")
+            await expect(card.locator("[data-sleep-indicator]")).to_be_visible()
+            await expect(card.locator("figure button:disabled[inert]")).to_have_count(2)
+            await expect(card.locator("figure button:enabled")).to_have_count(0)
+            await self.check_sleep_preview(card, "28px")
+            display = page.locator("[data-vote-display]")
+            overlay = display.locator("[data-wake-overlay]")
+            self.assertEqual(await card.locator("[data-sleep-header]").evaluate(
+                "el => el.getBoundingClientRect().left - el.closest('figure').getBoundingClientRect().left"
+            ), 16)
+            self.assertEqual(await card.locator("figure").evaluate("el => el.clientWidth"), player_width)
+
+            async def vote_after_wake():
+                deck = display.locator("#deck")
+                await expect(card).to_have_count(0)
+                await expect(display).not_to_contain_text("Space activated")
+                await expect(deck.locator("[data-core-card]")).to_have_count(1)
+                await expect(deck.locator("[data-core-card]")).to_have_css("background-color", "rgb(31, 63, 35)")
+                await expect(deck.locator("[data-vote-layer]")).to_have_count(1)
+                await expect(deck.locator("figure")).to_contain_text("Rain")
+                await expect(deck.locator("[data-vote-reaction]")).to_have_count(2)
+                dislike = deck.get_by_role("button", name="Dislike", exact=True)
+                await dislike.click()
+                await expect(dislike).to_have_attribute("aria-pressed", "true")
+
+                # The first read still has the old mix. Change the room after
+                # that response and let the next read find the extra sound.
+                cooldown = deck.locator("[data-vote-cooldown]")
+                async with page.expect_response(layers) as refresh:
+                    await deck.get_by_role("button", name="Submit Vote").click()
+                response = await refresh.value
+                self.assertEqual(response.request.method, "GET")
+                self.assertEqual(len((await response.json())["layers"]), 1)
+                await expect(cooldown).to_be_visible()
+                await expect(deck.locator("figure")).to_contain_text("Rain")
+                await self.player.arefresh_from_db()
+                self.player.playing.add_layer(forest.pk, .6)
+                await self.player.asave(update_fields=["playing"])
+                await expect(deck.locator("figure")).to_contain_text("Night forest", timeout=10000)
+                await expect(deck.locator("#vote-card-header button")).to_have_count(2)
+                await expect(deck.locator("#vote-card-header button").last).to_have_attribute("aria-pressed", "true")
+                await expect(deck.locator("#vote-card-body")).to_contain_text("Owls calling")
+                await expect(cooldown).to_be_visible()
+                await expect(dislike).to_be_disabled()
+                await expect(deck.locator("[data-submit-vote]")).to_be_hidden()
+                self.assertIn("pleasant=0", payloads[-1])
+
+            await page.emulate_media(reduced_motion="no-preference")
+            await self.click_wake(card.locator("[data-activation-authenticated]"), overlay)
+            self.assertIn("activation=1", payloads[-1])
+            self.assertNotIn("anonymous=", payloads[-1])
+            await vote_after_wake()
+            await self.player.arefresh_from_db()
+            self.assertFalse(self.player.sleeping)
+            self.player.playing = Prediction.new()
+            await self.player.asave(update_fields=["playing"])
+            await page.emulate_media(reduced_motion="reduce")
+            await page.context.clear_cookies()
+            await page.reload()
+            await card.locator("#activation-options-button").click()
+            dialog = card.get_by_role("dialog")
+            await expect(dialog.locator("[data-activation-auth]")).to_be_visible()
+            await expect(overlay).to_be_hidden()
+            self.assertEqual(len(payloads), 2)
+            await self.click_wake(dialog.locator("[data-activation-anonymous]"), overlay, reduced=True)
+            await expect(dialog).to_be_hidden()
+            self.assertIn("anonymous=1", payloads[-1])
+            await vote_after_wake()
+            self.assertEqual(len(payloads), 4)
+            self.assertEqual(await Vote.objects.filter(player=self.player, pleasant=0).acount(), 2)

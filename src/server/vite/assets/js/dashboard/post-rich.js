@@ -1,7 +1,7 @@
 // Keep the editor off the card's startup path. The source of truth is the
 // Post's Markdown, and only the site's sanitized rendering becomes editor DOM.
 import { DOMParser, Schema } from 'prosemirror-model';
-import { EditorState } from 'prosemirror-state';
+import { EditorState, TextSelection } from 'prosemirror-state';
 import { EditorView } from 'prosemirror-view';
 import { history, redo, undo } from 'prosemirror-history';
 import { keymap } from 'prosemirror-keymap';
@@ -159,6 +159,19 @@ export function mountRich(form, html, original, changed) {
         else closeLink();
     });
     return {
+        focus(point) {
+            // Locate the caret before expanding the toolbar above the article.
+            // Keep the click relative to the text, even after a layout shift.
+            if (point) {
+                const box = content.getBoundingClientRect();
+                const hit = view.posAtCoords({ left: box.left + point.x, top: box.top + point.y });
+                if (hit) {
+                    const cursor = TextSelection.near(view.state.doc.resolve(hit.pos));
+                    view.dispatch(view.state.tr.setSelection(cursor));
+                }
+            }
+            view.focus();
+        },
         matches: next => parse(next).eq(view.state.doc),
         destroy() {
             events.abort();

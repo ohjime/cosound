@@ -21,30 +21,21 @@
                 <span id="control-mode" data-control-mode class="whitespace-nowrap">{% if player.control_mode == "operator" %}Manual control on{% else %}Algorithmic control on{% endif %}</span>
             </button>
         </fieldset>
-        <!-- Keep a server-rendered card in place until Alpine has actually
-             drawn the deck. A non-empty snapshot alone cannot prove that. -->
-        <div data-room-card class="mb-10 mt-4 flex w-full flex-col items-center [&_#card-figure]:grid-cols-1 [&_#card-figure]:grid-rows-1">
-            <template x-if="$store.soundLayers?.isRoom && !$store.soundLayers.isEmpty">
-                <div class="contents" data-live-mix x-init="$nextTick(() => htmx.process($el))">
+        <div data-room-card inert class="relative mb-10 mt-4 flex w-full flex-col items-center [&_#card-figure]:grid-cols-1 [&_#card-figure]:grid-rows-1">
+            <c-core-wake-overlay />
+            <template data-room-template>
+                <div data-live-mix class="w-full max-w-80">
                     <c-core-deck>
                         <c-explore-cosound-card room="true" />
                     </c-core-deck>
                 </div>
             </template>
-            <div data-empty-mix class="relative flex min-h-80 w-full max-w-80 flex-col items-center justify-center gap-5 rounded-t-3xl rounded-b-4xl bg-[#1f3f23] px-5 pt-8 pb-16 text-center text-white ring-8 ring-[#2d2d2d] shadow-xl">
-                <svg viewBox="0 0 48 48" aria-hidden="true" class="size-14 text-emerald-100/85" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M6 21v6m7-14v22m7-29v36m8-30v24m7-20v16m7-11v6"/>
-                </svg>
-                <div role="status">
-                    <h3 data-room-title class="text-2xl font-semibold">{% if player.playing %}Loading mix…{% elif player.stopped_mix %}Paused{% elif not algorithm_enabled %}Player off{% else %}Sleeping{% endif %}</h3>
-                    <p data-room-note class="mt-2 text-sm leading-snug text-white/80">{% if player.playing %}Connecting the controls…{% elif player.stopped_mix %}Resume to bring back the same mix.{% else %}Start a mix or add a layer.{% endif %}</p>
-                </div>
-                <button type="button" class="btn btn-sm border-white/65 bg-transparent text-white hover:bg-white/15" data-action="pick" aria-label="Add a layer" disabled {% if player.playing %}hidden{% endif %}>+ Add a layer</button>
-                <template x-if="$store.soundLayers?.isRoom && $store.soundLayers.isEmpty">
-                    <div class="absolute bottom-0 left-1/2 -translate-x-1/2 rounded-t-2xl bg-base-100 text-base-content ring-6 ring-[#2d2d2d]/60 shadow-xl">
-                        <c-core-sound-master room="true" />
-                    </div>
-                </template>
+            <div data-empty-mix class="w-full max-w-80">
+                <c-core-deck>
+                    <c-core-sleep-card room="true">
+                        <button type="button" data-action="activate" class="btn btn-sm btn-soft w-full rounded-t-2xl rounded-b-none font-extrabold uppercase" disabled>Wake up</button>
+                    </c-core-sleep-card>
+                </c-core-deck>
             </div>
         </div>
     </div>

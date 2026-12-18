@@ -12,7 +12,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from app.sound_links import private_storage_url
 from core.eligibility import eligible_sounds
-from core.models import MAX_ALGORITHM_LAYERS, Player
+from core.models import Player
 from core.renderer import render_markdown
 from library.forms import NewSoundForm
 from library.uploads import UploadUnavailable, prepared_sound
@@ -22,7 +22,7 @@ from .events import notify_dashboard
 from .permissions import can_operate
 from .state import build_player_state
 from .views import dashboard_required, render_tab
-from .views_playing import _apply, _discussion, _expected, _mix_choices
+from .views_playing import MAX_MANUAL_LAYERS, _apply, _discussion, _expected, _mix_choices
 
 
 @dashboard_required
@@ -34,7 +34,7 @@ def library(request, player):
         sounds=sounds.select_related("artist").order_by("-created_at", "-pk"),
         mixes=_mix_choices(request.user, sounds),
         body_html=render_markdown(player.program.post.article),
-        draft=[get_empty_layer()], max_seconds=settings.SOUND_MAX_SECONDS, max_layers=MAX_ALGORITHM_LAYERS,
+        draft=[get_empty_layer()], max_seconds=settings.SOUND_MAX_SECONDS, max_layers=MAX_MANUAL_LAYERS,
         **_discussion(request, player),
     )
 

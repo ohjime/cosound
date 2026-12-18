@@ -1,0 +1,156 @@
+[data-core-card]:has([data-sleep-card]) {
+    --tw-ring-color: #28190f;
+}
+
+[data-sleep-card] figure > :has(> [data-sleep-header]) {
+    max-width: calc(100% - 2rem);
+}
+
+[data-sleep-mark] + [data-sleep-mark] {
+    border-left: 1px solid #ffffff3b;
+}
+
+[data-sleep-caption] {
+    padding: 2rem .75rem 1rem 1rem;
+    text-shadow: 0 1px 3px #000c, 0 2px 8px #0008;
+}
+
+[data-player-activation-card] [data-sleep-caption] {
+    padding: 1.5rem .375rem .5rem .75rem;
+}
+
+/* Let the bedding extend to the square album edge. The original wide
+   canvas clipped the foot of the bed halfway down the artwork. */
+[data-sleep-card] .vote-sleepy-canvas {
+    overflow: visible;
+    transform: translate(-3%, 8%) scale(1.3);
+}
+
+/* The inactive buttons keep the diameter of the controls they replace. */
+[data-sleep-dot] {
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--color-amber-500);
+}
+
+[data-sleep-dot]::after {
+    content: "";
+    width: .875rem;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: var(--color-amber-900);
+    opacity: .52;
+}
+
+/* Feather the light just beyond the middle of the rail. Only the opacity
+   changes, with a steady soft light when motion is reduced. */
+[data-sleep-card] [data-sleep-line] {
+    background: #a59f97;
+}
+
+[data-sleep-line]::before,
+[data-sleep-line]::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    opacity: .65;
+}
+
+[data-sleep-line]::before {
+    inset: 0;
+    border-radius: inherit;
+    background: linear-gradient(90deg, transparent 6%, #ffe7b321 22%, #ffefccad 41%, #fff7de 50%, #ffefccad 59%, #ffe7b321 78%, transparent 94%);
+}
+
+[data-sleep-line]::after {
+    inset: -18px -2px;
+    filter: blur(4px);
+    background: radial-gradient(ellipse closest-side, #fff0bbef, #ffdd9966 35%, #ffc67725 58%, #ffc67706 79%, transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    [data-sleep-line]::before,
+    [data-sleep-line]::after {
+        animation: sleep-card-glow 2.6s ease-in-out infinite;
+    }
+
+    [data-sleep-card] .vote-sleepy-lamp-cone,
+    [data-sleep-card] .vote-sleepy-lamp-cone-top {
+        animation-duration: var(--sleepy-duration);
+        animation-delay: calc(var(--sleepy-duration) / -2);
+    }
+}
+
+@keyframes sleep-card-glow {
+    0%, 100% { opacity: .98; }
+    50% { opacity: .14; }
+}
+
+/* The artwork's own crop clips the vignette, clear of the ring and arrows. */
+[data-sleep-artwork]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    --corner: #00020adb, #00020a99 24%, #00020a54 47%, #00020a1c 71%, transparent;
+    background:
+        radial-gradient(ellipse 76% 56% at top left, var(--corner)),
+        radial-gradient(ellipse 95% 52% at bottom right, var(--corner)),
+        radial-gradient(ellipse at 54% 50%, transparent 19%, #00030b33 43%, #00030bbc 72%, #000107fa 95%);
+}
+
+[data-sleep-transport] > button {
+    font-size: 1.125rem;
+    font-weight: 800;
+    letter-spacing: .19em;
+    padding-inline: 0;
+    text-indent: .19em;
+}
+
+[data-sleep-transport] > [data-wake-disabled]:disabled {
+    background-color: color-mix(in oklab, var(--color-error) 45%, white);
+    color: color-mix(in oklab, var(--color-error) 44%, black);
+    opacity: 1;
+}
+
+/* Both decks have the same measured geometry. Overlay only the outgoing
+   one, so the post below it keeps its position through the crossfade. */
+[data-room-card] [data-empty-mix][inert] {
+    position: absolute;
+    inset: 0 0 auto;
+    margin-inline: auto;
+    pointer-events: none;
+    z-index: 1;
+}
+
+/* Measure the incoming controls without ever painting their final state
+   before the first animation frame. Sleeping question marks stay visible. */
+[data-wake-overlay][data-preparing] ~ :is([data-live-mix], #deck) :is([data-layer-dock], [data-gain-handle]) {
+    visibility: hidden;
+}
+
+/* A replacement deck normally rises into view. Wake in place under the
+   existing overlay so the artwork and transport keep their positions. */
+[data-vote-display] [data-wake-overlay]:not([hidden]) ~ #deck [data-core-card] {
+    transform: none !important;
+    opacity: 1 !important;
+}
+
+/* The labels have their own entrance on wake. Keep the dock solid. */
+[data-vote-display] [data-wake-overlay] ~ #deck #vote-card-header {
+    animation: none;
+    opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    [data-vote-display] [data-wake-overlay]:not([hidden]) ~ #deck [data-core-card]:has([data-vote-transport]) {
+        animation: vote-room-wake .6s ease-in-out;
+    }
+
+    @keyframes vote-room-wake {
+        from { background-color: #4a351d; }
+        to { background-color: #1f3f23; }
+    }
+}

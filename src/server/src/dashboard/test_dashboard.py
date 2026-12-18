@@ -121,6 +121,21 @@ class DashboardTests(TestCase):
         self.manager.is_active = False
         check(self.manager, False)
 
+    def test_sleep_card_uses_program_minimum_on_page_and_playing_tab(self):
+        self.player.update(Prediction.new())
+        program = self.player.program
+        program.algorithm_min_layers = 3
+        program.save(update_fields=["algorithm_min_layers"])
+
+        for route in ("player", "playing"):
+            with self.subTest(route=route):
+                headers = {"HX-Request": "true"} if route == "playing" else {}
+                response = self.client.get(self.urls[route], headers=headers)
+                self.assertContains(response, "data-sleep-mark", count=3)
+                self.assertContains(response, "Sleeping")
+                self.assertContains(response, "Mr. Sleepy Head")
+                self.assertContains(response, "data-wake-overlay")
+
     def test_shell_and_htmx_have_no_vote_or_discussion_writes(self):
         Comment.objects.create(user=self.other, post=self.player.program.post, body="Heard <rain>")
         Comment.objects.create(user=self.manager, post=self.private.program.post, body="Private post")
@@ -150,11 +165,15 @@ class DashboardTests(TestCase):
                 self.assertLess(markup.index("data-player-name"), markup.index("data-toolbar"))
                 self.assertLess(markup.index("data-toolbar"), markup.index("data-room-card"))
                 self.assertContains(response, "data-core-card")
-                # Only one of the empty/live x-if templates mounts at a time.
-                self.assertContains(response, 'id="library-master"', count=2)
-                self.assertContains(response, 'aria-label="Raise all Sounds"', count=2)
-                self.assertContains(response, 'aria-label="Lower all Sounds"', count=2)
-                self.assertContains(response, "togglePlayback()", count=2)
+                # Sleep uses the same Wake up dock as Vote.
+                self.assertContains(response, "data-sleep-card")
+                self.assertContains(response, "data-sleep-transport")
+                self.assertContains(response, 'data-action="activate"')
+                self.assertNotContains(response, "Loading mix")
+                self.assertContains(response, 'id="library-master"', count=1)
+                self.assertContains(response, 'aria-label="Raise all Sounds"', count=1)
+                self.assertContains(response, 'aria-label="Lower all Sounds"', count=1)
+                self.assertContains(response, "togglePlayback()", count=1)
                 self.assertContains(response, 'id="description-tab"')
                 self.assertContains(response, 'id="discussion-tab"')
                 self.assertContains(response, "data-post-editor")

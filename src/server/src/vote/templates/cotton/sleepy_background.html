@@ -1,4 +1,5 @@
-<div data-vote-sleepy-background aria-hidden="true" class="vote-sleepy-background">
+<c-vars room="" />
+<div data-sleep-artwork {% if not room %}data-vote-sleepy-background{% endif %} aria-hidden="true" class="vote-sleepy-background">
     <div class="vote-sleepy-canvas vote-sleepy-symmetry">
         <div class="vote-sleepy-wall vote-sleepy-transform"></div>
         <div class="vote-sleepy-wall-2 vote-sleepy-transform"></div>

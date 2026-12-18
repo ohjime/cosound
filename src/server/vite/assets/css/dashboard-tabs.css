@@ -1,0 +1,57 @@
+/* A slow tab keeps its previous panel mounted so a return press restores drafts. */
+[data-dashboard] #tab_content[data-home-tab-phase="waiting"] {
+    opacity: 0;
+    pointer-events: none;
+}
+
+[data-dashboard-loader] {
+    position: absolute;
+    inset: clamp(3rem, 14dvh, 9rem) 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: .75rem;
+    pointer-events: none;
+    visibility: hidden;
+    opacity: 0;
+}
+
+[data-dashboard-loader] i {
+    width: .5rem;
+    height: .5rem;
+    border-radius: 50%;
+    background: currentColor;
+}
+
+#tab_content[data-home-tab-phase="waiting"] + [data-dashboard-loader] {
+    opacity: 1;
+    visibility: visible;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    [data-dashboard-loader] {
+        translate: 0 .35rem;
+        transition: opacity .12s ease-out, translate .12s ease-out, visibility .12s;
+    }
+
+    #tab_content[data-home-tab-phase="waiting"] + [data-dashboard-loader] {
+        translate: 0;
+    }
+
+    /* No lingering visibility transition after the panel starts to enter. */
+    #tab_content[data-home-tab-phase="entering"] + [data-dashboard-loader] {
+        transition: none;
+    }
+
+    #tab_content:is([data-home-tab-phase="waiting"], [data-home-tab-phase="leaving"]) + [data-dashboard-loader] i {
+        animation: dashboard-dot .9s ease-in-out var(--dot-delay, 0s) infinite;
+    }
+
+    [data-dashboard-loader] i:nth-child(2) { --dot-delay: .12s; }
+    [data-dashboard-loader] i:nth-child(3) { --dot-delay: .24s; }
+
+    @keyframes dashboard-dot {
+        0%, 60%, 100% { translate: 0 0; opacity: .55; }
+        30% { translate: 0 -.48rem; opacity: 1; }
+    }
+}

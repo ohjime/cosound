@@ -1,3 +1,4 @@
+<c-vars vote="false" />
 <!--
 Where the layer indicator sits on the artwork.
 
@@ -17,22 +18,27 @@ that loads with eight layers already in it opens centred rather than sliding
 there. `@resize` re-measures because the centred position is derived from the
 card's width, not expressed as a percentage of it.
 -->
-<div x-data="{
+<div data-layer-dock x-data="{
          left: 16,
          ready: false,
          place() {
              const box = this.$el.offsetParent;
              if (!box) return;
-             this.left = this.$store.soundLayers.isFull
-                 ? Math.round((box.clientWidth - this.$el.offsetWidth) / 2)
-                 : 16;
+             const count = {% if vote == 'true' %}this.carouselSlides.length{% else %}this.$store.soundLayers.layers.length{% endif %};
+             const full = count === 8;
+             this.$el.dataset.centered = String(full);
+             const buttons = this.$el.querySelectorAll('[data-layer-label]').length;
+             if (!buttons) return;
+             const available = box.clientWidth - (full ? 8 : 20);
+             const width = Math.min(30, Math.floor(available / buttons));
+             this.$el.style.setProperty('--indicator-width', width + 'px');
+             this.left = full ? Math.round((box.clientWidth - this.$el.querySelector('.join').offsetWidth) / 2) : 16;
          }
      }"
-     x-init="$nextTick(() => { place(); requestAnimationFrame(() => ready = true) })"
-     x-effect="$store.soundLayers.layers.length; $nextTick(() => place())"
+     x-effect="{% if vote == 'true' %}carouselSlides.length{% else %}$store.soundLayers.layers.length{% endif %}; $nextTick(() => { place(); requestAnimationFrame(() => ready = true) })"
      @resize.window.debounce.100ms="place()"
-     :style="`left: ${left}px`"
-     :class="ready && 'transition-[left] duration-300 ease-out'"
-     class="absolute z-10 top-0 -translate-y-1/2 ring-4 ring-neutral-content/70 flex justify-center rounded-md overflow-hidden bg-white">
+     :style="{ left: left + 'px' }"
+     :class="[ready && 'motion-safe:transition-[left] duration-300 ease-out'{% if vote == 'true' %}, depth > 0 ? 'opacity-0' : 'opacity-100'{% endif %}]"
+     class="absolute {% if vote == 'true' %}z-30{% else %}z-10{% endif %} top-0 -translate-y-1/2 ring-4 ring-neutral-content/70 flex justify-center rounded-md overflow-hidden bg-white">
     {{ slot }}
 </div>

@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @import "./sleepy-background.css";
+@import "./dashboard-tabs.css";
+@import "./sleep-card.css";
 
 .explore-font {
     font-family: var(--explore-font-family, var(--font-sans));
@@ -494,25 +496,18 @@
 
 }
 
-/* A live room has one persistent card. Stacking Explore's entrance,
-   artwork zoom and tab fade leaves an empty space and clips the controls
-   while the first snapshot arrives. Keep the old panel visible until swap. */
-[data-dashboard] #tab_content[data-home-tab-phase] {
-    opacity: 1;
-    animation: none;
-}
-
+/* Animate the whole tab once, without a second zoom on the room card. */
 [data-room-card] [data-core-card] {
     opacity: 1 !important;
     transform: none !important;
     transition: none !important;
 }
 
-[data-room-card] :is(#card-figure, #card-body) {
+[data-room-card] :is(#card-header, #card-figure, #card-body) {
     animation: none;
 }
 
-[data-live-mix] ~ [data-empty-mix] {
+[data-empty-mix][hidden] {
     display: none;
 }
 

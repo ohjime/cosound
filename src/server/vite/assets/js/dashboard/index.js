@@ -43,6 +43,13 @@ function mount() {
     currentPanel = panel;
     unmount = mounts[panel.dataset.dashboardTab](panel, store);
 }
+// Retire the card and its Alpine effects while the outgoing panel is
+// still attached. The next tab may need a different soundLayers store.
+content.addEventListener('htmx:beforeCleanupElement', ({ detail }) => {
+    if (detail.elt !== currentPanel) return;
+    unmount?.();
+    unmount = currentPanel = null;
+});
 content.addEventListener('htmx:load', mount);
 mount();
 // The base page normally waits 900 ms before allowing a click. Once the

@@ -1,13 +1,15 @@
 import { postFields } from './post-fields.js';
 
 export function mountPost(root) {
-    const form = root.querySelector('[data-post-editor]');
+    const panel = root.querySelector('[data-post-editor]');
     const lifecycle = new AbortController();
     const { signal } = lifecycle;
-    const find = selector => form.querySelector(selector);
-    const fields = postFields(form, () => changed(true), signal);
+    const find = selector => panel.querySelector(selector);
+    const form = find('[data-post-form]');
+    const fields = postFields(panel, changed, signal);
+    const edit = find('[data-post-edit]');
+    const tools = find('[data-post-tools]');
     const content = find('[data-post-content]');
-    const inputs = find('[data-post-fields]');
     const save = find('[data-post-save]');
     const retry = find('[data-post-retry]');
     const error = find('[data-post-error]');
@@ -19,7 +21,7 @@ export function mountPost(root) {
     let pending, debounce, generation = 0;
 
     async function request(action, post, cancel = signal) {
-        const response = await fetch(form.dataset.url, {
+        const response = await fetch(panel.dataset.url, {
             mode: 'same-origin', redirect: 'error', cache: 'no-store',
             signal: AbortSignal.any([cancel, AbortSignal.timeout(15000)]),
             ...(action && {
@@ -43,11 +45,11 @@ export function mountPost(root) {
         status.toggleAttribute('data-dirty', dirty);
         status.textContent = saving ? 'Saving…' : dirty ? 'Unsaved changes' : message || '';
     }
-    function changed(credits = false) {
-        if (!saved || saving) return;
+    function changed() {
+        if (tools.inert || saving) return;
         error.textContent = '';
         const post = fields.read();
-        fields.render(post, credits);
+        fields.render(post);
         dirty = JSON.stringify(post) !== JSON.stringify(baseline);
         syncStatus();
     }
@@ -68,8 +70,10 @@ export function mountPost(root) {
             if (id !== generation) return;
             source.disabled = !editor || editor.needsSource(article, html);
             find('[data-source-note]').hidden = !editor || !source.disabled;
-            if (openEditor) showArticle(html);
-            else content.innerHTML = html;
+            if (openEditor) {
+                showArticle(html);
+                rich?.focus();
+            } else content.innerHTML = html;
         } catch (e) {
             if (id === generation) previewError.textContent = 'Preview could not refresh. ' + e.message;
         }
@@ -78,13 +82,13 @@ export function mountPost(root) {
         rich?.destroy();
         rich = null;
         const advanced = editor?.needsSource(textarea.value, html);
-        const raw = saved.can_edit && (forceSource || advanced || !editor);
+        const raw = forceSource || advanced || !editor;
         find('[data-source-note]').hidden = !advanced;
         find('[data-rich-tools]').hidden = raw;
         source.disabled = advanced || !editor;
         source.setAttribute('aria-pressed', String(raw));
         textarea.hidden = !raw;
-        if (raw || !saved.can_edit) {
+        if (raw) {
             // The endpoint supplies exactly the sanitized HTML used by vote.
             content.innerHTML = html;
         } else {
@@ -95,17 +99,57 @@ export function mountPost(root) {
         }
     }
     function populate(data) {
+        cancelPreview();
+        rich?.destroy();
+        rich = null;
         saved = data;
         version = data.version;
         fields.load(data);
         baseline = fields.read();
         dirty = false;
-        find('[data-post-tools]').hidden = find('[data-author-tools]').hidden = save.hidden = !data.can_edit;
-        find('[data-post-notice]').textContent = data.reason || (data.shared_count > 1
-            ? 'Shared post. Saving updates all ' + data.shared_count + ' players.' : '');
-        showArticle(data.html);
-        inputs.hidden = false;
+        tools.inert = true;
+        panel.removeAttribute('data-editing');
+        panel.toggleAttribute('data-editable', data.can_edit);
+        edit.hidden = !data.can_edit;
+        edit.textContent = data.post.article.trim() ? 'Edit mix description' : 'Add a mix description';
+        find('[data-post-notice]').textContent = data.reason || '';
+        content.innerHTML = data.html;
+        form.hidden = false;
     }
+
+    function startEditing(point) {
+        if (!saved?.can_edit || !tools.inert || saving) return;
+        for (const details of tools.querySelectorAll('details')) details.open = false;
+        for (const control of form.querySelectorAll('[aria-invalid]')) control.removeAttribute('aria-invalid');
+        syncStatus();
+        // Do not move the post until the rich editor has resolved the hit.
+        showArticle(saved.html);
+        rich?.focus(point);
+        tools.inert = false;
+        panel.setAttribute('data-editing', '');
+        if (saved.shared_count > 1) {
+            find('[data-post-notice]').textContent = 'Shared post. Saving updates all ' + saved.shared_count + ' players.';
+        }
+        if (!rich) textarea.focus();
+    }
+
+    edit.addEventListener('click', () => startEditing(), { signal });
+    content.addEventListener('click', event => {
+        // Reading links and selecting text must still work without entering edit mode.
+        if (!tools.inert || event.target.closest('a, button, input, video, audio') || !window.getSelection().isCollapsed) return;
+        const box = content.getBoundingClientRect();
+        startEditing({ x: event.clientX - box.left, y: event.clientY - box.top });
+    }, { signal });
+
+    const discard = () => window.confirm('Discard unsaved changes to the mix description?');
+    find('[data-post-close]').addEventListener('click', () => {
+        if (saving || (dirty && !discard())) return;
+        error.textContent = '';
+        populate(saved);
+        syncStatus();
+        edit.focus({ preventScroll: true });
+    }, { signal });
+
     async function load() {
         retry.hidden = true;
         status.textContent = 'Loading…';
@@ -134,7 +178,7 @@ export function mountPost(root) {
     form.addEventListener('input', ({ target }) => {
         if (!target.name || content.contains(target)) return;
         target.removeAttribute('aria-invalid');
-        changed(Boolean(target.closest('[data-post-author]')));
+        changed();
         if (target === textarea) {
             source.disabled = true;
             cancelPreview();
@@ -143,7 +187,7 @@ export function mountPost(root) {
     }, { signal });
     form.addEventListener('submit', async event => {
         event.preventDefault();
-        if (!dirty || saving || !saved.can_edit) return;
+        if (tools.inert || !dirty || saving || !saved.can_edit) return;
         const invalid = form.querySelector(':invalid:not(fieldset)');
         if (invalid) {
             fields.reveal(invalid);
@@ -156,7 +200,7 @@ export function mountPost(root) {
             ([name, value]) => JSON.stringify(value) !== JSON.stringify(baseline[name])
         ));
         cancelPreview();
-        saving = inputs.inert = true;
+        saving = form.inert = true;
         syncStatus();
         error.textContent = '';
         try {
@@ -181,37 +225,44 @@ export function mountPost(root) {
             const topic = root.querySelector('[data-discussion-title]');
             if (topic) topic.textContent = result.post.title;
         } catch (e) {
-            inputs.inert = false;
+            form.inert = false;
             if (e.errors) {
                 const [key, messages] = Object.entries(e.errors)[0];
-                const control = key === 'authors' ? find('[data-post-author] input') : form.elements[key];
-                control?.setAttribute('aria-invalid', 'true');
-                fields.reveal(control);
+                if (key === 'authors') fields.authors.reveal();
+                else {
+                    const control = form.elements[key];
+                    control?.setAttribute('aria-invalid', 'true');
+                    fields.reveal(control);
+                }
                 error.textContent = messages.join(' ');
             } else error.textContent = 'Could not save. ' + e.message;
         } finally {
-            saving = inputs.inert = false;
+            saving = form.inert = false;
             syncStatus('Saved');
+            if (!dirty) edit.focus({ preventScroll: true });
         }
     }, { signal });
 
     // HTMX fires confirm for both click and change on the same radio. Stop
     // cancelled navigation before the shared marker or swap code runs.
+    const hasDraft = () => dirty || fields.authors.pending();
     let accepted = false;
     document.addEventListener('htmx:confirm', event => {
         const tab = event.detail.elt;
-        if (!dirty || accepted || !tab?.matches?.('[data-dashboard-tabs] [data-home-tab]') || tab.id === 'home-tab-playing') return;
-        if (!saving && window.confirm('Discard unsaved changes to the mix description?')) {
+        if (!hasDraft() || accepted || !tab?.matches?.('[data-dashboard-tabs] [data-home-tab]') || tab.id === 'home-tab-playing') return;
+        if (!saving && discard()) {
             accepted = true;
             setTimeout(() => { accepted = false; }, 0);
             return;
         }
         event.preventDefault();
         event.stopImmediatePropagation();
-        document.getElementById('home-tab-playing').checked = true;
+        // A different request may still be pending. Re-selecting the
+        // loaded panel cancels that request as well as restoring the marker.
+        document.getElementById('home-tab-playing').click();
     }, { capture: true, signal });
     window.addEventListener('beforeunload', event => {
-        if (!dirty) return;
+        if (!hasDraft()) return;
         event.preventDefault();
         event.returnValue = true;
     }, { signal });

@@ -1,0 +1,45 @@
+<c-vars room="" />
+<c-core-mix-card variant="sleep" :room="room" finish="bg-[#4a351d]">
+    <c-slot name="layer_dock">
+        <c-vote-layer-indicator-dock>
+            <div data-sleep-header {% if not room %}id="vote-card-header"{% endif %} role="img" aria-label="Minimum layers: {{ sleep_layers|length }}" class="flex h-7 items-center bg-neutral font-mono text-lg font-bold text-white">
+                {% for layer in sleep_layers %}<span data-sleep-mark aria-hidden="true" class="grid h-full w-7.5 place-items-center bg-white/13 leading-none">?</span>{% endfor %}
+            </div>
+        </c-vote-layer-indicator-dock>
+    </c-slot>
+    <c-slot name="art">
+        <div {% if not room %}data-player-activation-layer{% endif %} class="relative isolate h-full w-full">
+            <c-sleepy-background :room="room" />
+            <div data-sleep-caption class="pointer-events-none absolute inset-0 flex flex-col justify-between font-serif font-bold italic text-white">
+                <span data-room-title class="text-left text-xl leading-tight">Sleeping</span>
+                <span data-sleep-artist class="text-right text-base leading-tight opacity-90">Mr. Sleepy Head</span>
+            </div>
+        </div>
+    </c-slot>
+    <c-slot name="arrows">
+        <c-vote-arrows inactive="true" />
+    </c-slot>
+    <c-slot name="strip">
+        {% if room %}
+            <div data-sleep-indicator aria-hidden="true" class="flex h-14 w-full shrink-0 items-center gap-3 px-5.5">
+                <span data-sleep-dot class="size-6 shrink-0"></span>
+                <span data-sleep-line class="relative mx-2 h-2 min-w-0 flex-1 rounded-full"></span>
+                <span data-sleep-dot class="size-6 shrink-0"></span>
+            </div>
+        {% else %}
+            <c-vote-reactions resting="true" />
+        {% endif %}
+    </c-slot>
+    <c-slot name="story">
+        <div class="font-serif text-[8pt] font-extralight font-stretch-95% italic" aria-live="polite">
+            <p data-sleep-status class="py-1 font-serif text-xs font-bold not-italic font-stretch-95%">[ Rest ]</p>
+            {% if wake_disabled and not room %}
+                <span data-room-note>Manual control is on. Only the manager can wake this room.</span>
+            {% else %}
+                <span data-room-note {% if not room %}x-show="!activationError"{% endif %}>This room is resting. Wake it up to start a soundscape from its collection.</span>
+            {% endif %}
+            {{ feedback }}
+        </div>
+    </c-slot>
+    {{ slot }}
+</c-core-mix-card>

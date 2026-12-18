@@ -1,3 +1,27 @@
+[data-post-tools] {
+    display: grid;
+    grid-template-rows: 0fr;
+    visibility: hidden;
+    opacity: 0;
+}
+[data-post-editor][data-editing] [data-post-tools] {
+    grid-template-rows: 1fr;
+    visibility: visible;
+    opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+    [data-post-tools] {
+        transition: grid-template-rows 200ms ease-out, opacity 150ms ease-out, visibility 200ms;
+    }
+    [data-post-editor][data-editing] [data-post-tools] {
+        transition-property: grid-template-rows, opacity;
+    }
+}
+[data-post-editor]:not([data-editing]) :is([data-post-author-edit], [data-post-author-add]),
+[data-post-editor][data-editing] [data-post-edit] { display: none; }
+[data-post-editor][data-editable]:not([data-editing]) [data-post-content] { cursor: text; }
+[data-post-editor] [data-post-content] a { cursor: pointer; }
+[data-post-editor] [data-post-content] > :last-child { margin-bottom: 0; }
 [data-post-editor] [hidden] { display: none !important; }
 [data-post-editor] .post-controls {
     display: grid;
@@ -43,12 +67,11 @@
 [data-post-content] .ProseMirror {
     min-height: 5rem;
     border-radius: .375rem;
-    outline: 1px dashed color-mix(in oklab, currentColor 25%, transparent);
-    outline-offset: .5rem;
+    outline: none;
     font-variant-ligatures: normal;
     font-feature-settings: normal;
 }
-[data-post-content] .ProseMirror:focus { outline: 2px solid var(--color-primary); }
+
 [data-post-content] .ProseMirror > p:only-child:has(> br:only-child)::before {
     content: "Write a mix description…";
     opacity: .55;

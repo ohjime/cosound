@@ -1,4 +1,5 @@
 <div class="relative w-full h-full">
+    <div x-cloak x-show="isEmpty" class="absolute inset-0 grid place-items-center bg-gradient-to-br from-emerald-950 via-emerald-800 to-lime-950 text-lg font-serif italic text-white">Live mix</div>
     <div x-ref="carousel" @scroll.debounce.5ms="updateActive()" class="carousel w-full h-full">
         <template x-for="slide in carouselSlides" :key="slide.key">
             <div data-vote-layer class="carousel-item relative h-full w-full snap-center">

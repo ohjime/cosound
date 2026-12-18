@@ -11,7 +11,9 @@ from django.utils import timezone
 from core.models import Listener, ListenerPresence, Manager, Player, Prediction, Sound, User
 from core.predict import _predict_for_player
 from core.prediction.live import _listener_evidence
+from vote.links import vote_key
 from vote.models import Vote
+from vote.utils import build_vote_context
 
 
 class VoteButtonParser(HTMLParser):
@@ -82,6 +84,24 @@ class NFCVoteFlowTests(TestCase):
         self.assertEqual(response.status_code, 200)
         return VoteButtonParser(response.content.decode()).buttons
 
+    def assert_active_card(self, response, choice="1"):
+        self.assertEqual(response["HX-Retarget"], "[data-vote-display] > #deck")
+        self.assertEqual(response["HX-Reswap"], "innerHTML")
+        event = json.loads(response["HX-Trigger"])["player-activated"]
+        self.assertEqual(event["seconds_left"], 0)
+        self.assertEqual([s["sound_id"] for s in event["layers"]], [self.venue_sound.pk])
+        self.assertContains(response, "data-vote-reactions")
+        self.assertNotContains(response, "data-sleep-card")
+        self.assertNotContains(response, self.player.token)
+        button = self.page_button(response)
+        self.assertIn("data-submit-vote", button)
+        self.assertNotIn("disabled", button)
+        self.assertEqual(
+            parse_qs(urlsplit(button["hx-post"]).query),
+            {"player": [vote_key(self.player)], "choice": [choice], "section": [self.params()["section"]]},
+        )
+        return button
+
     def test_nfc_choices_render_enabled_buttons_even_before_playback_starts(self):
         for choice in ("0", "1"):
             with self.subTest(choice=choice):
@@ -129,6 +149,8 @@ class NFCVoteFlowTests(TestCase):
                 response = self.client.get(
                     reverse(f"vote:{name}"), self.params(), HTTP_HX_REQUEST="true"
                 )
+                layers_url = reverse("vote:layers", query={"player": vote_key(self.player)})
+                self.assertContains(response, layers_url)
                 button = self.page_button(response)
                 self.assertEqual(button["hx-post"], self.vote_url())
                 self.assertEqual(button["hx-vals"], '{"activation":"1"}')
@@ -200,6 +222,109 @@ class NFCVoteFlowTests(TestCase):
                 self.assertNotIn("data-vote-action-layer", response.content.decode())
         self.assertFalse(Vote.objects.exists())
 
+    def test_sleeping_manual_room_has_no_public_wake_action_on_pages_or_swaps(self):
+        query = {"player": vote_key(self.player)}
+        deadline = timezone.now() + timedelta(minutes=5)
+        for route, until in (("vote", None), ("vote_initial", deadline), ("vote_tab", deadline)):
+            with self.subTest(route=route):
+                Player.objects.filter(pk=self.player.pk).update(control_mode="operator", control_hold_until=until)
+                if route == "vote_tab":
+                    self.client.force_login(self.user)
+                headers = {} if route == "vote" else {"HX-Request": "true"}
+                page = self.client.get(reverse(f"vote:{route}"), query, headers=headers)
+                self.assertTrue(page.context["wake_disabled"])
+                self.assertContains(page, "data-wake-disabled disabled")
+                self.assertContains(page, "Manual control is on. Only the manager can wake this room.")
+                self.assertNotContains(page, "data-nfc-vote")
+                self.assertNotContains(page, "activation-options")
+                self.assertNotContains(page, "data-wake-overlay")
+                state = self.client.get(reverse("vote:layers"), query)
+                self.assertEqual(state.json(), {"sleeping": True, "layers": [], "wake_disabled": True})
+
+    def test_stale_wake_and_vote_recheck_manual_control_before_sign_in(self):
+        url = reverse("vote:submit_vote", query={"player": vote_key(self.player)})
+
+        def manager_stops_room(request):
+            context = build_vote_context(request)
+            self.assertFalse(context["wake_disabled"])
+            # Simulate the manager taking control between link resolution
+            # and the vote handler locking and rereading the player.
+            Player.objects.filter(pk=self.player.pk).update(control_mode="operator")
+            return context
+
+        with patch("vote.views.Algorithm.awaken") as awaken, patch("vote.views._authenticate_anonymously") as guest:
+            with patch("vote.views.build_vote_context", side_effect=manager_stops_room):
+                first = self.client.post(url, {"activation": "1", "anonymous": "1"}, HTTP_HX_REQUEST="true")
+            gated = self.client.post(url, {"activation": "1"}, HTTP_HX_REQUEST="true")
+            self.client.force_login(self.user)
+            stale_vote = self.client.post(url, {"pleasant": "1"}, HTTP_HX_REQUEST="true")
+            for response in (first, gated, stale_vote):
+                event = json.loads(response["HX-Trigger"])
+                self.assertTrue(event["player-activation-unavailable"]["disabled"])
+                self.assertEqual(response.content, b"")
+                self.assertNotIn("HX-Retarget", response)
+            guest.assert_not_called()
+            awaken.assert_not_called()
+        self.assertFalse(ListenerPresence.objects.exists())
+        self.assertFalse(Vote.objects.exists())
+        self.player.refresh_from_db()
+        self.assertTrue(self.player.sleeping)
+
+    def test_manager_can_also_take_control_during_the_predictor_handoff(self):
+        self.client.force_login(self.user)
+        url = reverse("vote:submit_vote", query={"player": vote_key(self.player)})
+
+        def take_control(player_id, **kwargs):
+            Player.objects.filter(pk=player_id).update(control_mode="operator")
+            return 0
+
+        with patch("vote.views.Algorithm.configured_predictor") as policy:
+            policy.return_value.call.side_effect = take_control
+            response = self.client.post(url, {"activation": "1"}, HTTP_HX_REQUEST="true")
+        self.assertTrue(json.loads(response["HX-Trigger"])["player-activation-unavailable"]["disabled"])
+        self.assertFalse(ListenerPresence.objects.exists())
+        self.assertFalse(Vote.objects.exists())
+
+    def test_hold_expiry_reenables_wake_without_a_read_releasing_control(self):
+        query = {"player": vote_key(self.player)}
+        self.client.force_login(self.user)
+        Player.objects.filter(pk=self.player.pk).update(
+            control_mode="operator", control_hold_until=timezone.now() - timedelta(seconds=1),
+        )
+        page = self.client.get(reverse("vote:vote"), query)
+        self.assertFalse(page.context["wake_disabled"])
+        self.assertContains(page, "data-activation-authenticated")
+        self.assertEqual(self.client.get(reverse("vote:layers"), query).json(), {"sleeping": True, "layers": []})
+        self.player.refresh_from_db()
+        self.assertEqual(self.player.control_mode, "operator")
+        with patch.object(Player, "announce"):
+            response = self.client.post(
+                reverse("vote:submit_vote", query=query), {"activation": "1"}, HTTP_HX_REQUEST="true",
+            )
+        self.assertIn("player-activated", json.loads(response["HX-Trigger"]))
+        self.player.refresh_from_db()
+        self.assertEqual(self.player.control_mode, "algorithm")
+        self.assertFalse(self.player.sleeping)
+        self.assertFalse(Vote.objects.exists())
+
+    def test_manual_control_keeps_voting_enabled_while_playing(self):
+        query = {"player": vote_key(self.player)}
+        self.client.force_login(self.user)
+        self.player.control_mode = "operator"
+        self.player.playing.add_layer(self.venue_sound.pk)
+        self.player.save(update_fields=["control_mode", "playing"])
+        page = self.client.get(reverse("vote:vote"), query)
+        self.assertFalse(page.context["wake_disabled"])
+        self.assertContains(page, "data-submit-vote")
+        self.assertNotIn("wake_disabled", self.client.get(reverse("vote:layers"), query).json())
+        response = self.client.post(
+            reverse("vote:submit_vote", query=query), {"pleasant": "1"}, HTTP_HX_REQUEST="true",
+        )
+        self.assertIn("vote-success", json.loads(response["HX-Trigger"]))
+        self.assertEqual(Vote.objects.get().player, self.player)
+        self.player.refresh_from_db()
+        self.assertEqual(self.player.control_mode, "operator")
+
     def test_each_choice_activates_empty_playback_without_recording_a_vote(self):
         self.client.force_login(self.user)
         for choice in ("0", "1"):
@@ -212,7 +337,7 @@ class NFCVoteFlowTests(TestCase):
                         HTTP_HX_REQUEST="true",
                     )
                 self.assertEqual(response.status_code, 200)
-                self.assertIn("player-activated", json.loads(response["HX-Trigger"]))
+                self.assert_active_card(response, choice)
                 self.assertFalse(Vote.objects.exists())
                 self.player.refresh_from_db()
                 self.assertFalse(self.player.sleeping)
@@ -232,7 +357,7 @@ class NFCVoteFlowTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 200)
-        self.assertIn("player-activated", json.loads(response["HX-Trigger"]))
+        self.assert_active_card(response)
         self.assertTrue(response.wsgi_request.user.is_authenticated)
         self.assertTrue(response.wsgi_request.user.email.endswith("@anon.cosound.ca"))
         self.assertFalse(Vote.objects.exists())
@@ -282,6 +407,10 @@ class NFCVoteFlowTests(TestCase):
             )
 
         trigger = json.loads(response["HX-Trigger"])
+        self.assertEqual(response.content, b"")
+        self.assertNotIn("HX-Retarget", response)
+        self.assertNotIn("HX-Reswap", response)
+        self.assertEqual(trigger["player-activated"]["seconds_left"], 0)
         self.assertEqual(
             [layer["sound_id"] for layer in trigger["player-activated"]["layers"]],
             [self.venue_sound.pk],
@@ -341,10 +470,19 @@ class NFCVoteFlowTests(TestCase):
             HTTP_X_CSRFTOKEN=client.cookies["csrftoken"].value,
         )
         self.assertEqual(resumed.status_code, 200)
-        self.assertIn("player-activated", json.loads(resumed["HX-Trigger"]))
+        active_button = self.assert_active_card(resumed)
         self.assertFalse(Vote.objects.exists())
         self.player.refresh_from_db()
         self.assertFalse(self.player.sleeping)
+
+        voted = client.post(
+            active_button["hx-post"],
+            {"pleasant": "1"},
+            HTTP_HX_REQUEST="true",
+            HTTP_X_CSRFTOKEN=client.cookies["csrftoken"].value,
+        )
+        self.assertGreater(json.loads(voted["HX-Trigger"])["vote-success"]["seconds_left"], 0)
+        self.assertEqual(Vote.objects.get().section, self.params()["section"])
 
     def test_listener_vote_starts_prediction_from_the_player_programs_collection(self):
         self.client.force_login(self.user)

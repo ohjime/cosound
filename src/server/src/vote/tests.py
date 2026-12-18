@@ -341,7 +341,12 @@ class SleepingActivationTests(TestCase):
             response = self.submit()
 
         trigger = json.loads(response["HX-Trigger"])
-        self.assertIn("player-activated", trigger)
+        remaining = trigger["player-activated"]["seconds_left"]
+        self.assertGreater(remaining, 0)
+        self.assertEqual(response.context["throttle_seconds_left"], remaining)
+        self.assertContains(response, "data-submit-vote")
+        self.assertContains(response, 'style="display: none" disabled')
+        self.assertContains(response, "data-vote-cooldown")
         self.assertEqual(list(Vote.objects.all()), [existing_vote])
         self.assertEqual(Listener.objects.count(), 1)
 

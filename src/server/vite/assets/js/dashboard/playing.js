@@ -1,5 +1,6 @@
 import { mountPost } from './post.js';
-import { createRoomLayersStore } from './room-layers.js';
+import { createRoomLayersStore, displayRoom } from './room-layers.js';
+import { showWakeOverlay } from '../wake-overlay.js';
 
 // Serialize the room's writes. Freeze the precondition on first input, before
 // debouncing. Only a successful response to our own command can advance it
@@ -157,10 +158,24 @@ export function postCommand(root, url, data) {
     });
 }
 
+// Only animate the presentation. Leaving the final left value unspecified
+// lets the handle settle on the slider's current gain, even if it changed
+// while the room was waking. A blank manual layer stays at the midpoint.
+function revealGain(card) {
+    const handle = card.querySelector('[data-live-mix] [data-gain-handle]');
+    if (!handle || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    return handle.animate([
+        { left: '50%', transform: 'scale(.15)', opacity: 0, easing: 'ease-out' },
+        { left: '50%', transform: 'scale(1.12)', opacity: 1, offset: .26, easing: 'ease-in-out' },
+        { left: '50%', transform: 'scale(1)', offset: .4, easing: 'cubic-bezier(.25,.75,.25,1)' },
+        { transform: 'scale(1)', opacity: 1 },
+    ], { duration: 760, delay: 240, fill: 'backwards' });
+}
+
 export function mountPlaying(panel, store) {
     const root = panel.querySelector('[data-playing]');
     const card = root.querySelector('[data-room-card]');
-    const empty = root.querySelector('[data-empty-mix]');
+    const overlay = card.querySelector('[data-wake-overlay]');
     const toolbar = root.querySelector('[data-toolbar]');
     const disposePost = mountPost(root);
     const status = root.querySelector('[data-command-status]');
@@ -171,7 +186,8 @@ export function mountPlaying(panel, store) {
     const events = new AbortController();
     const options = { signal: events.signal };
     const updateAlgorithm = algorithmSwitch(root, options);
-    let snapshot, stale;
+    let snapshot, stale, gainIntro, covering;
+    const activate = action('activate');
 
     const commands = playingCommands({
         post: (url, data) => postCommand(root, url, data),
@@ -208,8 +224,14 @@ export function mountPlaying(panel, store) {
         if (!stale) return commands.run(snapshot, urls[name + 'Url'], data, message);
     };
     const { Alpine } = window;
-    Alpine.store('soundLayers')?.destroy?.();
-    Alpine.store('soundLayers', createRoomLayersStore({
+    // A direct visit has a primed store. A swap from another section
+    // must retire any local LIBRARY preview before binding the remote card.
+    if (!Alpine.store('soundLayers')?.isRoom) {
+        Alpine.store('soundLayers')?.destroy?.();
+        Alpine.store('soundLayers', createRoomLayersStore({}, { maxLayers: Number(urls.maxLayers) }));
+    }
+    const room = Alpine.store('soundLayers');
+    room.connect({
         gain(id, value) {
             // The shared fader writes its local display first. During a
             // rejected drag restore the authoritative level on every move.
@@ -217,22 +239,57 @@ export function mountPlaying(panel, store) {
         },
         gains: (gains, message) => run('gains', { gains }, message),
         remove: sound_id => run('remove', { sound_id }),
-        stop: () => run('stop', {}, 'Pause scheduled.'),
-        resume: () => run('resume', {}, 'Resume scheduled.'),
-        wake: () => snapshot.sleeping ? run('wake', {}, 'New mix scheduled.') : openPicker(),
+        stop: () => run('stop', {}, 'Sleep scheduled.'),
+        resume: () => run('resume', {}, 'Wake scheduled.'),
+        wake: startMix,
         add: openPicker,
-    }, { maxLayers: Number(urls.maxLayers) }));
-    // All mutations must go through Alpine, including the very first snapshot.
-    const room = Alpine.store('soundLayers');
+        cancelDraft() {
+            delete store.blankRevision;
+            render(snapshot);
+        },
+    });
+
+    async function startMix() {
+        if (!overlay.hidden || commands.busy || stale || snapshot.mix.length) return;
+        const manual = snapshot.player.control_mode === 'operator';
+        if (!snapshot.player.can_resume && !manual && !snapshot.sleeping) return openPicker();
+        const wake = showWakeOverlay(overlay);
+        covering = true;
+        controls();
+        try {
+            if (snapshot.player.can_resume) {
+                await run('resume', {}, 'Wake scheduled.');
+            } else if (manual) {
+                // The blank layer is local. Adding a real sound starts the room.
+                store.blankRevision = snapshot.playback_sync.revision;
+                render(snapshot);
+            } else {
+                await run('wake', {}, 'New mix scheduled.');
+            }
+        } finally {
+            await wake.covered;
+            covering = false;
+            if (!events.signal.aborted) {
+                syncCard();
+                controls();
+                await wake.finish(() => { gainIntro = revealGain(card); });
+                if (!events.signal.aborted) controls();
+            }
+        }
+    }
 
     function controls() {
         const { player } = snapshot;
-        const locked = stale || commands.busy;
+        const waking = !overlay.hidden;
+        const locked = stale || commands.busy || waking;
         toolbar.disabled = locked;
-        action('pick').disabled = locked;
+        activate.disabled = locked;
         updateAlgorithm(player, commands.busy);
-        // Keep pointer capture and keyboard focus through debounced gain writes.
-        card.inert = Boolean(stale || commands.editingMix);
+        // Keep the status accessible while the new deck mounts behind it.
+        // Ordinary gain writes must retain pointer capture and keyboard focus.
+        card.inert = !waking && Boolean(stale || commands.editingMix);
+        const live = card.querySelector('[data-live-mix]');
+        if (live) live.inert = waking;
         if (!picker.open) return;
         for (const choice of choices) {
             const added = snapshot.mix.some(layer => layer.sound_id === Number(choice.dataset.addSound));
@@ -242,37 +299,24 @@ export function mountPlaying(panel, store) {
     }
 
     function render(state) {
-        const { mix, sleeping, player } = state;
+        const { mix, player } = state;
         snapshot = state;
-        const paused = player.can_resume;
-        const off = sleeping && !paused && !player.algorithm_enabled;
-        action('pick').hidden = mix.length > 0;
-        let title = 'No layers available';
-        let note = 'Add a sound or load a saved mix.';
-        if (mix.length) {
-            title = 'Loading mix…';
-            note = mix[0].title;
-        } else if (paused) {
-            title = 'Paused';
-            note = 'Resume to bring back the same mix.';
-        } else if (off) {
-            title = 'Player off';
-            note = 'Press play to start a new mix with the algorithm.';
-        } else if (sleeping) {
-            title = 'Sleeping';
-            note = 'Press play to start the algorithm or add a layer yourself.';
-        }
-        empty.querySelector('[data-room-title]').textContent = title;
-        empty.querySelector('[data-room-note]').textContent = note;
-
+        if (player.control_mode !== 'operator' || player.can_resume || mix.length) delete store.blankRevision;
         syncCard();
         controls();
     }
 
+    let firstCard = true;
     function syncCard() {
+        // Socket, POST refresh and local manual drafts can all beat the
+        // veil. Commit the latest snapshot once when it covers the card.
+        if (covering) return;
         const index = room.sync(snapshot.mix, {
+            blank: Object.hasOwn(store, 'blankRevision') && store.blankRevision === snapshot.playback_sync.revision,
             paused: snapshot.player.can_resume, draft: id => commands.draft(id),
         });
+        displayRoom(card, room, Alpine, !firstCard);
+        firstCard = false;
         if (index !== null) window.dispatchEvent(new CustomEvent('carousel-goto', { detail: index }));
     }
 
@@ -281,7 +325,9 @@ export function mountPlaying(panel, store) {
         render(state);
     });
     // The shared fader captures the pointer and stops propagation on its handle.
+    card.addEventListener('keydown', () => gainIntro?.cancel(), { ...options, capture: true });
     card.addEventListener('pointerdown', event => {
+        gainIntro?.cancel();
         if (event.target.closest('[role=slider]') && !stale && !commands.editingMix) commands.beginDrag(snapshot);
     }, { ...options, capture: true });
     document.addEventListener('pointerup', commands.endDrag, options);
@@ -301,7 +347,7 @@ export function mountPlaying(panel, store) {
         picker.close();
         run('add', { sound_id: Number(choice.dataset.addSound) }, 'Addition scheduled.');
     }, options);
-    action('pick').addEventListener('click', openPicker, options);
+    activate.addEventListener('click', startMix, options);
     const button = action('algorithm');
     button.addEventListener('click', async event => {
         const enabled = snapshot.player.control_mode === 'operator';
@@ -317,6 +363,8 @@ export function mountPlaying(panel, store) {
         unsubscribe();
         commands.dispose();
         picker.close();
-        if (Alpine.store('soundLayers') === room) Alpine.store('soundLayers', {});
+        const live = card.querySelector('[data-live-mix]');
+        if (live) Alpine.destroyTree(live);
+        if (Alpine.store('soundLayers') === room) Alpine.store('soundLayers', { isRoom: false, isEmpty: true });
     };
 }

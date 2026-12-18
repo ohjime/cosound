@@ -13,9 +13,10 @@ Reverse routes with `player_id` under the `dashboard` namespace. The player
 shell owns one store and one socket. The status template and `status.js` are
 shared by all tabs for S6. PLAYING uses `c-explore-cosound-card`. The
 `room-layers.js` store binds it to room commands without starting Web Audio.
-The selected layer emits `current-track` so its receiver report follows the
-carousel. The dock saves through `dashboard:save-mix` so player-only layers
-survive saving and loading.
+The playing, voting and sleeping cards all use `c-core-mix-card` for
+the artwork frame, description and dock. SYSTEM shows receiver reports.
+LIBRARY saves through `dashboard:save-mix` so player-only layers survive
+saving and loading.
 
 - Put `@dashboard_required` outside the method decorator. The wrapper checks
   the flag, login and `can_operate`, and passes the authorized Player as the
@@ -235,8 +236,11 @@ fallback when rotating secrets for existing printed links.
 PLAYING uses `core.eligibility.eligible_sounds(player)` for the picker and
 rechecks eligibility at write time. This includes the program’s published
 sounds and this player’s private uploads.
-Only the creator's saved mixes of 1 to `MAX_ALGORITHM_LAYERS` distinct
-eligible sounds can load. Saving uses the library's Cosound normalization
+Only the creator's saved mixes of 1 to 8 distinct eligible sounds can load.
+The algorithm still chooses at most five layers. When adding or loading
+six to eight manually, the total loop duration must fit the same budget
+as five maximum-length uploads. A missing duration counts as a full clip.
+Saving uses the library's Cosound normalization
 (gains round up in 0.05 steps) and never replaces another saved mix. The
 venue uses only layer IDs and gains from a saved mix.
 
@@ -336,6 +340,48 @@ volume up. SYSTEM holds room power, mute, timer actions, receiver status
 and the voting links. LIBRARY holds saved mixes. The manual switch remains
 under the player name, including when the room is asleep.
 
+The first response supplies the active card's layers before the controls
+load. A sleeping or paused room uses the same card as Vote. **Wake up**
+resumes a paused mix, starts automatic selection in algorithmic mode, or
+opens a local empty layer in manual mode. A manual draft survives a tab
+change while the playback revision matches. Choosing its first sound
+wakes the room. Discarding it leaves the receiver untouched.
+
+The sleeping card shows one question mark per minimum program layer.
+An explicit wake on Vote or PLAYING starts the request immediately. The
+overlay takes 260 ms to cover the sleeping card before either page
+switches to the live card. PLAYING crossfades the frame over 600 ms
+underneath. Once the request finishes and at least 880 ms have elapsed,
+the veil fades out over 1,080 ms. The layer numbers appear once during
+that fade. The fader pops in at center and slides to the current gain
+without writing a level. Reduced motion keeps the status still and skips
+the animations. Passive updates never trigger the status overlay.
+
+Pause keeps the mix for the manager to resume, but the card always reads
+**Sleeping**. On Vote, a successful wake opens the current public layers
+directly. The numbered buttons pop in individually and the dock grows
+when more slots are needed. Seven numbers plus the add button still sit
+on the left. Only the eighth layer centers the row. A wake does not
+cast a vote.
+
+While a sleeping room is under manual control, Vote explains that only
+the manager can wake it and shows a disabled **Paused** button. The manager still sees
+**Wake up** in PLAYING. Vote checks for a resumed mix or the end of the
+hold while visible. A playing room under manual control still accepts
+votes.
+
+After a vote, the carousel stays usable during the cooldown. The visible
+page checks the signed `GET /vote/layers/` URL immediately, then at 5, 10
+and 15 second intervals, staying at 15 seconds until the mix changes.
+A new sound becomes the selected layer. Gain edits retain the selection.
+The checks stop on navigation and pause while the tab is hidden. They
+neither record another visit nor force the scheduler to change the mix.
+
+Tab changes fade the old panel out. After two seconds a loader appears
+and fades out before the new panel enters. An unsuccessful request keeps
+the previous panel and its drafts available, with retry and sign-in or
+full-page navigation as appropriate.
+
 Mix description and Discussion share a Post. The manager reads it with
 `GET /player/<id>/post/` and sends JSON with `version`, `action` and `post` to
 the same URL. Preview renders Markdown with the voting page's renderer.
@@ -346,10 +392,13 @@ rooms updates all of them. Composer, post identity, discussion and playback
 are preserved. A publication date makes a post visible immediately, even
 if set in the future. Removing it saves a draft.
 
-ProseMirror loads separately from the transport. The Markdown editor keeps
-tables, embeds and other advanced content intact and previews it inline.
+Clicking the article or the edit button opens the inline toolbar. Each
+contributor has a pencil in edit mode. Apply changes the draft and Save
+writes it with the rest of the post. ProseMirror loads separately from
+the transport. The Markdown editor keeps tables, embeds and other
+advanced content intact and previews it inline.
 The browser warns before discarding a changed draft. Save writes the post
 without taking over the mix.
 
 After building Vite, run the Chromium tests from `src/server/src`
-with `uv run --offline --no-sync --with playwright python main.py test --noinput dashboard.browser_playing dashboard.browser_post`.
+with `uv run --offline --no-sync --with playwright python main.py test --noinput dashboard.browser_playing dashboard.browser_post dashboard.browser_tabs`.

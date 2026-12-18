@@ -7,7 +7,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.models import Listener, ListenerPresence, Player, Sound
-from vote.links import vote_player
+from core.predict import operator_control_active
+from vote.links import vote_key, vote_player
 
 VOTE_THROTTLE_WINDOW = timedelta(seconds=getattr(settings, "VOTE_THROTTLE_SECONDS", 60))
 
@@ -63,6 +64,10 @@ def resolve_vote_attribution(player):
     return exposure, Vote.PLAYER_ACKNOWLEDGED
 
 
+def wake_disabled(player):
+    return bool(player and player.sleeping and operator_control_active(player))
+
+
 def build_vote_context(request):
     token = request.GET.get("player")
     section = request.GET.get("section") or None
@@ -83,6 +88,7 @@ def build_vote_context(request):
     return {
         "player": player,
         "sleeping": bool(player and player.sleeping),
+        "wake_disabled": wake_disabled(player),
         "choice": choice,
         "section": section,
         "layers": layers,
@@ -124,7 +130,7 @@ def serialize_player_for_carousel(player, user=None, choice=None):
                 "artwork_url": sound.art.url if sound.art else "",
                 "gain": int(round(l.sound_gain * 100)),
                 "flavor": sound.flavor or "",
-                "tags": " / ".join(sound.tags.names()) or "Unknown",
+                "tags": " / ".join(tag.name for tag in sound.tags.all()) or "Unknown",
                 "saved": sound.pk in saved_ids,
             }
         )
@@ -157,13 +163,17 @@ def local_discussion_context(request, program, page_number=1, form=None):
     }
 
 
-def build_vote_page_context(request):
-    from core.renderer import render_markdown, render_player_bio
-
+def build_vote_card_context(request):
+    """Reading the card in the background must not extend a listener's visit."""
     context = build_vote_context(request)
     player = context["player"]
-    if player and request.user.is_authenticated:
-        record_listener_presence(player, request.user)
+    if player:
+        query = {"player": vote_key(player)}
+        context["layers_url"] = reverse("vote:layers", query=query)
+        if context["section"]:
+            query["section"] = context["section"]
+        query["choice"] = context["choice"]
+        context["card_url"] = reverse("vote:card", query=query)
     program = (
         player.program
         if player and player.program.post.publication_date
@@ -171,6 +181,19 @@ def build_vote_page_context(request):
     )
     context.update(
         program=program,
+        sleep_layers=range(player.program.algorithm_min_layers) if player else (),
+    )
+    return context
+
+
+def build_vote_page_context(request):
+    from core.renderer import render_markdown, render_player_bio
+
+    context = build_vote_card_context(request)
+    player, program = context["player"], context["program"]
+    if player and request.user.is_authenticated:
+        record_listener_presence(player, request.user)
+    context.update(
         player_bio_html=render_player_bio(player.bio) if player and player.bio.strip() else "",
         body_html=(
             render_markdown(program.post.article, preserve_line_breaks=True)

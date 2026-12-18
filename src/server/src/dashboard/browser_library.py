@@ -114,7 +114,7 @@ class LibraryBrowserTests(StaticLiveServerTestCase):
             await expect(page.get_by_role("switch", name="Manual control")).to_be_enabled()
             await page.get_by_role("button", name="Remove current layer").click()
             await expect(page.locator("[data-empty-mix]")).to_be_visible()
-            await expect(page.get_by_role("button", name="Add a layer")).to_be_enabled()
+            await expect(page.locator("[data-empty-mix]").get_by_role("button", name="Wake up")).to_be_enabled()
             await expect(page.get_by_role("slider")).to_have_count(0)
             await page.get_by_role("radio", name="LIBRARY").click()
             await page.get_by_role("button", name="Add to mix", exact=True).click()

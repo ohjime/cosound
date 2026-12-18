@@ -14,6 +14,7 @@ import { installVoteNavigation } from './vote-navigation.js';
 import { profileModalLayout } from './profile-modal-layout.js';
 import { showResponsiveModal } from './responsive-modal.js';
 import { installHomeTabMotion } from './home-tab-motion.js';
+import { primeRoom } from './dashboard/room-layers.js';
 import './explore-fonts.js';
 
 window.htmx = htmx;
@@ -32,14 +33,21 @@ Alpine.data('trimTrack', trimTrack);
 Alpine.data('voteDisplay', voteDisplay);
 Alpine.data('voteInfoTabs', voteInfoTabs);
 Alpine.data('profileModalLayout', profileModalLayout);
-// Alpine's $store is not reactive until the first store registration.
-// Register before walking PLAYING, even on a direct visit or a cold bundle
-// load. The async dashboard module replaces this with the actual room.
 const dashboard = document.querySelector('[data-dashboard]');
-if (dashboard) Alpine.store('soundLayers', { isRoom: false });
+if (dashboard) primeRoom(dashboard, Alpine);
 Alpine.start();
 
 // Start the intersection observer for scroll animations
 Observer.start();
 
-if (dashboard) import('./dashboard/index.js');
+if (dashboard) {
+    const recovery = dashboard.querySelector('[data-dashboard-reload]');
+    const delayed = setTimeout(() => { recovery.hidden = false; }, 12000);
+    import('./dashboard/index.js').then(() => {
+        clearTimeout(delayed);
+        recovery.hidden = true;
+    }).catch(() => {
+        clearTimeout(delayed);
+        recovery.hidden = false;
+    });
+}

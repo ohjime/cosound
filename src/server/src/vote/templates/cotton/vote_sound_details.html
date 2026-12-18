@@ -1,5 +1,6 @@
 <div class="font-serif text-[8pt] font-extralight font-stretch-95% italic">
-    <p class="py-1 font-serif text-xs font-bold not-italic font-stretch-95%" x-text="'[ ' + (currentLayer?.tags || 'untagged') + ' ]'"></p>
+    <p x-show="currentLayer" class="py-1 font-serif text-xs font-bold not-italic font-stretch-95%" x-text="'[ ' + (currentLayer?.tags || 'untagged') + ' ]'"></p>
     <span x-text="currentLayer?.flavor"></span>
-    <span x-show="!currentLayer?.flavor" class="opacity-40">No flavor text yet.</span>
+    <span x-show="currentLayer && !currentLayer.flavor" class="opacity-40">No flavor text yet.</span>
+    <span x-cloak x-show="isEmpty">There are no public layer details for this mix.</span>
 </div>

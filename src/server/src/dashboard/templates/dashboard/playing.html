@@ -5,6 +5,8 @@
          data-add-url="{% url 'dashboard:add' player.pk %}" data-remove-url="{% url 'dashboard:remove' player.pk %}"
          data-stop-url="{% url 'dashboard:stop' player.pk %}" data-resume-url="{% url 'dashboard:resume' player.pk %}"
          data-algorithm-url="{% url 'dashboard:algorithm' player.pk %}"
+         data-create-url="{% url 'dashboard:library-create' player.pk %}" data-import-url="{% url 'dashboard:media-import' player.pk %}"
+         data-edit-url="{% url 'dashboard:library-edit' player.pk 0 %}" data-artist="{{ player.manager.name }}"
          class="mx-auto w-full max-w-200 text-left text-base-content">
     {% csrf_token %}
     <div class="px-6 sm:px-12 [&>[data-player-name]]:pb-1">
@@ -41,7 +43,9 @@
                 </c-core-deck>
             </div>
         </div>
-        {% include "dashboard/sound_editor.html" %}
+        <!-- New sounds are made on the room's own card (room-layers.js). This
+             is the choice its sound and artwork buttons open. -->
+        {% include "dashboard/media_picker.html" %}
     </div>
     <p data-command-status role="status" class="sr-only mx-auto mt-2 max-w-md text-pretty text-center text-sm font-medium text-error empty:hidden"></p>
 

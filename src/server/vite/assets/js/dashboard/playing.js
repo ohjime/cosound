@@ -1,4 +1,5 @@
-import { mountSoundEditor } from './sound-editor.js';
+import { createSoundLayersStore, makeDraftLayer } from '../soundscape-store.js';
+import { mediaUrl, mountMediaPicker } from './media-picker.js';
 import { mountPost } from './post.js';
 import { createRoomLayersStore, displayRoom } from './room-layers.js';
 import { showWakeOverlay } from '../wake-overlay.js';
@@ -213,15 +214,16 @@ export function mountPlaying(panel, store) {
         post: (url, data) => postCommand(root, url, data),
         refresh: () => store.refresh(),
         changed: controls,
-        report(message, error) {
-            if (editor.report(message, error)) return;
-            // Announce successful requests without adding a row beneath the
-            // card. Receiver confirmations and timing live in SYSTEM.
-            status.classList.toggle('sr-only', !error);
-            status.textContent = message;
-        },
+        report: say,
         conflict: render,
     });
+
+    // Announce successful requests without adding a row beneath the card.
+    // Receiver confirmations and timing live in SYSTEM.
+    function say(message, error = false) {
+        status.classList.toggle('sr-only', !error);
+        status.textContent = message;
+    }
 
     function filter() {
         const term = search.value.trim().toLowerCase();
@@ -252,30 +254,54 @@ export function mountPlaying(panel, store) {
         Alpine.store('soundLayers', createRoomLayersStore({}, { maxLayers: Number(urls.maxLayers) }));
     }
     const room = Alpine.store('soundLayers');
-    const editor = mountSoundEditor(root, {
-        submit: (...args) => commands.run(snapshot, ...args),
-        closed() {
-            card.style.removeProperty('display');
-            controls();
-            window.dispatchEvent(new CustomEvent('carousel-goto', { detail: room.currentIndex }));
-        },
-        created({ sound, added }) {
-            if (!sound) return;
-            const row = document.createElement('button');
-            row.type = 'button';
-            row.dataset.addSound = sound.id;
-            row.className = 'flex w-full items-center justify-between gap-3 rounded-xl p-2 text-left hover:bg-base-200 disabled:opacity-50';
-            const words = document.createElement('span');
-            words.dataset.words = '';
-            words.className = 'wrap-anywhere';
-            words.textContent = [sound.title, sound.artist, sound.tags].filter(Boolean).join(' · ');
-            const badge = document.createElement('span');
-            badge.dataset.membership = '';
-            row.append(words, badge);
-            picker.querySelector('[data-no-results]').parentElement.prepend(row);
-            if (!added) openPicker();
-        },
+    // A new private sound joins the "Add a layer" list without a reload.
+    function listSound(sound) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.dataset.addSound = sound.id;
+        row.className = 'flex w-full items-center justify-between gap-3 rounded-xl p-2 text-left hover:bg-base-200 disabled:opacity-50';
+        const words = document.createElement('span');
+        words.dataset.words = '';
+        words.className = 'wrap-anywhere';
+        words.textContent = [sound.title, sound.artist, sound.tags].filter(Boolean).join(' · ');
+        const badge = document.createElement('span');
+        badge.dataset.membership = '';
+        row.append(words, badge);
+        picker.querySelector('[data-no-results]').parentElement.prepend(row);
+    }
+
+    async function saveSound(id, body) {
+        say('Saving changes…');
+        try {
+            const response = await fetch(urls.editUrl.replace('/sounds/0/', `/sounds/${id}/`), {
+                method: 'POST', mode: 'same-origin', redirect: 'error', body,
+                headers: { 'X-CSRFToken': root.querySelector('[name=csrfmiddlewaretoken]').value },
+                signal: AbortSignal.timeout(60000),
+            });
+            const answer = await response.json().catch(() => ({}));
+            if (!response.ok || !answer.sound) {
+                say(answer.error || 'Changes not saved. Try again.', true);
+                return null;
+            }
+            say('Changes saved.');
+            await store.refresh();
+            return answer.sound;
+        } catch {
+            say('Could not save the changes. Try again.', true);
+            return null;
+        }
+    }
+
+    // The card's sound and artwork buttons open the same choice as LIBRARY:
+    // a file from this device, or a Freesound or Openverse search.
+    const media = mountMediaPicker(root, {
+        upload(kind) { card.querySelector(`[data-room-input="${kind}"]`)?.click(); },
+        select(kind, item) { room.useCatalog(kind, item, mediaUrl(item.preview_url, true)); },
     });
+    root.addEventListener('room-media', event => {
+        if (room.currentLayer?.isNew && !stale) media.open(event.detail.kind);
+    }, options);
+
     room.connect({
         gain(id, value) {
             // The shared fader writes its local display first. During a
@@ -288,12 +314,17 @@ export function mountPlaying(panel, store) {
         resume: () => run('resume', {}, 'Resume scheduled.'),
         wake: startMix,
         add: openPicker,
-        create() {
-            if (stale || commands.busy) return;
-            card.style.display = 'none';
-            editor.open();
-            controls();
+        localStore: () => createSoundLayersStore([makeDraftLayer()], {
+            allowCreate: true, artistName: urls.artist || '', settleProgress: () => {},
+        }),
+        async upload(body, imported) {
+            if (stale) return null;
+            const result = await commands.run(snapshot, imported ? urls.importUrl : urls.createUrl, { upload: body },
+                'Sound created. Addition scheduled.');
+            if (result?.sound) listSound(result.sound);
+            return result?.sound_id ? result : null;
         },
+        saveSound,
         cancelDraft() {
             delete store.blankRevision;
             render(snapshot);
@@ -333,8 +364,7 @@ export function mountPlaying(panel, store) {
         const { player } = snapshot;
         const waking = !overlay.hidden;
         const locked = stale || commands.busy || waking;
-        toolbar.disabled = locked || editor.active;
-        editor.update({ stale, busy: commands.busy, full: snapshot.mix.length >= room.maxLayers });
+        toolbar.disabled = locked;
         activate.disabled = locked;
         updateAlgorithm(player, commands.busy);
         // Keep the status accessible while the new deck mounts behind it.
@@ -381,6 +411,8 @@ export function mountPlaying(panel, store) {
     card.addEventListener('keydown', () => gainIntro?.cancel(), { ...options, capture: true });
     card.addEventListener('pointerdown', event => {
         gainIntro?.cancel();
+        // A sound being made previews here; its sliders never touch the room.
+        if (room.currentLayer?.isNew) return;
         if (event.target.closest('[role=slider]') && !stale && !commands.editingMix) commands.beginDrag(snapshot);
     }, { ...options, capture: true });
     document.addEventListener('pointerup', commands.endDrag, options);
@@ -412,7 +444,8 @@ export function mountPlaying(panel, store) {
 
     return () => {
         events.abort();
-        editor.destroy();
+        room.discardLocal();
+        media.destroy();
         disposePost();
         unsubscribe();
         commands.dispose();

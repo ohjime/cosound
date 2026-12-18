@@ -85,7 +85,7 @@ file is the wiring and the caption.
         class="pointer-events-none absolute inset-0 z-20 p-3 pt-8 font-serif italic flex flex-col justify-between text-white font-thin text-shadow-lg">
         <!-- A private room layer is never submitted for public review. -->
         <div class="text-left text-lg leading-tight pr-12"
-            x-show="!$store.{{ name }}.currentLayer?.isNew && !$store.{{ name }}.currentLayer?.settingsOpen">
+            x-show="!$store.{{ name }}.currentLayer?.isNew && !$store.{{ name }}.currentLayer?.editable && !$store.{{ name }}.currentLayer?.settingsOpen">
             <span x-text="$store.{{ name }}.currentLayer?.sound_title"></span>
             <span style="display: none" x-show="$store.{{ name }}.currentLayer?.published === false"
                 class="badge badge-warning badge-xs ml-1 align-middle font-sans not-italic text-shadow-none"
@@ -102,7 +102,8 @@ file is the wiring and the caption.
              overlay behind an invisible copy of the placeholder, which is what
              lands it just past the words rather than at the far end of the
              field; it goes as soon as there is a title. -->
-        <template x-if="$store.{{ name }}.currentLayer?.isNew && !$store.{{ name }}.currentLayer.settingsOpen">
+        <!-- On PLAYING the manager's own sounds take their words here too. -->
+        <template x-if="($store.{{ name }}.currentLayer?.isNew || $store.{{ name }}.currentLayer?.editable) && !$store.{{ name }}.currentLayer.settingsOpen">
             <div class="relative pr-12">
                 <input type="text"
                     class="pointer-events-auto w-full bg-transparent font-serif text-lg leading-tight italic text-white outline-none placeholder:text-white/60"
@@ -120,7 +121,7 @@ file is the wiring and the caption.
              endpoint to save. Keeping the control out of the tree also avoids
              presenting an action that can only fail. -->
         <button type="button"
-            x-show="$store.{{ name }}.currentLayer && !$store.{{ name }}.currentLayer.isDraft && !$store.{{ name }}.currentLayer.isLocal && !$store.{{ name }}.currentLayer.settingsOpen"
+            x-show="!$store.{{ name }}.isRoom && $store.{{ name }}.currentLayer && !$store.{{ name }}.currentLayer.isDraft && !$store.{{ name }}.currentLayer.isLocal && !$store.{{ name }}.currentLayer.settingsOpen"
             x-cloak
             class="pointer-events-auto absolute top-6.5 right-3 grid size-8 place-items-center rounded-full bg-black/25 text-white shadow-md backdrop-blur-sm transition hover:scale-105 hover:bg-black/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:pointer-events-none disabled:opacity-60"
             :aria-label="$store.{{ name }}.currentLayer?.saved ? 'Remove from favourite sounds' : 'Add to favourite sounds'"
@@ -135,6 +136,30 @@ file is the wiring and the caption.
                     d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12Z" />
             </svg>
         </button>
+        <!-- PLAYING keeps no favourites. Its corner sends a new sound to the
+             room (Upload) or keeps changes to the manager's own sound (Save).
+             The wrapper takes the pointer so a disabled button still explains
+             itself in the tooltip. -->
+        <template x-if="$store.{{ name }}.isRoom && !$store.{{ name }}.currentLayer?.settingsOpen && ($store.{{ name }}.currentLayer?.isNew || $store.{{ name }}.currentLayer?.editable)">
+            <div class="tooltip tooltip-left pointer-events-auto absolute top-6.5 right-3">
+                <div class="tooltip-content whitespace-nowrap font-sans text-xs font-normal not-italic text-shadow-none"
+                    x-text="$store.{{ name }}.currentLayer.isNew ? ($store.{{ name }}.uploadBlockedReason || ($store.{{ name }}.uploading ? 'Uploading…' : 'Upload and add to the mix')) : ($store.{{ name }}.savingEdits ? 'Saving…' : $store.{{ name }}.currentLayer.edits ? 'Save changes' : 'No changes to save')"></div>
+                <button type="button" data-room-action
+                    class="grid size-8 place-items-center rounded-full bg-black/25 text-white shadow-md backdrop-blur-sm transition hover:scale-105 hover:bg-black/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:scale-100"
+                    :aria-label="$store.{{ name }}.currentLayer.isNew ? 'Upload new sound' : 'Save changes'"
+                    :disabled="$store.{{ name }}.currentLayer.isNew ? ($store.{{ name }}.uploading || Boolean($store.{{ name }}.uploadBlockedReason)) : ($store.{{ name }}.savingEdits || !$store.{{ name }}.currentLayer.edits)"
+                    @click="$store.{{ name }}.currentLayer.isNew ? $store.{{ name }}.uploadNew() : $store.{{ name }}.saveEdits()">
+                    <svg x-show="$store.{{ name }}.currentLayer.isNew" class="size-5 drop-shadow-md" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
+                        stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5" />
+                    </svg>
+                    <svg x-show="!$store.{{ name }}.currentLayer.isNew" class="size-5 drop-shadow-md" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
+                        stroke="currentColor" stroke-width="2.4" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5" />
+                    </svg>
+                </button>
+            </div>
+        </template>
         <!-- Closes the layer's settings, from where the heart sits: the one
              control left on the card while they are open. Edits are live, so
              there is nothing to confirm or throw away — this only closes. -->
@@ -211,16 +236,23 @@ file is the wiring and the caption.
                  is done on the press rather than on change because browsers
                  only let audio start inside the gesture, and the pick can come
                  back long after it. -->
-            <template x-if="$store.{{ name }}.currentLayer?.isNew">
+            <!-- On PLAYING (isRoom) a new sound's buttons open the media
+                 picker first: a file from this device, or a Freesound or
+                 Openverse search. Its "Upload file" clicks the input itself,
+                 which is why a click whose target is the input passes. The
+                 manager's own finished sounds get the artwork button only:
+                 their audio is baked, so a new take is a new sound. -->
+            <template x-if="$store.{{ name }}.currentLayer?.isNew || $store.{{ name }}.currentLayer?.editable">
                 <div class="contents">
+                    <template x-if="$store.{{ name }}.currentLayer.isNew">
                     <div class="tooltip tooltip-right">
                         <div class="tooltip-content max-w-60 font-sans text-xs font-normal not-italic text-left text-shadow-none [overflow-wrap:anywhere]"
                             x-text="$store.{{ name }}.currentLayer.sound_file_name || 'Upload sound'"></div>
                         <label
                             class="pointer-events-auto relative grid size-8 cursor-pointer place-items-center rounded-full shadow-md backdrop-blur-sm transition hover:scale-105 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-white"
                             :class="$store.{{ name }}.currentLayer.sound_file_name ? 'bg-green-500/20 text-white hover:bg-green-500/30' : 'bg-red-500/35 text-white hover:bg-red-500/50'"
-                            @click="$store.{{ name }}.started || $store.{{ name }}.playAll()">
-                            <input type="file" accept="audio/*" class="sr-only"
+                            @click="if (!$store.{{ name }}.isRoom) $store.{{ name }}.started || $store.{{ name }}.playAll(); else if ($event.target.tagName !== 'INPUT') { $event.preventDefault(); $dispatch('room-media', { kind: 'sound' }) }">
+                            <input type="file" accept="audio/*" class="sr-only" data-room-input="sound"
                                 @change="const file = $event.target.files[0]; $event.target.value = ''; $store.{{ name }}.uploadSound($store.{{ name }}.currentIndex, file).catch(() => {})" />
                             <span class="sr-only"
                                 x-text="$store.{{ name }}.currentLayer.sound_file_name ? `Replace sound ${$store.{{ name }}.currentLayer.sound_file_name}` : 'Upload sound'"></span>
@@ -231,19 +263,21 @@ file is the wiring and the caption.
                                 aria-hidden="true" x-show="$store.{{ name }}.currentLayer.sound_file_name" />
                         </label>
                     </div>
+                    </template>
                     <div class="tooltip tooltip-right">
                         <div class="tooltip-content max-w-60 font-sans text-xs font-normal not-italic text-left text-shadow-none [overflow-wrap:anywhere]"
-                            x-text="$store.{{ name }}.currentLayer.artwork_file_name || 'Upload artwork'"></div>
+                            x-text="$store.{{ name }}.currentLayer.artwork_file_name || ($store.{{ name }}.currentLayer.editable ? 'Replace artwork' : 'Upload artwork')"></div>
                         <label
                             class="pointer-events-auto relative grid size-8 cursor-pointer place-items-center rounded-full shadow-md backdrop-blur-sm transition hover:scale-105 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-white"
-                            :class="$store.{{ name }}.currentLayer.artwork_file_name ? 'bg-green-500/20 text-white hover:bg-green-500/30' : 'bg-red-500/35 text-white hover:bg-red-500/50'">
-                            <input type="file" accept="image/*" class="sr-only"
+                            :class="$store.{{ name }}.currentLayer.artwork_file_name ? 'bg-green-500/20 text-white hover:bg-green-500/30' : $store.{{ name }}.currentLayer.editable ? 'bg-black/25 text-white hover:bg-black/40' : 'bg-red-500/35 text-white hover:bg-red-500/50'"
+                            @click="if ($store.{{ name }}.isRoom && $store.{{ name }}.currentLayer.isNew && $event.target.tagName !== 'INPUT') { $event.preventDefault(); $dispatch('room-media', { kind: 'artwork' }) }">
+                            <input type="file" accept="image/*" class="sr-only" data-room-input="artwork"
                                 @change="const file = $event.target.files[0]; $event.target.value = ''; $store.{{ name }}.setArtwork($store.{{ name }}.currentIndex, file)" />
                             <span class="sr-only"
-                                x-text="$store.{{ name }}.currentLayer.artwork_file_name ? `Replace artwork ${$store.{{ name }}.currentLayer.artwork_file_name}` : 'Upload artwork'"></span>
+                                x-text="$store.{{ name }}.currentLayer.artwork_file_name ? `Replace artwork ${$store.{{ name }}.currentLayer.artwork_file_name}` : ($store.{{ name }}.currentLayer.editable ? 'Replace artwork' : 'Upload artwork')"></span>
                             <c-icons.image class="size-4" aria-hidden="true" />
                             <c-icons.warning class="absolute -right-0.5 -top-0.5 size-3 text-yellow-400 drop-shadow"
-                                aria-hidden="true" x-show="!$store.{{ name }}.currentLayer.artwork_file_name" />
+                                aria-hidden="true" x-show="!$store.{{ name }}.currentLayer.artwork_file_name && !$store.{{ name }}.currentLayer.editable" />
                             <c-icons.check-circle class="absolute -right-0.5 -top-0.5 size-3 rounded-full bg-white text-green-500 drop-shadow"
                                 aria-hidden="true" x-show="$store.{{ name }}.currentLayer.artwork_file_name" />
                         </label>
@@ -271,12 +305,12 @@ file is the wiring and the caption.
             :title="`Visit ${$store.{{ name }}.currentLayer?.sound_artist}'s page`"
             x-text="$store.{{ name }}.currentLayer?.sound_artist"></a>
         <div class="self-end pb-1 pr-1 text-right text-sm opacity-90"
-            x-show="!$store.{{ name }}.currentLayer?.artist_url && !$store.{{ name }}.currentLayer?.isNew && !$store.{{ name }}.currentLayer?.settingsOpen"
+            x-show="!$store.{{ name }}.currentLayer?.artist_url && !$store.{{ name }}.currentLayer?.isNew && !($store.{{ name }}.currentLayer?.editable && $store.{{ name }}.currentLayer?.artist_editable) && !$store.{{ name }}.currentLayer?.settingsOpen"
             x-text="$store.{{ name }}.currentLayer?.sound_artist">
         </div>
         <!-- Opens on the signed-in artist's name (createSound stamps it), but a
              sound can be credited to someone else, so it is a field too. -->
-        <template x-if="$store.{{ name }}.currentLayer?.isNew && !$store.{{ name }}.currentLayer.settingsOpen">
+        <template x-if="($store.{{ name }}.currentLayer?.isNew || ($store.{{ name }}.currentLayer?.editable && $store.{{ name }}.currentLayer?.artist_editable)) && !$store.{{ name }}.currentLayer.settingsOpen">
             <input type="text"
                 class="pointer-events-auto mb-1 mr-1 w-2/3 self-end bg-transparent text-right text-sm italic text-white opacity-90 outline-none focus:opacity-100 placeholder:text-white/50"
                 aria-label="Artist" maxlength="255" placeholder="Artist" spellcheck="false"

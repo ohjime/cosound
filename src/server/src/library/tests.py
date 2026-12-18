@@ -474,12 +474,14 @@ class LibraryCarouselTests(TestCase):
             response, ':href="$store.soundLayers.currentLayer?.artist_url"'
         )
         self.assertContains(response, 'target="_blank"')
-        # The plain name steps aside for a new sound's artist field, and for
-        # the layer's settings when they are open over the artwork.
+        # The plain name steps aside for a new sound's artist field, for a
+        # manager's editable credit on PLAYING, and for the layer's settings
+        # when they are open over the artwork.
         self.assertContains(
             response,
             'x-show="!$store.soundLayers.currentLayer?.artist_url'
             ' && !$store.soundLayers.currentLayer?.isNew'
+            ' && !($store.soundLayers.currentLayer?.editable && $store.soundLayers.currentLayer?.artist_editable)'
             ' && !$store.soundLayers.currentLayer?.settingsOpen"',
         )
         # Nothing opens a modal over a credit any more.

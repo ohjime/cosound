@@ -882,6 +882,15 @@ export function createSoundLayersStore(rawLayers, {
          * Set a new sound's tags. `tags` is the " / " string every card
          * reads; `tag_list` is the same thing kept as names for the editor.
          */
+        /**
+         * The files picked for a new sound, for a page that saves it its own
+         * way (the operator's PLAYING card). Real Blobs, never proxies.
+         */
+        filesFor(index) {
+            const layer = this.layers[index];
+            return { ...(layer ? newSoundFiles.get(layer.sound_id) : undefined) };
+        },
+
         setTags(index, names) {
             const unique = [...new Set(names)];
             this.updateLayer(index, { tag_list: unique, tags: unique.join(" / ") });

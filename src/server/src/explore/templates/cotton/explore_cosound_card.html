@@ -54,7 +54,30 @@ layers were deleted underneath it rather than throw on render.
             <c-core-sound-slider />
         </template>
     </c-slot>
-    <c-slot name="story"><c-core-sound-card-body><c-core-sound-details /></c-core-sound-card-body></c-slot>
+    <c-slot name="story"><c-core-sound-card-body>
+        {% if room %}
+            <!-- PLAYING writes a new sound's tags and story, and the manager's
+                 own sounds take theirs, in the fields LIBRARY uses. -->
+            <template x-if="$store.soundLayers.currentLayer?.isNew || $store.soundLayers.currentLayer?.editable">
+                <div>
+                    <c-library-new-sound-details />
+                    <!-- Licences that require credit keep it while the words are fields. -->
+                    <template x-for="credit in $store.soundLayers.currentLayer.credits || []" :key="credit.provider">
+                        <p class="mt-1 font-serif text-[10px] leading-snug wrap-anywhere">
+                            <a class="underline" :href="credit.source_url" target="_blank" rel="noopener noreferrer" x-text="credit.attribution"></a>
+                            <a class="underline" :href="credit.license_url" target="_blank" rel="noopener noreferrer" x-text="credit.license"></a>
+                        </p>
+                    </template>
+                </div>
+            </template>
+            <!-- x-if keeps only its first element; the details have two. -->
+            <template x-if="!($store.soundLayers.currentLayer?.isNew || $store.soundLayers.currentLayer?.editable)">
+                <div><c-core-sound-details /></div>
+            </template>
+        {% else %}
+            <c-core-sound-details />
+        {% endif %}
+    </c-core-sound-card-body></c-slot>
     <!-- The colon form, not an interpolated string attribute. Writing the
          title into the attribute HTML-escapes it, and the transport then
          runs escapejs over *that*, so a title with an apostrophe in it

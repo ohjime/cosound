@@ -694,8 +694,9 @@ class PlayingBrowserTests(DashboardBrowserCase):
                 const carousel = el.querySelector('.carousel').getBoundingClientRect();
                 return carousel.width <= bounds.width && carousel.height <= bounds.height;
             }"""))
-            await page.get_by_role("button", name="Add to favourite sounds").click()
-            await expect(page.get_by_role("button", name="Remove from favourite sounds")).to_be_visible()
+            # PLAYING keeps no favourites, and a public sound takes no edits.
+            await expect(page.locator("[data-live-mix]").get_by_role("button", name="Add to favourite sounds")).to_have_count(0)
+            await expect(page.locator("[data-live-mix] [data-room-action]")).to_have_count(0)
             await page.get_by_role("button", name="Add a layer").click()
             await expect(page.locator("[data-sound-picker]")).to_be_hidden()
             await page.get_by_role("button", name="Choose sound from library").click()

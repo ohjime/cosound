@@ -1,3 +1,4 @@
+import { playingCommands, postCommand } from './playing.js';
 import { createRoomMap } from './system-map.js';
 import { createPathEditor, readPoint, setPoint } from './system-path.js';
 
@@ -197,9 +198,83 @@ function speakerControls(root, write, save) {
     };
 }
 
+// Room-wide controls share PLAYING's revision and stale-state checks.
+// Map edits use a different (layout) revision.
+export function mountTransport(root, store) {
+    const controls = field(root, 'transport');
+    const actions = field(controls, 'room-actions');
+    const hold = field(controls, 'hold-actions');
+    const time = hold.querySelector('time');
+    const status = field(controls, 'command-status');
+    const action = name => controls.querySelector(`[data-action="${name}"]`);
+    let snapshot, stale, timer;
+
+    const commands = playingCommands({
+        post: (url, data) => postCommand(root, url, data),
+        refresh: () => store.refresh(),
+        changed() { actions.disabled = hold.disabled = stale || commands.busy; },
+        conflict: render,
+        report(message, error) {
+            clearTimeout(timer);
+            status.textContent = message;
+            status.classList.toggle('text-error', Boolean(error));
+            if (!error) timer = setTimeout(() => { status.textContent = ''; }, 4500);
+        },
+    });
+
+    function render(state) {
+        snapshot = state;
+        const { sleeping, player } = state;
+        const standby = sleeping && !player.can_resume;
+        action('sleep').disabled = standby && player.control_mode === 'algorithm';
+        action('off').disabled = standby && !player.algorithm_enabled;
+        action('mute').setAttribute('aria-pressed', String(player.muted));
+        action('mute').textContent = player.muted ? 'Unmute' : 'Mute';
+        field(controls, 'muted-message').hidden = !player.muted;
+        field(controls, 'transition').textContent = player.mix_transition_seconds;
+        const until = player.control_hold_until;
+        hold.hidden = !until;
+        if (until && time.dateTime !== until) {
+            time.dateTime = until;
+            time.textContent = new Date(until).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+        }
+        actions.disabled = hold.disabled = stale || commands.busy;
+    }
+
+    const unsubscribe = store.subscribe((state, metadata) => {
+        stale = metadata.stale;
+        render(state);
+    });
+    controls.onclick = event => {
+        const button = event.target.closest('[data-action]');
+        if (!button || button.disabled || stale || commands.busy) return;
+        const command = button.dataset.action;
+        const data = {};
+        if (command === 'mute') data.muted = !snapshot.player.muted;
+        if (command === 'keep') data.enabled = false;
+        const messages = {
+            mute: data.muted ? 'Room mute scheduled.' : 'Room unmute scheduled.',
+            sleep: 'Sleep scheduled. Listeners can wake the room.',
+            off: 'Automatic wake-ups blocked. Playback will fade out.',
+            return: 'The algorithm may change the mix on its next cycle.',
+            keep: 'Manual control will stay on.',
+            extend: 'Hold extended.',
+        };
+        commands.run(snapshot, controls.dataset[command + 'Url'], data, messages[command]);
+    };
+
+    return () => {
+        controls.onclick = null;
+        clearTimeout(timer);
+        unsubscribe();
+        commands.dispose();
+    };
+}
+
 export function mountSystem(panel, store) {
     const root = field(panel, 'system'), status = field(root, 'room-status');
     const enabled = field(root, 'enabled');
+    const disposeTransport = mountTransport(root, store);
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
     let room, saving = false;
 
@@ -287,6 +362,7 @@ export function mountSystem(panel, store) {
     store.refresh();
     return () => {
         unsubscribe();
+        disposeTransport();
         map.destroy();
         track.destroy();
     };

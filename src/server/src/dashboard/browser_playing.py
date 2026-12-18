@@ -31,7 +31,7 @@ from .browser_gate import local_server
     },
     MEDIA_URL="/media/",
 )
-class PlayingBrowserTests(TransactionTestCase):
+class DashboardBrowserCase(TransactionTestCase):
     def setUp(self):
         self.enterContext(patch.object(DjangoViteAssetLoader, "_instance", None))
         user = User.objects.create_user(username="operator", email="operator@example.org")
@@ -66,12 +66,15 @@ class PlayingBrowserTests(TransactionTestCase):
         await expect(page.locator("[data-connection]")).to_have_text("Dashboard connected")
         return page
 
-    async def hold_after(self, page, route, action):
+    async def hold_after(self, page, route, action, *, system=False):
         async with page.expect_response(self.url(route)) as pending:
             await action()
         response = await pending.value
         self.assertEqual(response.status, 200)
-        await expect(page.get_by_role("switch", name="Manual control")).to_be_enabled()
+        if system:
+            await expect(page.locator("[data-room-actions]")).to_be_enabled()
+        else:
+            await expect(page.get_by_role("switch", name="Manual control")).to_be_enabled()
         return (await response.json())["expected"]["control_hold_until"]
 
     @asynccontextmanager
@@ -87,6 +90,8 @@ class PlayingBrowserTests(TransactionTestCase):
             finally:
                 await browser.close()
 
+
+class PlayingBrowserTests(DashboardBrowserCase):
     async def test_tabs_follow_last_press_and_recover_from_restored_radio(self):
         async with self.browser() as browser:
             page = await self.open_page(browser, self.sessions[0])
@@ -121,7 +126,12 @@ class PlayingBrowserTests(TransactionTestCase):
 
             # Return to the active card before LIBRARY arrives, then supersede
             # another slow load with SYSTEM. Neither must refetch the card.
-            await page.get_by_role("tab", name="Mixes").click()
+            tabs = page.get_by_role("tab")
+            await expect(tabs).to_have_count(2)
+            await expect(tabs.first).to_have_text("Mix description")
+            await expect(tabs.first).to_have_attribute("aria-selected", "true")
+            await page.get_by_role("tab", name="Discussion").click()
+            await expect(page.locator("#dashboard-discussion")).to_be_visible()
             release = asyncio.Event()
 
             async def slow_library(route):
@@ -135,7 +145,7 @@ class PlayingBrowserTests(TransactionTestCase):
                 await library.click()
                 await playing.click()
                 await settled("playing")
-                await expect(page.locator("[data-saved]")).to_be_visible()
+                await expect(page.locator("#dashboard-discussion")).to_be_visible()
                 self.assertEqual(requests.count(self.url("playing")), 1)
                 async with page.expect_request(self.url("library")):
                     await library.click()
@@ -180,42 +190,56 @@ class PlayingBrowserTests(TransactionTestCase):
             layer = page.get_by_role("slider", name="Gain for Rain")
             await expect(card).to_be_visible()
             await expect(card).to_contain_text("Sleeping")
-            await expect(page.get_by_role("link", name="Open voting page")).to_have_attribute(
+            await expect(page.locator("[data-transport], [data-share-vote], [data-hold-actions]")).to_have_count(0)
+            await expect(card.get_by_role("button", name="Play this Cosound")).to_be_enabled()
+            await self.hold_after(page, "wake", card.get_by_role("button", name="Play this Cosound").click)
+            await expect(layer).to_be_visible()
+            await expect(card).to_be_hidden()
+            level = await layer.get_attribute("aria-valuenow")
+
+            # SYSTEM owns room-wide actions. PLAYING should follow its changes
+            # without local audio or another toolbar.
+            system = await self.open_page(browser, self.sessions[1], viewport={"width": 390, "height": 844})
+            await system.get_by_role("radio", name="SYSTEM").click()
+            await expect(system.get_by_role("link", name="Open voting page")).to_have_attribute(
                 "href", self.origin + self.vote_path,
             )
-            await page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=self.origin)
-            await page.get_by_role("button", name="Copy vote link").click()
-            await expect(page.locator("[data-copy-vote]")).to_have_text("Link copied")
-            copied = await page.evaluate("navigator.clipboard.readText()")
-            self.assertEqual(copied, await page.locator("[data-share-vote] a").get_attribute("href"))
+            await system.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=self.origin)
+            await system.get_by_role("button", name="Copy vote link").click()
+            await expect(system.locator("[data-copy-vote]")).to_have_text("Link copied")
+            copied = await system.evaluate("navigator.clipboard.readText()")
+            self.assertEqual(copied, await system.locator("[data-share-vote] a").get_attribute("href"))
             self.assertNotIn(self.player.token, copied)
 
             async def press(route, name):
-                await self.hold_after(page, route, page.get_by_role("button", name=name, exact=True).click)
+                button = system.locator("[data-transport]").get_by_role("button", name=name, exact=True)
+                await self.hold_after(system, route, button.click, system=True)
 
-            await press("wake", "Wake player")
-            await expect(layer).to_be_visible()
-            await expect(card).to_be_hidden()
             await press("mute", "Mute")
-            await expect(page.locator("[data-muted-message]")).to_be_visible()
-            level = await layer.get_attribute("aria-valuenow")
+            await expect(system.get_by_role("button", name="Unmute", exact=True)).to_be_visible()
+            await expect(system.locator("[data-muted-message]")).to_be_visible()
             await page.reload()
             await expect(page.locator("[data-connection]")).to_have_text("Dashboard connected")
             await expect(layer).to_have_attribute("aria-valuenow", level)
-            await press("mute", "Unmute")
-            await press("stop", "Pause")
+            async with page.expect_response(self.url("state")):
+                await press("mute", "Unmute")
+            await expect(system.locator("[data-muted-message]")).to_be_hidden()
+            await self.hold_after(page, "stop", page.get_by_role("button", name="Pause this Cosound").click)
             await expect(card).to_contain_text("Paused")
-            await press("resume", "Resume this Cosound")
+            await expect(system.locator("[data-no-tracks]")).to_be_visible()
+            await self.hold_after(page, "resume", card.get_by_role("button", name="Resume this Cosound").click)
             await expect(layer).to_have_attribute("aria-valuenow", level)
+            await expect(system.locator("[data-room-tracks] button")).to_have_count(1)
             await press("sleep", "Sleep")
             await expect(card).to_contain_text("Sleeping")
             await press("off", "Turn off")
             await expect(card).to_contain_text("Player off")
             await expect(page.get_by_role("switch")).to_be_checked()
-            await press("wake", "Turn on")
+            await self.hold_after(page, "wake", card.get_by_role("button", name="Play this Cosound").click)
             await expect(page.get_by_role("switch")).not_to_be_checked()
             await expect(layer).to_be_visible()
-            self.assertTrue(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+            for window in (system, page):
+                self.assertTrue(await window.evaluate("document.documentElement.scrollWidth <= innerWidth"))
 
     async def test_control_across_sessions(self):
         async with self.browser() as browser:
@@ -227,7 +251,7 @@ class PlayingBrowserTests(TransactionTestCase):
             switch = desktop.get_by_role("switch", name="Manual control")
             remote = mobile.get_by_role("switch", name="Manual control")
             for page in (desktop, mobile):
-                await expect(page.locator("[data-playing] [data-post-announcer]")).to_have_count(0)
+                await expect(page.locator("[data-player-name] [data-post-announcer]")).to_have_count(0)
                 await expect(page.get_by_role("switch")).to_have_count(1)
                 await expect(page.get_by_role("switch", name="Manual control")).not_to_be_checked()
                 await expect(page.locator("[data-control-mode]")).to_have_text("Algorithmic control on")
@@ -254,7 +278,7 @@ class PlayingBrowserTests(TransactionTestCase):
                 resume.set()
             await expect(remote).to_be_checked()
             await expect(mobile.locator("[data-control-mode]")).to_have_text("Manual control on")
-            await expect(mobile.locator("[data-hold-actions]")).to_be_hidden()
+            await expect(mobile.locator("[data-hold-actions]")).to_have_count(0)
             self.assertEqual(await remote.evaluate("el => el.getAnimations({ subtree: true }).length"), 0)
             await expect(switch).to_be_enabled()
             await expect(switch).to_be_focused()
@@ -268,46 +292,55 @@ class PlayingBrowserTests(TransactionTestCase):
             gain = desktop.get_by_role("slider", name="Gain for Rain")
             await expect(gain).to_be_enabled()
             initial = await self.hold_after(desktop, "gain", lambda: gain.press("ArrowRight"))
-            await expect(mobile.locator("[data-hold-actions] time")).to_have_attribute("datetime", initial)
+            await expect(remote).to_be_checked()
             edited = await self.hold_after(desktop, "gain", lambda: gain.press("ArrowRight"))
             self.assertGreater(datetime.fromisoformat(edited), datetime.fromisoformat(initial))
             remote_gain = mobile.get_by_role("slider", name="Gain for Rain")
             await expect(remote_gain).to_have_attribute("aria-valuenow", "52")
             await expect(gain).to_be_focused()
-            until = await self.hold_after(desktop, "extend", desktop.get_by_role("button", name="Extend").click)
+            for page in (desktop, mobile):
+                await expect(page.locator("[data-control-mode]")).to_have_text("Manual control on")
+                await expect(page.get_by_role("switch", name="Manual control")).to_be_checked()
+                await page.get_by_role("radio", name="SYSTEM").click()
+                await expect(page.locator("[data-hold-actions] time")).to_have_attribute("datetime", edited)
+            until = await self.hold_after(
+                desktop, "extend", desktop.get_by_role("button", name="Extend").click, system=True,
+            )
             self.assertGreater(datetime.fromisoformat(until), datetime.fromisoformat(edited))
             for page in (desktop, mobile):
-                # Edits seconds apart can render the same minute. Check the exact instant too.
                 timer = page.locator("[data-hold-actions] time")
                 await expect(timer).to_have_attribute("datetime", until)
                 local = await page.evaluate(
                     "iso => new Date(iso).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'})", until,
                 )
                 await expect(timer).to_have_text(local)
-                await expect(page.locator("[data-control-mode]")).to_have_text("Manual control on")
-                await expect(page.get_by_role("switch", name="Manual control")).to_be_checked()
-            await self.hold_after(mobile, "return-to-algorithm", mobile.get_by_role("button", name="Return now").tap)
+
+            await self.hold_after(
+                mobile, "return-to-algorithm", mobile.get_by_role("button", name="Return now").tap, system=True,
+            )
+            await expect(desktop.locator("[data-hold-actions]")).to_be_hidden()
+            await desktop.get_by_role("radio", name="PLAYING").click()
             await expect(desktop.locator("[data-control-mode]")).to_have_text("Algorithmic control on")
             await expect(switch).not_to_be_checked()
 
-            # A timed hold is already manual. Keep manual clears the deadline,
-            # while pressing the switch returns control to the algorithm.
+            # Keep manual clears the deadline without reversing the switch.
             await self.hold_after(desktop, "gain", lambda: gain.press("ArrowRight"))
             keep = mobile.get_by_role("button", name="Keep manual")
             await expect(keep).to_be_visible()
-            self.assertIsNone(await self.hold_after(mobile, "algorithm", keep.tap))
-            await expect(desktop.locator("[data-hold-actions]")).to_be_hidden()
+            async with desktop.expect_response(self.url("state")):
+                self.assertIsNone(await self.hold_after(mobile, "algorithm", keep.tap, system=True))
+            await expect(mobile.locator("[data-hold-actions]")).to_be_hidden()
             await expect(switch).to_be_checked()
+            await mobile.get_by_role("radio", name="PLAYING").tap()
             await expect(remote).to_be_checked()
             await self.hold_after(desktop, "algorithm", switch.click)
             await expect(remote).not_to_be_checked()
-            await expect(mobile.locator("[data-command-status]")).to_be_empty(timeout=1500)
 
+            # A timed hold is also manual, so the switch hands control back.
             await self.hold_after(desktop, "gain", lambda: gain.press("ArrowRight"))
-            await expect(keep).to_be_visible()
+            await expect(remote).to_be_checked()
             await self.hold_after(mobile, "algorithm", remote.tap)
             await expect(switch).not_to_be_checked()
-            await expect(desktop.locator("[data-hold-actions]")).to_be_hidden()
             await expect(desktop.locator("[data-control-mode]")).to_have_text("Algorithmic control on")
 
     async def test_conflicting_fader_drag_does_not_overwrite_the_other_session(self):
@@ -356,8 +389,17 @@ class PlayingBrowserTests(TransactionTestCase):
         )
         async with self.browser() as browser:
             page = await self.open_page(browser, self.sessions[0], viewport={"width": 375, "height": 812})
-            status = page.locator("[data-current-track-status]")
+            status = page.locator("[data-receiver-details]")
+            await page.get_by_role("radio", name="SYSTEM").click()
             await expect(status).to_contain_text("Confirmed on 1 of 1 receiver")
+            await page.get_by_role("radio", name="PLAYING").click()
+            dock = page.locator("[data-live-mix] #library-master button")
+            await expect(dock).to_have_count(3)
+            for index, label in enumerate(("Lower all Sounds", "Pause this Cosound", "Raise all Sounds")):
+                await expect(dock.nth(index)).to_have_attribute("aria-label", label)
+            await expect(page.locator(
+                "[data-save-dialog], [data-current-track-status], [data-receiver-details]"
+            )).to_have_count(0)
             self.assertTrue(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
 
             # The square artwork must shrink with the deck, or its bottom
@@ -382,21 +424,19 @@ class PlayingBrowserTests(TransactionTestCase):
             await self.hold_after(page, "add", choice.click)
             await expect(picker).to_be_hidden()
 
-            # Remount over HTMX. The earlier receiver confirmation no longer
-            # applies to this revision. Changing layers changes the report.
+            # Remount over HTMX. SYSTEM reports the new revision and any
+            # failed layers together, independent of the selected card.
             await page.get_by_role("radio", name="SYSTEM").click()
-            await expect(page.locator("[data-system]")).to_be_visible()
+            await expect(status).to_contain_text("Rain · Scheduled · 1 pending")
+            await expect(status).to_contain_text("Forest · Scheduled · 1 failed")
+            await expect(status).to_contain_text("Download failed")
             await page.get_by_role("radio", name="PLAYING").click()
             await expect(page.get_by_role("slider", name="Gain for Rain")).to_be_visible()
-            await expect(status).to_contain_text("Scheduled · 1 pending")
             second = page.get_by_role("button", name="2", exact=True)
             await second.click()
             await expect(page.get_by_text(private.flavor, exact=True)).to_be_visible()
-            await expect(status).to_contain_text("1 failed")
             await expect(page.get_by_text("Player only", exact=True)).to_be_visible()
             await expect(page.get_by_role("button", name="Add to favourite sounds")).to_have_count(0)
-            await page.get_by_text("Receivers", exact=True).click()
-            await expect(page.locator("[data-receiver-details]")).to_contain_text("Download failed")
 
             async def press(route, label):
                 await self.hold_after(page, route, page.get_by_role("button", name=label, exact=True).click)
@@ -409,24 +449,16 @@ class PlayingBrowserTests(TransactionTestCase):
             await press("gains", "Stop isolating this layer")
             await press("gains", "Lower all Sounds")
             await expect(page.get_by_role("slider", name="Gain for Forest")).to_have_attribute("aria-valuenow", "90")
-
-            await page.get_by_role("button", name="Save this Cosound").click()
-            name = page.locator("[data-save-dialog]").get_by_label("Mix name")
-            await expect(name).to_have_value(self.player.name)
-            await name.fill("Rainforest")
-            await press("save-mix", "Save mix")
-            await press("remove", "Remove current layer")
-            await expect(second).to_have_count(0)
-
-            await page.get_by_text("Mixes", exact=True).click()
-            saved = page.locator("[data-saved]")
-            await expect(saved).to_contain_text("Rainforest")
-            await saved.select_option(index=1)
-            await self.hold_after(page, "load-mix", page.locator("[data-action=load]").click)
-            await expect(second).to_be_visible()
+            await press("gains", "Raise all Sounds")
+            await expect(page.get_by_role("slider", name="Gain for Forest")).to_have_attribute("aria-valuenow", "100")
             await press("stop", "Pause this Cosound")
             await expect(page.get_by_role("slider")).to_have_count(0)
+            await expect(page.locator("[data-empty-mix] #library-master button")).to_have_count(3)
             await press("resume", "Resume this Cosound")
             await expect(second).to_be_visible()
             await self.player.arefresh_from_db()
             self.assertEqual(self.player.playing.layers[1].sound_id, private.pk)
+            await second.click()
+            await expect(page.get_by_role("slider", name="Gain for Forest")).to_be_visible()
+            await press("remove", "Remove current layer")
+            await expect(second).to_have_count(0)

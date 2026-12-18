@@ -1,6 +1,6 @@
 <section id="{{ dom_id }}" aria-labelledby="discussion-title" class="mx-auto mt-10 max-w-2xl border-t border-base-content/15 pt-6">
     <h2 id="discussion-title" class="text-xl font-semibold">Discussion</h2>
-    <p class="mt-1 text-sm text-base-content/75 wrap-anywhere">{{ post.title }} · {{ comment_count }} comment{{ comment_count|pluralize }}</p>
+    <p class="mt-1 text-sm text-base-content/75 wrap-anywhere"><span data-discussion-title>{{ post.title }}</span> · {{ comment_count }} comment{{ comment_count|pluralize }}</p>
     <ul class="list mt-3">
         {% for comment in comments_page %}
             <li class="list-row items-start gap-3">

@@ -59,6 +59,32 @@
             </section>
         </div>
     </div>
+    <section aria-labelledby="player-controls" class="mt-8 border-t border-base-content/15 pt-6 text-center"
+             data-transport data-sleep-url="{% url 'dashboard:sleep' player.pk %}"
+             data-off-url="{% url 'dashboard:off' player.pk %}" data-mute-url="{% url 'dashboard:mute' player.pk %}"
+             data-keep-url="{% url 'dashboard:algorithm' player.pk %}" data-extend-url="{% url 'dashboard:extend' player.pk %}"
+             data-return-url="{% url 'dashboard:return-to-algorithm' player.pk %}">
+        <h3 id="player-controls" class="font-semibold">Player controls</h3>
+        <fieldset data-room-actions disabled class="mt-3 flex flex-wrap items-center justify-center gap-2">
+            <button type="button" class="btn btn-sm btn-outline" data-action="mute" aria-pressed="{{ player.muted|yesno:'true,false' }}">{% if player.muted %}Unmute{% else %}Mute{% endif %}</button>
+            <button type="button" class="btn btn-sm btn-outline" data-action="sleep">Sleep</button>
+            <button type="button" class="btn btn-sm btn-outline" data-action="off">Turn off</button>
+        </fieldset>
+        <p data-muted-message role="status" {% if not player.muted %}hidden{% endif %} class="mt-2 text-sm font-semibold">Room muted · Fader levels are preserved</p>
+        <p data-command-status role="status" class="mt-2 text-sm font-medium empty:hidden"></p>
+        <p class="mx-auto mt-3 max-w-lg text-pretty text-sm text-base-content/75">Sleep lets listeners wake the player. Turn off blocks automatic wake-ups. Both clear the mix. Pause keeps it for later.</p>
+        <p class="mx-auto mt-1 max-w-lg text-pretty text-sm text-base-content/75">Gain changes fade over <span data-transition>{{ player.mix_transition_seconds|floatformat:"-2" }}</span> s. Resume rejoins the loops at their current position.</p>
+        <fieldset data-hold-actions disabled class="mx-auto mt-4 flex min-w-0 flex-col items-center gap-2 text-sm"
+                  {% if not player.control_hold_until %}hidden{% endif %}>
+            <p>Algorithm returns <time>{{ player.control_hold_until|date:"c" }}</time></p>
+            <div class="flex flex-wrap justify-center gap-2">
+                <button type="button" class="btn btn-sm btn-outline" data-action="extend">Extend</button>
+                <button type="button" class="btn btn-sm btn-outline" data-action="keep">Keep manual</button>
+                <button type="button" class="btn btn-sm btn-primary" data-action="return">Return now</button>
+            </div>
+        </fieldset>
+    </section>
+    {% include "dashboard/vote_link.html" %}
     <template data-room-row>
         <li>
             <button type="button" class="flex w-full items-center gap-3 rounded-lg px-2 py-3 text-left text-sm hover:bg-base-200" aria-haspopup="dialog">

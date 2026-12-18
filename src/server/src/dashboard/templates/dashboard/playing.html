@@ -1,13 +1,10 @@
 <section data-playing data-max-layers="{{ max_layers }}" aria-label="Playing"
          x-data
-         data-wake-url="{% url 'dashboard:wake' player.pk %}" data-sleep-url="{% url 'dashboard:sleep' player.pk %}"
-         data-off-url="{% url 'dashboard:off' player.pk %}" data-mute-url="{% url 'dashboard:mute' player.pk %}"
+         data-wake-url="{% url 'dashboard:wake' player.pk %}"
          data-gain-url="{% url 'dashboard:gain' player.pk %}" data-gains-url="{% url 'dashboard:gains' player.pk %}"
          data-add-url="{% url 'dashboard:add' player.pk %}" data-remove-url="{% url 'dashboard:remove' player.pk %}"
          data-stop-url="{% url 'dashboard:stop' player.pk %}" data-resume-url="{% url 'dashboard:resume' player.pk %}"
-         data-save-url="{% url 'dashboard:save-mix' player.pk %}" data-load-url="{% url 'dashboard:load-mix' player.pk %}"
-         data-algorithm-url="{% url 'dashboard:algorithm' player.pk %}" data-extend-url="{% url 'dashboard:extend' player.pk %}"
-         data-return-url="{% url 'dashboard:return-to-algorithm' player.pk %}"
+         data-algorithm-url="{% url 'dashboard:algorithm' player.pk %}"
          class="mx-auto w-full max-w-200 text-left text-base-content">
     {% csrf_token %}
     <div class="px-6 sm:px-12 [&>[data-player-name]]:pb-1">
@@ -30,11 +27,11 @@
             <template x-if="$store.soundLayers?.isRoom && !$store.soundLayers.isEmpty">
                 <div class="contents" data-live-mix x-init="$nextTick(() => htmx.process($el))">
                     <c-core-deck>
-                        <c-explore-cosound-card :post="room_card" />
+                        <c-explore-cosound-card room="true" />
                     </c-core-deck>
                 </div>
             </template>
-            <div data-empty-mix class="flex min-h-80 w-full max-w-80 flex-col items-center justify-center gap-5 rounded-t-3xl rounded-b-4xl bg-[#1f3f23] px-5 py-8 text-center text-white ring-8 ring-[#2d2d2d] shadow-xl">
+            <div data-empty-mix class="relative flex min-h-80 w-full max-w-80 flex-col items-center justify-center gap-5 rounded-t-3xl rounded-b-4xl bg-[#1f3f23] px-5 pt-8 pb-16 text-center text-white ring-8 ring-[#2d2d2d] shadow-xl">
                 <svg viewBox="0 0 48 48" aria-hidden="true" class="size-14 text-emerald-100/85" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M6 21v6m7-14v22m7-29v36m8-30v24m7-20v16m7-11v6"/>
                 </svg>
@@ -42,71 +39,35 @@
                     <h3 data-room-title class="text-2xl font-semibold">{% if player.playing %}Loading mix…{% elif player.stopped_mix %}Paused{% elif not algorithm_enabled %}Player off{% else %}Sleeping{% endif %}</h3>
                     <p data-room-note class="mt-2 text-sm leading-snug text-white/80">{% if player.playing %}Connecting the controls…{% elif player.stopped_mix %}Resume to bring back the same mix.{% else %}Start a mix or add a layer.{% endif %}</p>
                 </div>
-                <div class="flex flex-wrap justify-center gap-2">
-                    <button type="button" class="btn btn-sm" data-action="wake" disabled {% if player.playing or player.stopped_mix %}hidden{% endif %}>{% if algorithm_enabled %}Wake player{% else %}Turn on{% endif %}</button>
-                    <button type="button" class="btn btn-sm" data-action="resume" aria-label="Resume this Cosound" disabled {% if not player.stopped_mix %}hidden{% endif %}>Resume</button>
-                    <button type="button" class="btn btn-sm border-white/65 bg-transparent text-white hover:bg-white/15" data-action="pick" aria-label="Add a layer" disabled {% if player.playing %}hidden{% endif %}>+ Add a layer</button>
-                </div>
+                <button type="button" class="btn btn-sm border-white/65 bg-transparent text-white hover:bg-white/15" data-action="pick" aria-label="Add a layer" disabled {% if player.playing %}hidden{% endif %}>+ Add a layer</button>
+                <template x-if="$store.soundLayers?.isRoom && $store.soundLayers.isEmpty">
+                    <div class="absolute bottom-0 left-1/2 -translate-x-1/2 rounded-t-2xl bg-base-100 text-base-content ring-6 ring-[#2d2d2d]/60 shadow-xl">
+                        <c-core-sound-master room="true" />
+                    </div>
+                </template>
             </div>
         </div>
     </div>
-    <p data-current-track-status role="status" class="mx-auto max-w-lg text-center text-sm font-medium text-base-content/75 empty:hidden"
-       x-effect="$dispatch('current-track', $store.soundLayers?.isRoom ? $store.soundLayers.currentLayer?.sound_id : null)"></p>
+    <p data-command-status role="status" class="sr-only mx-auto mt-2 max-w-md text-pretty text-center text-sm font-medium text-error empty:hidden"></p>
 
-    <fieldset data-transport disabled aria-label="Player controls" class="mx-auto mt-4 flex min-w-0 flex-wrap items-center justify-center gap-2 px-1">
-        <button type="button" class="btn btn-sm btn-outline" data-action="stop" {% if not player.playing %}hidden{% endif %}>Pause</button>
-        <button type="button" class="btn btn-sm btn-outline" data-action="mute" aria-pressed="{{ player.muted|yesno:'true,false' }}">{% if player.muted %}Unmute{% else %}Mute{% endif %}</button>
-        <button type="button" class="btn btn-sm btn-outline" data-action="sleep" title="Stop playback and allow listeners to wake this player">Sleep</button>
-        <button type="button" class="btn btn-sm btn-outline" data-action="off" title="Stop playback and block automatic wake-ups">Turn off</button>
-    </fieldset>
-    <p data-muted-message role="status" {% if not player.muted %}hidden{% endif %} class="mt-2 text-center text-sm font-semibold">Room muted · Fader levels are preserved</p>
-    <p data-command-status role="status" class="mx-auto mt-2 max-w-md text-pretty text-center text-sm font-medium empty:hidden"></p>
-    <fieldset data-hold-actions disabled class="mx-auto mt-4 flex min-w-0 flex-col items-center gap-2 text-sm"
-              {% if not player.control_hold_until %}hidden{% endif %}>
-        <p>Algorithm returns <time>{{ player.control_hold_until|date:"c" }}</time></p>
-        <div class="flex flex-wrap justify-center gap-2">
-            <button type="button" class="btn btn-sm btn-outline" data-action="extend">Extend</button>
-            <button type="button" class="btn btn-sm btn-outline" data-action="keep">Keep manual</button>
-            <button type="button" class="btn btn-sm btn-primary" data-action="return">Return now</button>
-        </div>
-    </fieldset>
-
-    {% include "dashboard/vote_link.html" %}
-    <div class="mx-auto mt-8 max-w-160" x-data="{ tab: 'discussion' }">
+    <div class="mx-auto mt-8 max-w-160" x-data="{ tab: 'description' }">
         <div class="mb-6 flex justify-center">
             <div class="tabs tabs-box flex-nowrap" role="tablist" aria-label="Playing details"
                  @keydown.right.prevent="($event.target.nextElementSibling || $el.firstElementChild).focus()"
                  @keydown.left.prevent="($event.target.previousElementSibling || $el.lastElementChild).focus()">
+                <button type="button" role="tab" id="description-tab" aria-controls="description-panel" class="tab px-2 sm:px-4"
+                        :class="{ 'tab-active': tab === 'description' }" :aria-selected="tab === 'description'" :tabindex="tab === 'description' ? 0 : -1"
+                        @focus="tab = 'description'" @click="tab = 'description'">Mix description</button>
                 <button type="button" role="tab" id="discussion-tab" aria-controls="discussion-panel" class="tab gap-1 px-2 sm:gap-2 sm:px-4"
                         :class="{ 'tab-active': tab === 'discussion' }" :aria-selected="tab === 'discussion'" :tabindex="tab === 'discussion' ? 0 : -1"
                         @focus="tab = 'discussion'" @click="tab = 'discussion'">Discussion <span class="badge badge-sm">{{ comment_count }}</span></button>
-                <button type="button" role="tab" id="mixes-tab" aria-controls="mixes-panel" class="tab px-2 sm:px-4"
-                        :class="{ 'tab-active': tab === 'mixes' }" :aria-selected="tab === 'mixes'" :tabindex="tab === 'mixes' ? 0 : -1"
-                        @focus="tab = 'mixes'" @click="tab = 'mixes'">Mixes</button>
-                <button type="button" role="tab" id="receivers-tab" aria-controls="receivers-panel" class="tab px-2 sm:px-4"
-                        :class="{ 'tab-active': tab === 'receivers' }" :aria-selected="tab === 'receivers'" :tabindex="tab === 'receivers' ? 0 : -1"
-                        @focus="tab = 'receivers'" @click="tab = 'receivers'">Receivers</button>
             </div>
         </div>
-        <div id="discussion-panel" role="tabpanel" aria-labelledby="discussion-tab" x-show="tab === 'discussion'">
+        <div id="description-panel" role="tabpanel" aria-labelledby="description-tab" x-show="tab === 'description'">
+            {% include "dashboard/post.html" %}
+        </div>
+        <div id="discussion-panel" role="tabpanel" aria-labelledby="discussion-tab" x-show="tab === 'discussion'" style="display: none">
             {% include "dashboard/discussion.html" %}
-        </div>
-        <div id="mixes-panel" role="tabpanel" aria-labelledby="mixes-tab" x-show="tab === 'mixes'" style="display: none" class="mx-auto max-w-md space-y-3 text-sm">
-            <div class="join flex">
-                <select data-saved aria-label="Your saved mixes" class="select join-item min-w-0 flex-1">
-                    <option value="">Your saved mixes</option>
-                    {% for mix in mixes %}
-                        <option value="{{ mix.id }}">{{ mix.title|default:"Untitled" }} · #{{ mix.id }}</option>
-                    {% endfor %}
-                </select>
-                <button type="button" class="btn join-item btn-primary" data-action="load" disabled>Load mix</button>
-            </div>
-            <p>Loading replaces the scheduled mix. Saved mixes round gains up to the next 5%.</p>
-            <p>Gain changes fade over the player’s <span data-transition>{{ player.mix_transition_seconds|floatformat:"-2" }}</span> s transition. Pause fades to silence. Resume rejoins the loops at their current position.</p>
-        </div>
-        <div id="receivers-panel" role="tabpanel" aria-labelledby="receivers-tab" x-show="tab === 'receivers'" style="display: none" class="space-y-3 text-sm">
-            <p>Changes stay Scheduled until receivers confirm playback.</p>
-            <section data-receiver-details aria-live="polite"></section>
         </div>
     </div>
 
@@ -136,17 +97,5 @@
             </div>
         </div>
         <form method="dialog" class="modal-backdrop"><button>Close</button></form>
-    </dialog>
-
-    <dialog data-save-dialog aria-labelledby="save-title" class="modal">
-        <form class="modal-box">
-            <h3 id="save-title" class="mb-4 text-lg font-bold">Name your cosound</h3>
-            <input class="input w-full font-bold" type="text" name="title" aria-label="Mix name" maxlength="255" required autofocus />
-            <p role="alert" class="mt-2 text-sm text-error empty:hidden"></p>
-            <div class="modal-action">
-                <button type="button" class="btn btn-ghost" @click="$el.closest('dialog').close()">Cancel</button>
-                <button type="submit" class="btn btn-primary">Save mix</button>
-            </div>
-        </form>
     </dialog>
 </section>

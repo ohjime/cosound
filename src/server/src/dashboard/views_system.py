@@ -18,6 +18,8 @@ from core.spatial_room import (
     apply_layout, edit_speakers, online_channels, room_snapshot, room_speakers,
 )
 
+from vote.links import vote_url
+
 from .permissions import can_operate
 from .views import dashboard_required, render_tab
 
@@ -25,7 +27,7 @@ from .views import dashboard_required, render_tab
 @dashboard_required
 @require_GET
 def system(request, player):
-    return render_tab(request, player, "system")
+    return render_tab(request, player, "system", vote_url=vote_url(request, player))
 
 
 def _system_api(view):

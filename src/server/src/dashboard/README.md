@@ -227,7 +227,7 @@ the existing receiver protocol and suppresses vote chimes. Unmute uses the
 current fader settings. Like other mix changes it follows the scheduled
 transition. Unmute before testing speakers in SYSTEM or admin.
 
-Open voting page and Copy vote link use an independently signed public key.
+On SYSTEM, Open voting page and Copy vote link use an independently signed public key.
 Existing printed vote links remain valid. Rotating the player key invalidates
 both formats. Preserve the Django signing key or configure a signing-key
 fallback when rotating secrets for existing printed links.
@@ -255,8 +255,7 @@ contexts. Check the database revision changed and the epoch stayed fixed.
 
 LIBRARY lists the program's published public tracks and all sounds owned by
 this player. Search matches title and artist. Filter by Program or Player
-only. Mixes uses the same complete, loadable saved mixes and commands as
-PLAYING. Posts renders the current program's Post and read-only discussion.
+only. Mixes saves the current room mix and loads eligible saved mixes. Posts renders the current program's Post and read-only discussion.
 
 New sound uses the Library card's local preview, waveform, loop check and
 loudness controls. New audio must be mono or stereo at 8–96 kHz, up to
@@ -290,7 +289,7 @@ a text credit at save time. It creates no Artist and accepts no artist ID.
   the public library. Shared socket events for private changes invalidate
   instead of carrying the mix. A signed download is a bearer grant until
   expiry. Never log or share it.
-- The Receivers tab on PLAYING and the progress panel in LIBRARY use S6 reports. Creation confirms
+- The receiver details on SYSTEM and the progress panel in LIBRARY use S6 reports. Creation confirms
   storage and scheduling only. Preparation failures retry at the receiver's
   next refresh. As with other S5 adds, a failed addition leaves existing
   available layers in place. A load can transition to a partial mix.
@@ -330,5 +329,27 @@ stopped mix. POST `dashboard:extend` with just `expected` to renew a timed
 hold from now. This command returns 400 outside a timed hold. A stale
 deadline alone causes a 409 even when the playback revision is unchanged.
 
-After building Vite, run the two-session Chromium test from `src/server/src`
-with `uv run --offline --no-sync --with playwright python main.py test --noinput dashboard.browser_playing`.
+## Mix description and controls
+
+PLAYING uses a three-button dock for volume down, pause or play, and
+volume up. SYSTEM holds room power, mute, timer actions, receiver status
+and the voting links. LIBRARY holds saved mixes. The manual switch remains
+under the player name, including when the room is asleep.
+
+Mix description and Discussion share a Post. The manager reads it with
+`GET /player/<id>/post/` and sends JSON with `version`, `action` and `post` to
+the same URL. Preview renders Markdown with the voting page's renderer.
+Save locks the post and checks the current manager and version again. A
+stale edit returns 409. Posts shared with Explore or programs outside the
+manager’s control are read-only. A post shared between several managed
+rooms updates all of them. Composer, post identity, discussion and playback
+are preserved. A publication date makes a post visible immediately, even
+if set in the future. Removing it saves a draft.
+
+ProseMirror loads separately from the transport. The Markdown editor keeps
+tables, embeds and other advanced content intact and previews it inline.
+The browser warns before discarding a changed draft. Save writes the post
+without taking over the mix.
+
+After building Vite, run the Chromium tests from `src/server/src`
+with `uv run --offline --no-sync --with playwright python main.py test --noinput dashboard.browser_playing dashboard.browser_post`.

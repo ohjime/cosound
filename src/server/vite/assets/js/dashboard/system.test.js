@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { roomInventory } from './system.js';
+import { mountTransport, roomInventory } from './system.js';
 import { driftId } from './system-map.js';
 
 test('a grouped speaker has one marker; off and stale are independent', () => {
@@ -57,4 +57,46 @@ test('drift uses the receiver group key, including after its leader unlinks', ()
     assert.equal(driftId({ id: 'front:1', channels: [0, 1] }), 'front:1');
     assert.equal(driftId({ id: 'front:1', channels: [0, 2] }), 'front:1');
     assert.equal(driftId({ id: 'front:1', channels: [2] }), 'front:2');
+});
+
+test('SYSTEM keeps the mute, sleep and hold controls in sync with the latest room snapshot', () => {
+    const time = {}, hold = { querySelector: () => time };
+    const actions = {}, mute = { setAttribute(key, value) { this[key] = value; } };
+    const sleep = {}, off = {}, muted = {}, transition = {};
+    const fields = {
+        '[data-room-actions]': actions, '[data-hold-actions]': hold, '[data-command-status]': {},
+        '[data-action="mute"]': mute, '[data-action="sleep"]': sleep, '[data-action="off"]': off,
+        '[data-muted-message]': muted, '[data-transition]': transition,
+    };
+    const transport = { querySelector: key => fields[key] };
+    let publish;
+    const dispose = mountTransport({ querySelector: () => transport }, {
+        subscribe(callback) { publish = callback; return () => { publish = null; }; },
+    });
+    const automatic = { algorithm_enabled: true, control_mode: 'algorithm', muted: false, mix_transition_seconds: 4 };
+    publish({ player: automatic, sleeping: true }, { stale: false });
+    assert.equal(hold.hidden, true);
+    assert.equal(sleep.disabled, true);
+    assert.equal(off.disabled, false);
+    assert.equal(transition.textContent, 4);
+    assert.equal(mute.textContent, 'Mute');
+    const until = '2026-12-18T01:59:00Z';
+    const manual = { ...automatic, control_mode: 'operator', muted: true, control_hold_until: until };
+    publish({ player: manual, sleeping: false }, { stale: true });
+    assert.equal(actions.disabled, true);
+    assert.equal(hold.disabled, true);
+    assert.equal(hold.hidden, false);
+    assert.equal(time.dateTime, until);
+    assert.equal(time.textContent, new Date(until).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }));
+    assert.equal(mute['aria-pressed'], 'true');
+    assert.equal(muted.hidden, false);
+    assert.equal(mute.textContent, 'Unmute');
+    publish({ player: { ...manual, control_hold_until: null, algorithm_enabled: false }, sleeping: true }, { stale: false });
+    assert.equal(actions.disabled, false);
+    assert.equal(hold.hidden, true);
+    assert.equal(sleep.disabled, false);
+    assert.equal(off.disabled, true);
+    dispose();
+    assert.equal(publish, null);
+    assert.equal(transport.onclick, null);
 });

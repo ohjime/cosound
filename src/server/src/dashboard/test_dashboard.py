@@ -133,7 +133,7 @@ class DashboardTests(TestCase):
             # remains read-only and a visit never activates the player.
             allowed = set()
             if route in ("player", "playing"):
-                allowed.update((reverse("library:keep_sound"), reverse("library:save")))
+                allowed.add(reverse("library:keep_sound"))
             self.assertLessEqual(set(re.findall(r'hx-post="([^"]+)"', response.content.decode())), allowed)
             self.assertNotContains(response, "data-vote-")
             self.assertNotContains(response, "data-player-activation")
@@ -141,17 +141,34 @@ class DashboardTests(TestCase):
             if route in ("player", "playing", "discussion"):
                 self.assertContains(response, "Heard &lt;rain&gt;")
             if route in ("player", "playing"):
-                self.assertNotContains(response, "data-post-announcer")
-                self.assertNotContains(response, "Playing now")
+                header = response.content.decode().split("data-room-card", 1)[0]
+                self.assertNotIn("data-post-announcer", header)
+                self.assertNotIn("Playing now", header)
                 self.assertContains(response, 'aria-label="Manual control"')
                 self.assertContains(response, "Algorithmic control on")
                 markup = response.content.decode()
                 self.assertLess(markup.index("data-player-name"), markup.index("data-toolbar"))
                 self.assertLess(markup.index("data-toolbar"), markup.index("data-room-card"))
                 self.assertContains(response, "data-core-card")
-                self.assertContains(response, 'id="library-master"', count=1)
-                self.assertContains(response, "data-current-track-status")
-                self.assertContains(response, "data-receiver-details")
+                # Only one of the empty/live x-if templates mounts at a time.
+                self.assertContains(response, 'id="library-master"', count=2)
+                self.assertContains(response, 'aria-label="Raise all Sounds"', count=2)
+                self.assertContains(response, 'aria-label="Lower all Sounds"', count=2)
+                self.assertContains(response, "togglePlayback()", count=2)
+                self.assertContains(response, 'id="description-tab"')
+                self.assertContains(response, 'id="discussion-tab"')
+                self.assertContains(response, "data-post-editor")
+                self.assertLess(markup.index("description-tab"), markup.index("discussion-tab"))
+                for removed in ("data-current-track-status", "data-receiver-details", "data-transport",
+                                "data-share-vote", "data-hold-actions", "Save this Cosound", "data-save-dialog",
+                                'id="receivers-tab"', 'id="mixes-tab"'):
+                    self.assertNotContains(response, removed)
+            if route == "system":
+                for control in ("data-transport", "data-receiver-details", "data-hold-actions", "data-share-vote"):
+                    self.assertContains(response, control)
+            if route == "library":
+                for control in ("data-receiver-details", "data-save-dialog", "Save current mix"):
+                    self.assertContains(response, control)
             if route == "player":
                 self.assertContains(response, 'data-dashboard-tab="playing"')
                 self.assertContains(response, "data-receiver-status")

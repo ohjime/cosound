@@ -1,0 +1,116 @@
+<form data-post-editor data-url="{% url 'dashboard:post' player.pk %}" data-player="{{ player.name }}"
+      class="mx-auto max-w-160 border-t border-base-content/15 pb-16 text-sm" novalidate autocomplete="off">
+    <header class="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 bg-base-100 py-3">
+        <h2 class="mr-auto text-lg font-semibold tracking-tight">Mix description</h2>
+        <span data-post-status role="status" class="text-xs font-medium">Loading…</span>
+        <button data-post-save type="submit" disabled class="btn btn-sm btn-primary">Save</button>
+        <button data-post-retry type="button" hidden class="btn btn-sm">Retry</button>
+        <p data-post-error role="alert" class="w-full text-error empty:hidden"></p>
+    </header>
+    <p data-post-notice class="mb-4 text-sm empty:hidden"></p>
+    <fieldset hidden data-post-fields class="min-w-0">
+        <div data-post-tools class="mb-6 rounded-2xl border border-base-content/15 bg-base-200/50 p-2">
+            <div class="flex flex-wrap items-center gap-1.5">
+                <select name="font_family" aria-label="Post font" class="select select-sm min-w-29 flex-1"></select>
+                <input name="article_font_size" aria-label="Post size in pixels" class="input input-sm w-16" type="number" min="12" max="48" required />
+                <select name="article_alignment" aria-label="Text alignment" class="select select-sm w-23">
+                    <option value="left">Left</option>
+                    <option value="center">Center</option>
+                    <option value="right">Right</option>
+                </select>
+                <div data-rich-tools class="flex flex-wrap items-center" role="group" aria-label="Text formatting">
+                    <button type="button" data-format="strong" class="font-bold" aria-label="Bold" title="Bold">B</button>
+                    <button type="button" data-format="em" class="font-serif italic" aria-label="Italic" title="Italic">I</button>
+                    <button type="button" data-format="heading" aria-label="Heading" title="Heading">H₂</button>
+                    <button type="button" data-format="list" aria-label="Bullet list" title="Bullet list">☷</button>
+                    <button type="button" data-format="quote" aria-label="Quote" title="Quote">❞</button>
+                    <button type="button" data-format="link" aria-label="Link" title="Link">
+                        <svg viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                            <path d="M10 13a5 5 0 0 0 7 .1l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 11a5 5 0 0 0-7-.1l-3 3a5 5 0 0 0 7 7l1.5-1.5"/>
+                        </svg>
+                    </button>
+                    <button type="button" data-format="undo" aria-label="Undo" title="Undo">↶</button>
+                    <button type="button" data-format="redo" aria-label="Redo" title="Redo">↷</button>
+                </div>
+            </div>
+            <div data-link-tools hidden class="mt-2 flex flex-wrap gap-1.5">
+                <input data-link-url aria-label="Link address" class="input input-sm min-w-28 flex-1" placeholder="https://… or mailto:…" />
+                <button data-link-apply type="button" class="btn btn-sm">Apply</button>
+                <button data-link-remove type="button" class="btn btn-sm btn-ghost">Unlink</button>
+                <button data-link-close type="button" class="btn btn-sm btn-ghost">Cancel</button>
+                <span data-link-error class="w-full text-xs text-error empty:hidden" role="alert"></span>
+            </div>
+            <button data-post-source type="button" class="btn btn-ghost btn-xs float-right mt-2" aria-pressed="false">Markdown</button>
+            <details data-post-settings class="mt-2">
+                <summary class="cursor-pointer px-2 py-1 text-sm font-medium">Post settings</summary>
+                <div class="post-controls">
+                    <label>Greeting<input name="greeting_style" maxlength="100" required /></label>
+                    <label>Greeting position<select name="greeting_alignment">
+                        <option value="left">Left, date right</option><option value="right">Right, date left</option>
+                    </select></label>
+                    <label>Announcer<input name="announcers_call" maxlength="100" required /></label>
+                    <label>Announcer size (px)<input type="number" name="announcers_call_font_size" min="10" max="40" required /></label>
+                    <label class="sm:col-span-2">Publication date (UTC)<input type="datetime-local" step="1" name="publication_date" /></label>
+                    <p data-publish-hint class="sm:col-span-2"></p>
+                    <label class="sm:col-span-2">Post title<input name="title" maxlength="255" required /></label>
+                    <label>Title font<select name="title_font"></select></label>
+                    <label>Title size (px)<input name="title_size" type="number" min="24" max="72" required /></label>
+                </div>
+                <details data-post-vote class="px-2">
+                    <summary class="cursor-pointer py-2 font-medium">Voting page layout</summary>
+                    <div class="post-controls">
+                        <label>Heading<input name="vote_heading_text" maxlength="100" /></label>
+                        <label>Heading style<select name="vote_heading_style">
+                            <option value="italic">Italic</option><option value="normal">Regular</option>
+                        </select></label>
+                        <label>Heading font<select name="vote_heading_font"></select></label>
+                        <label>Heading size (px)<input type="number" name="vote_heading_size" min="10" max="48" placeholder="Use announcer size" /></label>
+                        <label class="sm:col-span-2">Room subtitle<input name="vote_room_label" maxlength="100" placeholder="{{ player.name }}" /></label>
+                        <label><input type="checkbox" name="vote_hide_playing" /> Hide heading</label>
+                        <label><input type="checkbox" name="vote_hide_room_name" /> Hide room subtitle</label>
+                        <label>Below sign-in (px)<input name="vote_profile_gap" type="number" min="0" max="96" required /></label>
+                        <label>Above title (px)<input name="vote_presenter_gap" type="number" min="0" max="96" required /></label>
+                        <label>Above subtitle (px)<input name="vote_room_gap" type="number" min="0" max="96" required /></label>
+                        <label>Above card (px)<input name="vote_card_gap" type="number" min="0" max="96" required /></label>
+                        <label>Below card (px)<input name="vote_tabs_gap" type="number" min="0" max="96" required /></label>
+                    </div>
+                </details>
+                <div class="vote-page mx-2 my-3 rounded-xl bg-base-100 px-3 py-4 text-center" aria-label="Voting page preview">
+                    <p data-preview-heading class="explore-font text-base-content/60 wrap-anywhere"></p>
+                    <p data-preview-title class="post-display-title font-semibold leading-[110%] tracking-[-0.02em] wrap-anywhere"></p>
+                    <p data-preview-room class="vote-room-subtitle font-sans text-[14px] text-base-content/60 wrap-anywhere"></p>
+                    <div data-preview-card class="mx-auto max-w-80 rounded-lg bg-base-300 py-2 text-xs">Voting card</div>
+                    <div class="text-xs text-base-content/70">Mix description · Discussion</div>
+                </div>
+            </details>
+            <p data-source-note hidden class="mx-2 mt-3 text-xs">This post uses advanced Markdown. Edit the source here to preserve its formatting.</p>
+            <textarea name="article" aria-label="Article Markdown" hidden rows="8" class="textarea mt-3 w-full font-mono text-sm"></textarea>
+            <p data-preview-error role="status" class="text-xs text-error empty:hidden"></p>
+        </div>
+        <div class="mx-auto max-w-150">
+            <p data-post-announcer class="explore-font mb-4 text-center italic text-base-content/60 wrap-anywhere"></p>
+            <c-core-post-body :post="post" editor="true" />
+            <div data-post-credits class="mt-6 flex flex-col gap-2 text-right font-sans text-sm not-italic empty:hidden"></div>
+            <div data-author-tools class="mt-4 border-t border-base-content/10 pt-3">
+                <div class="mb-2 flex items-center gap-1">
+                    <h3 class="mr-auto font-medium">Authors</h3>
+                    <button type="button" data-post-author-edit hidden class="btn btn-ghost btn-sm">Edit credits</button>
+                    <button type="button" data-post-author-add class="btn btn-outline btn-sm">Add author</button>
+                </div>
+                <div data-post-authors hidden></div>
+            </div>
+        </div>
+    </fieldset>
+    <template data-author-template>
+        <div data-post-author class="post-controls rounded-xl bg-base-200/50">
+            <label>Name<input name="name" required /></label>
+            <label>Role<input name="role" required /></label>
+            <label>URL (optional)<input name="url" type="url" placeholder="https://…" /></label>
+            <div class="flex items-end justify-end gap-1">
+                <button type="button" data-up class="btn btn-ghost btn-sm" aria-label="Move author up">↑</button>
+                <button type="button" data-down class="btn btn-ghost btn-sm" aria-label="Move author down">↓</button>
+                <button type="button" data-remove class="btn btn-ghost btn-sm text-error">Remove</button>
+            </div>
+        </div>
+    </template>
+</form>

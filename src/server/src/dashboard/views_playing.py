@@ -17,7 +17,6 @@ from core.eligibility import eligible_sounds
 from core.models import MAX_ALGORITHM_LAYERS, Cosound, Player, Prediction
 from core.predict import Algorithm, _end_current_exposure
 from library.models import SoundMix
-from vote.links import vote_url
 
 from .permissions import can_operate
 from .state import algorithm_enabled, build_player_state, sound_card_info
@@ -74,11 +73,8 @@ def playing(request, player):
         request, player, "playing",
         algorithm_enabled=algorithm_enabled(player),
         sounds=_picker(player, sounds),
-        mixes=_mix_choices(request.user, sounds), max_layers=MAX_ALGORITHM_LAYERS,
+        max_layers=MAX_ALGORITHM_LAYERS,
         room_heading=_heading(player),
-        vote_url=vote_url(request, player),
-        # c-explore-cosound-card names a save after post.post.title.
-        room_card={"post": {"title": player.name}},
         **_discussion(request, player),
     )
 

@@ -27,17 +27,15 @@ class VoteLinkTests(TestCase):
         cls.player.update(mix)
 
     @override_settings(OPERATOR_DASHBOARD_ENABLED=True)
-    def test_only_manager_gets_the_share_link_on_playing(self):
-        url = reverse("dashboard:player", args=[self.player.pk])
+    def test_only_manager_gets_the_share_link_on_system(self):
+        url = reverse("dashboard:system", args=[self.player.pk])
         path = self.player.program.get_absolute_url()
-        self.assertNotContains(self.client.get(url), path)
+        self.assertEqual(self.client.get(url).status_code, 404)
         self.client.force_login(self.owner)
         with patch("dashboard.views.dashboard_version", return_value=1):
-            for route in ("player", "playing"):
-                page = self.client.get(
-                    reverse(f"dashboard:{route}", args=[self.player.pk]),
-                    HTTP_HX_REQUEST="true" if route == "playing" else "false",
-                )
+            self.assertNotContains(self.client.get(reverse("dashboard:player", args=[self.player.pk])), path)
+            for htmx in ("true", "false"):
+                page = self.client.get(url, HTTP_HX_REQUEST=htmx)
                 self.assertContains(page, f'href="http://testserver{path}"')
                 self.assertContains(page, "Copy vote link")
                 self.assertNotContains(page, self.player.token)

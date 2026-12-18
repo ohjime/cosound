@@ -32,7 +32,7 @@ const clamp = value => Math.max(0, Math.min(100, Math.round(Number(value) || 0))
 
 /**
  * actions: gain(id, 0..1) debounced; gains({id: 0..1}, message) one revision;
- * add(); remove(id); stop(); resume().
+ * add(); remove(id); stop(); resume(); wake().
  */
 export function createRoomLayersStore(actions, { maxLayers = 5 } = {}) {
     // Stop empties the scheduled mix. Keep the selected sound and muted
@@ -182,6 +182,15 @@ export function createRoomLayersStore(actions, { maxLayers = 5 } = {}) {
             return this._shift(-STEP, 'Scheduled volume decrease.');
         },
 
+        get transportLabel() {
+            if (this.paused) return 'Resume this Cosound';
+            return this.isEmpty ? 'Play this Cosound' : 'Pause this Cosound';
+        },
+        togglePlayback() {
+            if (this.paused) return this.resume();
+            if (this.isEmpty) return actions.wake();
+            return this.pause();
+        },
         pause() {
             if (!this.isEmpty) return actions.stop();
         },

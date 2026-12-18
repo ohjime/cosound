@@ -1,4 +1,4 @@
-<section data-library data-max-layers="{{ max_layers }}" class="mx-auto max-w-4xl space-y-4" x-data="{ section: 'Sounds' }">
+<section data-library data-save-url="{% url 'dashboard:save-mix' player.pk %}" data-load-url="{% url 'dashboard:load-mix' player.pk %}" data-max-layers="{{ max_layers }}" class="mx-auto max-w-4xl space-y-4" x-data="{ section: 'Sounds' }">
     <nav aria-label="Library sections" class="flex justify-center">
         <div class="join">
             <button type="button" class="join-item btn btn-sm" :class="section === 'Sounds' && 'btn-primary'" :aria-pressed="section === 'Sounds'" @click="section = 'Sounds'">Sounds</button>
@@ -8,6 +8,10 @@
     </nav>
     <div x-show="section !== 'Posts'" class="space-y-2">
         <p class="text-center text-sm text-base-content/75">Adding a sound or loading a mix takes operator control. Changes stay scheduled until receivers confirm playback.</p>
+        <details class="mx-auto max-w-xl rounded-box bg-base-200 px-4 py-3">
+            <summary class="cursor-pointer text-sm font-semibold">Receiver progress</summary>
+            <section data-receiver-details class="mt-2 text-sm" aria-live="polite"></section>
+        </details>
         <p data-library-status role="status" class="text-center text-sm font-medium"></p>
     </div>
     <section x-show="section === 'Sounds'" class="space-y-4" aria-label="Sounds">
@@ -28,16 +32,19 @@
         <p data-no-results class="py-4 text-center text-sm" {% if sounds %}hidden{% endif %}>No matching sounds for this player.</p>
     </section>
     <section x-cloak x-show="section === 'Mixes'" class="mx-auto max-w-xl space-y-3" aria-label="Mixes">
-        <h2 class="text-xl font-semibold">Your saved mixes</h2>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-xl font-semibold">Your saved mixes</h2>
+            <button type="button" data-save-current class="btn btn-sm btn-outline" disabled>Save current mix</button>
+        </div>
         <p class="text-sm">Loading replaces the scheduled mix. Only mixes with sounds available here are shown.</p>
-        <ul class="divide-y divide-base-content/15">
+        <ul data-mix-list class="divide-y divide-base-content/15">
             {% for mix in mixes %}
                 <li class="flex items-center justify-between gap-4 py-3">
                     <span class="wrap-anywhere">{{ mix.title|default:"Untitled" }} · #{{ mix.id }}</span>
                     <button type="button" class="btn btn-sm btn-primary" data-load="{{ mix.id }}" data-url="{% url 'dashboard:load-mix' player.pk %}" disabled>Load mix</button>
                 </li>
             {% empty %}
-                <li class="py-4 text-sm text-base-content/75">Save a mix from PLAYING to see it here.</li>
+                <li data-empty-saved class="py-4 text-sm text-base-content/75">No saved mixes for this player yet.</li>
             {% endfor %}
         </ul>
     </section>
@@ -48,4 +55,17 @@
         </article>
         {% include "dashboard/discussion.html" %}
     </section>
+
+    <dialog data-save-dialog aria-labelledby="save-title" class="modal">
+        <form class="modal-box">
+            <h3 id="save-title" class="mb-4 text-lg font-bold">Name the current room mix</h3>
+            <input class="input w-full font-bold" type="text" name="title" aria-label="Mix name" maxlength="255" required autofocus />
+            <p class="mt-2 text-sm">Saving takes manual control and rounds gains up to the next 5%.</p>
+            <p role="alert" class="mt-2 text-sm text-error empty:hidden"></p>
+            <div class="modal-action">
+                <button type="button" class="btn btn-ghost" @click="$el.closest('dialog').close()">Cancel</button>
+                <button type="submit" class="btn btn-primary">Save mix</button>
+            </div>
+        </form>
+    </dialog>
 </section>

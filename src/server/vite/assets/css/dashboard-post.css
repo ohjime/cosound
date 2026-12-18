@@ -1,0 +1,64 @@
+[data-post-editor] [hidden] { display: none !important; }
+[data-post-editor] .post-controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: .75rem;
+    margin-block: .75rem;
+    padding: .5rem;
+    font-size: .8125rem;
+}
+@media (min-width: 640px) {
+    [data-post-editor] .post-controls { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+[data-post-editor] .post-controls label { min-width: 0; }
+[data-post-editor] .post-controls :is(input:not([type=checkbox]), select) {
+    width: 100%;
+    min-width: 0;
+    display: block;
+    margin-top: .25rem;
+    padding: .5rem;
+    border: 1px solid color-mix(in oklab, currentColor 20%, transparent);
+    border-radius: .5rem;
+    background: var(--color-base-100);
+    color: var(--color-base-content);
+    font-size: .875rem;
+}
+[data-post-editor] input[type=checkbox] { vertical-align: middle; accent-color: var(--color-primary); }
+[data-post-editor] [aria-invalid=true] { outline: 2px solid var(--color-error); }
+[data-rich-tools] button {
+    display: grid;
+    place-items: center;
+    border-radius: .5rem;
+    width: 2.125rem;
+    height: 2.125rem;
+    font-size: 1rem;
+    cursor: pointer;
+}
+[data-rich-tools] button:disabled { cursor: default; opacity: .4; }
+[data-rich-tools] button:enabled:hover { background: var(--color-base-300); }
+[data-rich-tools] button[aria-pressed=true], [data-post-source][aria-pressed=true] {
+    background: var(--color-primary);
+    color: var(--color-primary-content);
+}
+[data-post-content] .ProseMirror {
+    min-height: 5rem;
+    border-radius: .375rem;
+    outline: 1px dashed color-mix(in oklab, currentColor 25%, transparent);
+    outline-offset: .5rem;
+    font-variant-ligatures: normal;
+    font-feature-settings: normal;
+}
+[data-post-content] .ProseMirror:focus { outline: 2px solid var(--color-primary); }
+[data-post-content] .ProseMirror > p:only-child:has(> br:only-child)::before {
+    content: "Write a mix description…";
+    opacity: .55;
+    pointer-events: none;
+    position: absolute;
+}
+[data-post-content] .ProseMirror > :last-child { margin-bottom: 0; }
+[data-post-content] .ProseMirror li > p:only-child { margin-bottom: 0; }
+[data-post-editor] [data-post-status][data-dirty] { color: var(--color-warning); }
+[data-post-editor] [data-post-content] { overflow-wrap: anywhere; }
+[data-post-editor] [data-post-content] table { table-layout: fixed; }
+[data-post-editor] [data-post-content] pre { white-space: pre-wrap; }
+[data-post-editor] :is(select, input, textarea, .ProseMirror) { scroll-margin-top: 6rem; }

@@ -1,29 +1,5 @@
 import { playingCommands } from './playing.js';
 
-// The library can schedule a track from either tab. Give the shell's S6
-// renderer one disclosure for both, including direct visits to PLAYING.
-// SYSTEM already supplies its own receiver details. No second subscription.
-function installProgress(shell) {
-    function mount() {
-        const panel = shell.querySelector('[data-dashboard-tab]');
-        if (!panel || !['library', 'playing'].includes(panel.dataset.dashboardTab)
-            || panel.querySelector('[data-receiver-details]')) return;
-        panel.insertAdjacentHTML('afterbegin', `
-            <details class="mx-auto mb-4 max-w-xl rounded-box bg-base-200 px-4 py-3">
-                <summary class="cursor-pointer text-sm font-semibold">Receiver progress</summary>
-                <section data-receiver-details class="mt-2 text-sm" aria-live="polite"></section>
-            </details>
-        `);
-    }
-    mount();
-    shell.addEventListener('htmx:load', mount);
-}
-
-if (typeof document !== 'undefined') {
-    const shell = document.querySelector('[data-dashboard]');
-    if (shell) installProgress(shell);
-}
-
 // Post the exact loop check heard in the local soundscape engine. The saved
 // player layer has no browser-only tempo or second copy.
 export function loopFields(layer) {
@@ -44,6 +20,12 @@ export function mountLibrary(panel, store) {
     const search = root.querySelector('[data-search]');
     const scope = root.querySelector('[data-scope]');
     const list = root.querySelector('[data-sounds]');
+    const saveCurrent = root.querySelector('[data-save-current]');
+    const saveDialog = root.querySelector('[data-save-dialog]');
+    const title = saveDialog.querySelector('[name=title]');
+    const saveError = saveDialog.querySelector('[role=alert]');
+    const mixes = root.querySelector('[data-mix-list]');
+    let naming;
     const status = root.querySelector('[data-library-status]');
     const uploadStatus = root.querySelector('[data-upload-status]');
     const layers = () => window.Alpine.store('soundLayers');
@@ -66,6 +48,8 @@ export function mountLibrary(panel, store) {
     function controls() {
         const busy = commands.busy || decoding;
         fieldset.disabled = busy;
+        saveCurrent.disabled = busy || stale || !snapshot.mix.length;
+        saveDialog.querySelector('[type=submit]').disabled = busy || stale;
         const ids = new Set(snapshot.mix.map(layer => layer.sound_id));
         const full = ids.size >= Number(root.dataset.maxLayers);
         submit.disabled = busy || stale || full;
@@ -83,6 +67,7 @@ export function mountLibrary(panel, store) {
     }
 
     function report(message, error = false) {
+        if (saveDialog.open) saveError.textContent = error ? message : '';
         const label = creating ? uploadStatus : status;
         label.classList.toggle('text-error', error);
         label.textContent = message;
@@ -122,7 +107,31 @@ export function mountLibrary(panel, store) {
     const commands = playingCommands({
         changed: controls, report,
         refresh: () => store.refresh(),
-        conflict(state) { snapshot = state; },
+        conflict(state) {
+            snapshot = state;
+            saveDialog.close();
+        },
+        saved(mix) {
+            let load = mixes.querySelector(`[data-load="${mix.id}"]`);
+            if (!load) {
+                const row = document.createElement('li');
+                row.className = 'flex items-center justify-between gap-4 py-3';
+                const name = document.createElement('span');
+                name.className = 'wrap-anywhere';
+                load = document.createElement('button');
+                load.type = 'button';
+                load.className = 'btn btn-sm btn-primary';
+                load.dataset.load = mix.id;
+                load.dataset.url = root.dataset.loadUrl;
+                load.textContent = 'Load mix';
+                load.disabled = true;
+                row.append(name, load);
+                mixes.querySelector('[data-empty-saved]')?.remove();
+                mixes.prepend(row);
+            }
+            load.previousElementSibling.textContent = `${mix.title || 'Untitled'} · #${mix.id}`;
+            saveDialog.close();
+        },
         async post(url, { upload, ...data }) {
             const headers = { 'X-CSRFToken': form.elements.csrfmiddlewaretoken.value };
             if (upload) upload.set('expected', JSON.stringify(data.expected));
@@ -143,6 +152,21 @@ export function mountLibrary(panel, store) {
         snapshot = state;
         stale = metadata.stale;
         controls();
+    });
+
+    // Save the complete room (private layers included) at the revision
+    // the operator saw when they opened the naming dialog.
+    saveCurrent.addEventListener('click', () => {
+        naming = snapshot;
+        title.value = naming.player.name;
+        saveError.textContent = '';
+        window.showCoSoundModal(saveDialog);
+        title.select();
+    });
+    saveDialog.querySelector('form').addEventListener('submit', event => {
+        event.preventDefault();
+        creating = false;
+        if (!stale) commands.run(naming, root.dataset.saveUrl, { title: title.value }, 'Mix saved to your library.');
     });
 
     root.addEventListener('click', event => {
@@ -211,6 +235,7 @@ export function mountLibrary(panel, store) {
         disposed = true;
         unsubscribe();
         commands.dispose();
+        saveDialog.close();
         for (const audio of list.querySelectorAll('audio')) audio.pause();
     };
 }

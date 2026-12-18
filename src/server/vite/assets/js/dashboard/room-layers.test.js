@@ -8,7 +8,7 @@ const wind = { sound_id: 3, title: 'Wind', gain: .75 };
 
 function fixture(mix = [rain, sea, wind]) {
     const calls = [];
-    const actions = Object.fromEntries(['gain', 'gains', 'stop', 'resume', 'add', 'remove']
+    const actions = Object.fromEntries(['gain', 'gains', 'stop', 'resume', 'wake', 'add', 'remove']
         .map(action => [action, (...args) => calls.push([action, ...args])]));
     const store = createRoomLayersStore(actions, { maxLayers: 3 });
     store.sync(mix);
@@ -177,4 +177,17 @@ test('status refreshes preserve carousel identity while applying new gains', () 
     assert.equal(store.currentIndex, 1);
     assert.equal(store.sync([sea, rain, wind]), 0);
     assert.notEqual(store.layers, layers);
+});
+
+test('the card transport pauses an active room, resumes a paused mix, and wakes an empty room', () => {
+    const { store, calls } = fixture();
+    assert.equal(store.transportLabel, 'Pause this Cosound');
+    store.togglePlayback();
+    store.sync([], { paused: true });
+    assert.equal(store.transportLabel, 'Resume this Cosound');
+    store.togglePlayback();
+    store.sync([]);
+    assert.equal(store.transportLabel, 'Play this Cosound');
+    store.togglePlayback();
+    assert.deepEqual(calls, [['stop'], ['resume'], ['wake']]);
 });

@@ -64,7 +64,7 @@ class PlayingTests(TestCase):
         cls.player.program.collection.add(*cls.sounds, cls.draft)
         cls.urls = {
             name: reverse(f"dashboard:{name}", kwargs={"player_id": cls.player.pk})
-            for name in (*ACTIONS, "playing", "state")
+            for name in (*ACTIONS, "playing", "state", "library")
         }
 
     def setUp(self):
@@ -510,7 +510,7 @@ class PlayingTests(TestCase):
         response = self.client.get(self.urls["playing"], HTTP_HX_REQUEST="true")
         self.assertContains(response, art)
         self.assertNotContains(response, private.art.name)
-        self.assertContains(response, saved["title"])
+        self.assertContains(self.client.get(self.urls["library"], HTTP_HX_REQUEST="true"), saved["title"])
 
     def test_load_and_picker_are_owner_only_and_all_or_nothing(self):
         valid = self.mix("Available mix", [self.second])
@@ -523,18 +523,19 @@ class PlayingTests(TestCase):
             self.mix("Empty mix", []),
         ]
         response = self.client.get(self.urls["playing"], HTTP_HX_REQUEST="true")
-        self.assertContains(response, valid.title)
+        library = self.client.get(self.urls["library"], HTTP_HX_REQUEST="true")
+        self.assertContains(library, valid.title)
         self.assertContains(response, f'data-gains-url="{self.urls["gains"]}"')
-        self.assertContains(response, f'data-save-url="{self.urls["save-mix"]}"')
-        self.assertContains(response, f'data-load-url="{self.urls["load-mix"]}"')
+        self.assertContains(library, f'data-save-url="{self.urls["save-mix"]}"')
+        self.assertContains(library, f'data-load-url="{self.urls["load-mix"]}"')
         self.assertContains(response, "data-sound-picker")
         self.assertContains(response, f'data-add-sound="{self.second.pk}"')
-        self.assertContains(response, "data-saved")
+        self.assertContains(library, f'data-load="{valid.pk}"')
         self.assertContains(response, self.second.title)
         for title in (self.draft.title, self.outside.title):
             self.assertNotContains(response, title)
         for mix in invalid:
-            self.assertNotContains(response, mix.title)
+            self.assertNotContains(library, mix.title)
             self.post("load-mix", 400, mix_id=mix.pk)
         self.assertEqual(self.player.control_mode, "algorithm")
         self.assertEqual(self.player.playing.layers[0].sound_id, self.first.pk)

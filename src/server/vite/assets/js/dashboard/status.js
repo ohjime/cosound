@@ -95,7 +95,7 @@ function renderSummary(summary, speakers, stale) {
 
 export function mountStatus(root, store) {
     const summary = root.querySelector('[data-receiver-status]');
-    let snapshot, stale, receivedAt, timer, currentId;
+    let snapshot, stale, receivedAt, timer;
 
     function render() {
         if (!snapshot) return;
@@ -119,10 +119,6 @@ export function mountStatus(root, store) {
         for (const id of titles.keys()) {
             confirmations.set(id, stale ? 'Scheduled · Status stale' : trackStatus(id, receivers, playback_sync.revision));
         }
-        const current = root.querySelector('[data-current-track-status]');
-        const text = confirmations.get(currentId) ?? '';
-        if (current && current.textContent !== text) current.textContent = text;
-
         // LIBRARY still has one status slot per sound.
         for (const card of root.querySelectorAll('[data-sound-id]')) {
             const label = card.querySelector('[data-track-status]');
@@ -137,14 +133,8 @@ export function mountStatus(root, store) {
         else renderReports(root, details, receivers, playback_sync.revision, titles, confirmations);
     }
 
-    // The shell subscribes here before the tab mounts. Let PLAYING reconcile
-    // its cards first, including when HTMX replaces a tab without a new snapshot.
+    // Allow HTMX to finish replacing the receiver details before rendering.
     const schedule = () => queueMicrotask(render);
-    function select(event) {
-        currentId = event.detail;
-        schedule();
-    }
-    root.addEventListener('current-track', select);
     root.addEventListener('htmx:load', schedule);
     const unsubscribe = store.subscribe((state, metadata) => {
         if (snapshot !== state) receivedAt = performance.now();
@@ -155,7 +145,6 @@ export function mountStatus(root, store) {
     return () => {
         snapshot = null;
         clearTimeout(timer);
-        root.removeEventListener('current-track', select);
         root.removeEventListener('htmx:load', schedule);
         unsubscribe();
     };

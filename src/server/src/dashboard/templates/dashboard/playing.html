@@ -14,7 +14,7 @@
     <div class="px-6 sm:px-12 [&>[data-player-name]]:pb-1">
         <c-core-post-heading :post="room_heading" hideDate="true" hideAnnouncer="true" data-player-name />
         <fieldset data-toolbar data-sleeping="{{ player.sleeping|yesno:'true,false' }}" disabled class="mx-auto flex w-full max-w-80 min-w-0 items-center justify-between gap-2">
-            <div class="tooltip tooltip-top tooltip-start min-w-0" data-algorithm-tip>
+            <div class="relative min-w-0">
             <button type="button" data-action="algorithm" role="switch" aria-label="Manual control" aria-describedby="control-mode"
                     aria-checked="{% if player.control_mode == 'operator' %}true{% else %}false{% endif %}" aria-busy="false"
                     class="group flex min-h-11 w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-full text-sm font-medium focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-wait">
@@ -48,7 +48,7 @@
             </button>
             </div>
         </fieldset>
-        <div data-room-card inert class="relative mb-10 mt-4 flex w-full flex-col items-center [&_#card-figure]:grid-cols-1 [&_#card-figure]:grid-rows-1">
+        <div data-room-card data-sleeping="{{ player.sleeping|yesno:'true,false' }}" inert class="relative mb-10 mt-4 flex w-full flex-col items-center [&_#card-figure]:grid-cols-1 [&_#card-figure]:grid-rows-1">
             <c-core-wake-overlay />
             <template data-room-template>
                 <div data-live-mix class="w-full max-w-80">

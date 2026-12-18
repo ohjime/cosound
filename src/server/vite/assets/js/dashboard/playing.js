@@ -1,7 +1,7 @@
 import { createSoundLayersStore, makeDraftLayer } from '../soundscape-store.js';
 import { mediaUrl, mountMediaPicker } from './media-picker.js';
 import { mountPost } from './post.js';
-import { createRoomLayersStore, displayRoom } from './room-layers.js';
+import { clearRoomFade, createRoomLayersStore, displayRoom } from './room-layers.js';
 import { showWakeOverlay } from '../wake-overlay.js';
 
 // Serialize the room's writes. Freeze the precondition on first input, before
@@ -211,7 +211,6 @@ export function mountPlaying(panel, store) {
     const activate = action('activate');
     const sleepButton = action('sleep');
     const sleepTip = root.querySelector('[data-sleep-tip]');
-    const algorithmTip = root.querySelector('[data-algorithm-tip]');
     const manualGuidance = root.querySelector('[data-manual-guidance]');
     const dismissGuidanceButton = manualGuidance.querySelector('[data-guidance-dismiss]');
     let guidanceTimer;
@@ -244,7 +243,6 @@ export function mountPlaying(panel, store) {
     function changeAllowed() {
         if (stale || snapshot.sleeping) return false;
         if (snapshot.player.control_mode === 'operator') return true;
-        delete algorithmTip.dataset.tip;
         manualGuidance.hidden = false;
         armGuidanceTimeout();
         return false;
@@ -438,9 +436,6 @@ export function mountPlaying(panel, store) {
         if (sleepButton.disabled) delete sleepTip.dataset.tip;
         else sleepTip.dataset.tip = 'Press to Sleep';
         if (sleeping || stale || player.control_mode === 'operator') hideGuidance();
-        if (toolbar.disabled || !manualGuidance.hidden) delete algorithmTip.dataset.tip;
-        else algorithmTip.dataset.tip = player.control_mode === 'operator'
-            ? 'Return to algorithmic control' : 'Turn on manual control';
         saveSubmit.disabled = locked || saving;
         saveCancel.disabled = saving;
         confirmSleep.disabled = locked || sleeping || sleepPending;
@@ -468,7 +463,7 @@ export function mountPlaying(panel, store) {
         controls();
     }
 
-    let firstCard = true, previousSleeping, sleepEntrance;
+    let firstCard = true;
     function syncCard() {
         // Socket, POST refresh and local manual drafts can all beat the
         // veil. Commit the latest snapshot once when it covers the card.
@@ -478,20 +473,7 @@ export function mountPlaying(panel, store) {
             editingEmpty: snapshot.player.editing_empty,
             paused: snapshot.player.can_resume, draft: id => commands.draft(id),
         });
-        displayRoom(card, room, Alpine, !firstCard);
-        // The confirmed false-to-true edge includes pausing first, but a
-        // pause itself and the initial sleeping render never play this motion.
-        if (previousSleeping !== snapshot.sleeping) {
-            sleepEntrance?.cancel();
-            if (previousSleeping === false && snapshot.sleeping &&
-                !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-                sleepEntrance = card.querySelector('[data-empty-mix]').animate(
-                    [{ transform: 'translateY(-7px) scale(.98)' }, { transform: 'translateY(0) scale(1)' }],
-                    { duration: 400, easing: 'cubic-bezier(.2,.7,.3,1)' },
-                );
-            }
-            previousSleeping = snapshot.sleeping;
-        }
+        displayRoom(card, room, Alpine, { animate: !firstCard, sleeping: snapshot.sleeping });
         firstCard = false;
         if (index !== null) window.dispatchEvent(new CustomEvent('carousel-goto', { detail: index }));
     }
@@ -588,7 +570,7 @@ export function mountPlaying(panel, store) {
     return () => {
         events.abort();
         clearTimeout(guidanceTimer);
-        sleepEntrance?.cancel();
+        clearRoomFade(card, Alpine);
         room.discardLocal();
         media.destroy();
         disposePost();

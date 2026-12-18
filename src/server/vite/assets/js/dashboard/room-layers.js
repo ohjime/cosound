@@ -567,48 +567,70 @@ export function primeRoom(dashboard, Alpine) {
     displayRoom(root.querySelector('[data-room-card]'), room);
 }
 
-// Own the outer deck explicitly. Only the contents of a mounted deck depend
-// on Alpine. The first mount is walked by Alpine.start, subsequent mounts by
-// initTree, including a wake after a tab swap. Heartbeats leave the DOM alone.
-export function displayRoom(card, room, Alpine, animateWake = false) {
+// Keep the outgoing contents only; the new card shell and its ring never move
+// or fade. Both directions use the former wake fade's duration and easing.
+const roomFades = new WeakMap();
+const contentFade = { duration: 600, easing: 'ease-in-out', fill: 'forwards' };
+
+export function clearRoomFade(card, Alpine) {
+    const previous = roomFades.get(card);
+    if (!previous) return;
+    roomFades.delete(card);
+    previous.animation.cancel();
+    Alpine.mutateDom(() => previous.overlay.remove());
+}
+
+export function displayRoom(card, room, Alpine, { animate = false, sleeping } = {}) {
     const empty = card.querySelector('[data-empty-mix]');
     const live = card.querySelector('[data-live-mix]');
+    const enteringEmpty = room.isEmpty && Boolean(live);
+    const enteringLive = !room.isEmpty && !live;
+    const sleepingChanged = typeof sleeping === 'boolean' && card.dataset.sleeping !== String(sleeping);
+
+    let overlay;
+    if (animate && (enteringLive || sleepingChanged) &&
+        !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        const from = (live || empty).querySelector('[data-room-mix-contents]');
+        if (from) {
+            overlay = from.cloneNode(true);
+            overlay.querySelector('#library-master')?.setAttribute('data-room-transport-controls', '');
+            for (const node of overlay.querySelectorAll('[id]')) node.removeAttribute('id');
+            overlay.setAttribute('data-room-content-fade', '');
+            overlay.setAttribute('aria-hidden', 'true');
+            overlay.inert = true;
+        }
+    }
+    if (Alpine && (enteringEmpty || enteringLive || sleepingChanged)) clearRoomFade(card, Alpine);
+    if (typeof sleeping === 'boolean') card.dataset.sleeping = String(sleeping);
+
+    let next = live;
     if (room.isEmpty) {
         if (live) {
-            // Sleep can interrupt a wake before the fade finishes.
-            for (const animation of empty.getAnimations()) animation.cancel();
-            empty.inert = false;
             Alpine.mutateDom(() => {
                 Alpine.destroyTree(live);
                 live.remove();
             });
         }
         empty.hidden = false;
-        return;
+        next = empty;
+    } else if (!live) {
+        next = card.querySelector('[data-room-template]').content.firstElementChild.cloneNode(true);
+        if (Alpine) {
+            Alpine.mutateDom(() => {
+                card.append(next);
+                Alpine.initTree(next);
+            });
+            window.htmx.process(next);
+        } else card.append(next);
+        empty.hidden = true;
     }
-    if (live) return;
-    const next = card.querySelector('[data-room-template]').content.firstElementChild.cloneNode(true);
-    if (Alpine) {
-        Alpine.mutateDom(() => {
-            card.append(next);
-            Alpine.initTree(next);
-        });
-        window.htmx.process(next);
-    } else card.append(next);
 
-    // Keep the sleeping frame above the live one for one crossfade. Incoming
-    // controls are usable immediately. A fresh tab already has its own entry.
-    if (!animateWake || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        empty.hidden = true;
-        return;
-    }
-    empty.inert = true;
-    const fade = empty.animate([{ opacity: 1 }, { opacity: 0 }], {
-        duration: 600, easing: 'ease-in-out', fill: 'forwards',
-    });
-    fade.onfinish = () => {
-        empty.hidden = true;
-        empty.inert = false;
-        fade.cancel();
+    if (!overlay) return;
+    const shell = next.querySelector('[data-core-card]');
+    Alpine.mutateDom(() => shell.append(overlay));
+    const animation = overlay.animate([{ opacity: 1 }, { opacity: 0 }], contentFade);
+    roomFades.set(card, { overlay, animation });
+    animation.onfinish = () => {
+        if (roomFades.get(card)?.animation === animation) clearRoomFade(card, Alpine);
     };
 }

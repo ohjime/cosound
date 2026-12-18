@@ -3,7 +3,7 @@
      outside the crop so they straddle the same artwork edges in every state. -->
 <c-core-card showExit="false" bgColor="{{ finish }}" ringColor="ring-[#2d2d2d]">
     {{ card_loader }}
-    <div class="contents" {% if variant == "sleep" %}data-sleep-card {% if not room %}data-vote-card data-player-activation-card{% endif %}{% elif variant == "vote" %}data-vote-card{% endif %}>
+    <div class="{% if room %}flow-root{% else %}contents{% endif %}" {% if room %}data-room-mix-contents{% endif %} {% if variant == "sleep" %}data-sleep-card {% if not room %}data-vote-card data-player-activation-card{% endif %}{% elif variant == "vote" %}data-vote-card{% endif %}>
         <figure class="relative ring-7 ring-neutral-content/70 rounded-t-md mx-6 mt-7 overflow-visible bg-base-300">
             {{ layer_dock }}
             <div class="static aspect-square w-full rounded-t-md overflow-hidden">

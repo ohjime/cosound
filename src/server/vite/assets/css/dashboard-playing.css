@@ -6,7 +6,7 @@
 }
 
 [data-playing] [data-toolbar][data-sleeping="true"] {
-    filter: grayscale(.6) brightness(.91);
+    filter: grayscale(.85) brightness(.84) opacity(.73);
 }
 
 /* Override the awake hand and the temporary busy cursor, including on inner icons. */
@@ -70,7 +70,7 @@
 }
 
 [data-playing] [data-toolbar][data-sleeping="true"] [data-action="sleep"]::after {
-    background-color: var(--color-base-200);
+    background-color: transparent;
 }
 
 /* Anchor the side bubbles to the triangle, not its wide transparent target. */

@@ -42,7 +42,10 @@ from core.models import (
     Player,
     Prediction,
 )
-from core.predict import AWAKEN_INTENT, PREDICTION_RETRY, REFRESH_INTENT, _operator_gate
+from core.predict import (
+    MANUAL_WAKE_INTENT, PREDICTION_RETRY, REFRESH_INTENT, WAKE_INTENTS,
+    _operator_gate, _program_audio,
+)
 from core.prediction.domain import (
     ListenerEvidence,
     Mix,
@@ -204,6 +207,11 @@ def _explain_selection(result, listeners, config: SelectionConfig) -> str:
         return (
             "Selected the post's configured baseline because no active listeners "
             "were observed."
+        )
+    if result.reason == "manual_wake":
+        return (
+            "A manual wake started the smallest configured mix available. "
+            "No listeners were active and no baseline was available."
         )
     if result.reason == "retained_no_active_listeners":
         return (
@@ -459,9 +467,9 @@ def run_stable_prediction(
     intent: str = REFRESH_INTENT,
     requesting_listener_id: int | None = None,
 ) -> int:
-    if intent not in {REFRESH_INTENT, AWAKEN_INTENT}:
+    if intent != REFRESH_INTENT and intent not in WAKE_INTENTS:
         raise ValueError(f"Unknown prediction intent: {intent!r}")
-    awakening = intent == AWAKEN_INTENT
+    awakening = intent in WAKE_INTENTS
     decision_time = timezone.now()
     config = None
     configuration = {}
@@ -494,7 +502,7 @@ def run_stable_prediction(
                     return gated
 
             library = list(
-                program.collection.published()
+                _program_audio(program)
                 .prefetch_related("tags")
                 .order_by("pk")
             )
@@ -549,6 +557,7 @@ def run_stable_prediction(
             config=config,
             rng=random.Random(exploration_seed),
             awaken=awakening,
+            manual_wake=intent == MANUAL_WAKE_INTENT,
         )
         if (
             result.changed
@@ -646,7 +655,7 @@ def run_stable_prediction(
                 )
                 return PREDICTION_RETRY if awakening else 0
             committed_library_ids = tuple(
-                committed_program.collection.published()
+                _program_audio(committed_program)
                 .select_for_update()
                 .order_by("pk")
                 .values_list("pk", flat=True)

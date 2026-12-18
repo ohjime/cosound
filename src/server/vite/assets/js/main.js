@@ -32,9 +32,14 @@ Alpine.data('trimTrack', trimTrack);
 Alpine.data('voteDisplay', voteDisplay);
 Alpine.data('voteInfoTabs', voteInfoTabs);
 Alpine.data('profileModalLayout', profileModalLayout);
+// Alpine's $store is not reactive until the first store registration.
+// Register before walking PLAYING, even on a direct visit or a cold bundle
+// load. The async dashboard module replaces this with the actual room.
+const dashboard = document.querySelector('[data-dashboard]');
+if (dashboard) Alpine.store('soundLayers', { isRoom: false });
 Alpine.start();
 
 // Start the intersection observer for scroll animations
 Observer.start();
 
-if (document.querySelector('[data-dashboard]')) import('./dashboard/index.js');
+if (dashboard) import('./dashboard/index.js');

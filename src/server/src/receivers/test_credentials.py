@@ -14,6 +14,7 @@ from ninja.errors import HttpError
 from app.api import PlayerRateThrottle
 from core.models import Manager, Player, Prediction, Sound, SpatialSpeaker, User
 from receivers.models import LegacyTokenUse, Receiver
+from vote.links import vote_key
 
 
 @override_settings(
@@ -106,15 +107,20 @@ class ReceiverAPITests(TestCase):
         self.client.get("/api/cosound", HTTP_X_API_KEY=self.player.token)
         self.assertGreater(LegacyTokenUse.objects.get(player=self.player).last_used_at, first)
 
+    def test_vote_link_cannot_authenticate_a_receiver_even_during_cutover(self):
+        for response in self.responses(vote_key(self.player)):
+            self.assertEqual(response.status_code, 401)
+        self.assertFalse(LegacyTokenUse.objects.exists())
+
     @override_settings(RECEIVER_LEGACY_TOKENS_ENABLED=False)
     def test_cutover_rejects_every_legacy_endpoint_but_keeps_printed_links(self):
         for response in self.responses(self.player.token):
             self.assertEqual(response.status_code, 401)
         url = self.player.program.get_absolute_url()
-        self.assertEqual(url, "/vote/?player=" + self.player.token)
-        page = self.client.get(url)
-        self.assertEqual(page.status_code, 200)
-        self.assertEqual(page.context["player"], self.player)
+        self.assertNotIn(self.player.token, url)
+        for page in (self.client.get(url), self.client.get("/vote/", {"player": self.player.token})):
+            self.assertEqual(page.status_code, 200)
+            self.assertEqual(page.context["player"], self.player)
         self.assertFalse(LegacyTokenUse.objects.exists())
 
     def test_first_valid_presence_binds_and_conflict_cannot_change_outputs(self):

@@ -34,6 +34,7 @@ from core.spatial_room import (
     apply_layout, edit_speakers, online_channels, room_snapshot,
 )
 from receivers.admin import ReceiverAdminMixin
+from vote.links import vote_key
 
 
 logger = logging.getLogger(__name__)
@@ -484,7 +485,7 @@ class PlayerAdmin(ReceiverAdminMixin, ModelAdmin):
 
             def awaken_after_commit():
                 try:
-                    prediction = Algorithm.awaken(obj)
+                    error = Algorithm.wake_player(obj)
                 except Exception:
                     logger.exception(
                         "Player %s was saved, but its algorithm could not be resumed",
@@ -495,12 +496,8 @@ class PlayerAdmin(ReceiverAdminMixin, ModelAdmin):
                         "The player was saved, but its algorithm could not be resumed.",
                     )
                     return
-                if prediction is None:
-                    messages.warning(
-                        request,
-                        "This player stayed asleep because the algorithm could "
-                        "not select a playable mix.",
-                    )
+                if error:
+                    messages.warning(request, error)
 
             # Admin change forms already run in an outer transaction. Waiting
             # for it to commit lets the algorithm use its own short lock phases
@@ -589,6 +586,8 @@ class PlayerAdmin(ReceiverAdminMixin, ModelAdmin):
             output_id = OutputTest.model_validate_json(request.body).id
         except ValueError:
             return JsonResponse({"error": "Invalid speaker. Reload the map and try again."}, status=400)
+        if player.muted:
+            return JsonResponse({"error": "Unmute the player in PLAYING before testing a speaker."}, status=409)
         found = online_channels(player.pk, output_id)
         if found is None:
             return JsonResponse(
@@ -638,7 +637,7 @@ class PlayerAdmin(ReceiverAdminMixin, ModelAdmin):
             '<input type="text" readonly value="{}" aria-label="Vote key" class="font-mono w-full">'
             '<p>Use this key for NFC links. For playback, '
             '<a class="underline" href="#receivers">provision a receiver</a>.</p>',
-            obj.token,
+            vote_key(obj),
         )
 
     @admin.display(description="Last Updated Cosound")

@@ -346,6 +346,7 @@ def select_mix(
     config: SelectionConfig = SelectionConfig(),
     rng: random.Random | None = None,
     awaken: bool = False,
+    manual_wake: bool = False,
 ) -> SelectionResult:
     sounds = tuple(sorted(sounds, key=lambda sound: sound.sound_id))
     sound_ids = [sound.sound_id for sound in sounds]
@@ -414,6 +415,16 @@ def select_mix(
             return _fixed_result(
                 current_mix,
                 "retained_no_active_listeners",
+                current_mix,
+                candidate_count,
+            )
+        if awaken and manual_wake:
+            # With no listener scores all mixes tie. Start a minimum-size
+            # set in stable ID order without inventing listener evidence or
+            # enumerating the entire collection's combinations.
+            return _fixed_result(
+                _equal_power_mix(sound_ids[:effective_min_layers]),
+                "manual_wake",
                 current_mix,
                 candidate_count,
             )

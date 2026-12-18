@@ -294,6 +294,19 @@ class SpatialRoomTests(TestCase):
         with patch("core.admin.publish_output_test", return_value=False):
             self.assertEqual(press(self.instance + ":1").status_code, 503)
 
+    def test_speaker_test_respects_the_room_mute(self):
+        self.register([0])
+        self.player.muted = True
+        self.player.save(update_fields=["muted"])
+        with patch("core.admin.publish_output_test") as published:
+            response = self.client.post(
+                reverse("admin:core_player_room_test", args=[self.player.pk]),
+                {"id": self.instance + ":0"}, content_type="application/json",
+            )
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("Unmute", response.json()["error"])
+        published.assert_not_called()
+
     def test_speaker_test_needs_change_permission_and_csrf(self):
         url = reverse("admin:core_player_room_test", args=[self.player.pk])
         self.register([0])

@@ -1,0 +1,24 @@
+<div data-share-vote class="mx-auto mt-4 flex max-w-md flex-wrap items-center justify-center gap-3 text-sm"
+     x-data="{
+         copied: false,
+         manual: false,
+         async copy() {
+             try {
+                 await navigator.clipboard.writeText(this.$refs.vote.href);
+                 this.copied = true;
+                 this.manual = false;
+             } catch {
+                 this.copied = false;
+                 this.manual = true;
+                 this.$nextTick(() => this.$refs.address.select());
+             }
+         }
+     }">
+    <a href="{{ vote_url }}" x-ref="vote" target="_blank" rel="noopener noreferrer" class="link link-hover">Open voting page</a>
+    <button type="button" data-copy-vote class="btn btn-sm btn-outline" @click="copy()" aria-live="polite"
+            x-text="copied ? 'Link copied' : 'Copy vote link'" @blur="copied = false">Copy vote link</button>
+    <label class="w-full text-center" x-cloak x-show="manual">
+        Copy this voting link
+        <input x-ref="address" type="text" class="input mt-1 w-full" readonly value="{{ vote_url }}" @click="$el.select()" />
+    </label>
+</div>

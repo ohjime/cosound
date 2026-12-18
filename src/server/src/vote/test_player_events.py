@@ -50,3 +50,12 @@ class VoteNotificationTests(TestCase):
             except ValueError:
                 pass
         publish.assert_not_called()
+
+    @patch("core.player_events.publish_player_vote")
+    def test_room_mute_suppresses_the_chime_but_keeps_the_vote(self, publish):
+        self.player.muted = True
+        self.player.save(update_fields=["muted"])
+        with self.captureOnCommitCallbacks(execute=True):
+            vote = self.vote()
+        self.assertTrue(Vote.objects.filter(pk=vote.pk).exists())
+        publish.assert_not_called()

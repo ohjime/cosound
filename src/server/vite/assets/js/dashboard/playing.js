@@ -11,6 +11,7 @@ export function playingCommands({ post, refresh, changed, report, saved, conflic
     function remember({ player, playback_sync }) {
         expected ??= {
             revision: playback_sync.revision,
+            ...(player.can_resume ? { can_resume: true } : {}),
             control_mode: player.control_mode,
             control_hold_until: player.control_hold_until,
         };
@@ -155,6 +156,7 @@ export function mountPlaying(panel, store) {
     const card = root.querySelector('[data-room-card]');
     const empty = root.querySelector('[data-empty-mix]');
     const toolbar = root.querySelector('[data-toolbar]');
+    const transport = root.querySelector('[data-transport]');
     const status = root.querySelector('[data-command-status]');
     const hint = toolbar.querySelector('[data-auto-hint]');
     const saved = root.querySelector('[data-saved]');
@@ -242,7 +244,7 @@ export function mountPlaying(panel, store) {
         },
         gains: (gains, message) => run('gains', { gains }, message),
         remove: sound_id => run('remove', { sound_id }),
-        stop: () => run('stop', {}, 'Stop scheduled.'),
+        stop: () => run('stop', {}, 'Pause scheduled.'),
         resume: () => run('resume', {}, 'Resume scheduled.'),
         add: openPicker,
     }, { maxLayers: Number(urls.maxLayers) }));
@@ -253,6 +255,8 @@ export function mountPlaying(panel, store) {
         const { player } = snapshot;
         const locked = stale || commands.busy;
         toolbar.disabled = locked;
+        transport.disabled = locked;
+        for (const name of ['pick', 'wake', 'resume']) action(name).disabled = locked;
         updateAlgorithm(player, commands.busy);
         hint.hidden = !player.algorithm_enabled || Boolean(status.textContent);
         action('load').disabled = locked || !saved.value;
@@ -278,10 +282,39 @@ export function mountPlaying(panel, store) {
             status.textContent = '';
         }
         root.querySelector('[data-transition]').textContent = player.mix_transition_seconds;
-        empty.hidden = mix.length > 0;
-        action('resume').hidden = !player.can_resume;
-        empty.querySelector('p').textContent = player.can_resume ? 'Stopped · Resume to restore the mix'
-            : sleeping ? 'Sleeping · No mix scheduled' : 'No layers scheduled';
+        const paused = player.can_resume;
+        const off = sleeping && !paused && !player.algorithm_enabled;
+        const standby = sleeping && !paused && player.control_mode === 'algorithm';
+        action('resume').hidden = !paused;
+        action('wake').hidden = !sleeping || paused;
+        action('wake').textContent = off ? 'Turn on' : 'Wake player';
+        action('pick').hidden = mix.length > 0;
+        action('stop').hidden = sleeping;
+        action('sleep').disabled = standby;
+        action('off').disabled = off;
+        const mute = action('mute');
+        mute.setAttribute('aria-pressed', String(player.muted));
+        mute.textContent = player.muted ? 'Unmute' : 'Mute';
+        root.querySelector('[data-muted-message]').hidden = !player.muted;
+
+        let title = 'No layers available';
+        let note = 'Add a sound or load a saved mix.';
+        if (mix.length) {
+            title = 'Loading mix…';
+            note = mix[0].title;
+        } else if (paused) {
+            title = 'Paused';
+            note = 'Resume to bring back the same mix.';
+        } else if (off) {
+            title = 'Player off';
+            note = 'Listener wake-ups are blocked. Turn on to start a new mix with the algorithm.';
+        } else if (sleeping) {
+            title = 'Sleeping';
+            note = standby ? 'Wake the player or let a listener start the room.'
+                : 'Wake to return control to the algorithm, or add a layer yourself.';
+        }
+        empty.querySelector('[data-room-title]').textContent = title;
+        empty.querySelector('[data-room-note]').textContent = note;
 
         syncCard();
         controls();
@@ -347,6 +380,15 @@ export function mountPlaying(panel, store) {
             data.enabled = !snapshot.player.algorithm_enabled;
             message = data.enabled ? returned : 'The algorithm will stay off until you switch it back on.';
         }
+        if (command === 'mute') {
+            data.muted = !snapshot.player.muted;
+            message = data.muted ? 'Room mute scheduled.' : 'Room unmute scheduled.';
+        }
+        if (command === 'stop') message = 'Pause scheduled.';
+        if (command === 'resume') message = 'Resume scheduled.';
+        if (command === 'wake') message = 'New mix scheduled.';
+        if (command === 'sleep') message = 'Sleep scheduled. Listeners can wake the room.';
+        if (command === 'off') message = 'Playback off. Automatic wake-ups are blocked.';
         if (command === 'return') message = returned;
         if (command === 'extend') message = 'Hold extended.';
         if (command === 'load') data.mix_id = Number(saved.value);

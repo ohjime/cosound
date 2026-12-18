@@ -12,6 +12,11 @@ link can still authenticate as a receiver. **The security cutover is complete on
 when legacy access is off on every serving process.** Do not regenerate the vote
 key during this rollout. Doing so breaks existing NFC links.
 
+PLAYING, the program page and the admin NFC tools now generate signed
+vote-only links. These cannot authenticate receivers. They remain valid
+until the player key rotates or the signing key leaves both `SECRET_KEY`
+and `SECRET_KEY_FALLBACKS`. Existing printed links still work as before.
+
 Provision one `receivers.Receiver` per installation. The server generates 32
 random bytes, encoded as 43 URL-safe characters without padding. It keeps the
 SHA-256 hex digest, an eight-character display prefix, the Player, a name, a
@@ -136,7 +141,7 @@ There is no need to reflash the card or rerun setup.
   replacement credential. Revoked credentials stay revoked.
 - If cutover strands receivers, obtain owner approval to set the flag back to
   `True` and recreate all serving processes. **This restores receiver access
-  to everyone with a vote link.** Monitor legacy use and schedule a new cutover.
+  to everyone with a legacy token-based vote link.** Monitor legacy use and schedule a new cutover.
   Existing per-device credentials continue working on the compatible server.
 - A pre-S3 server understands only the old Player key. Before reverting the
   server release, restore legacy credentials on affected units through a

@@ -45,7 +45,7 @@ def player_mix(player, *, include_private=True):
                     if layer.sound_id in sounds
                     else ""
                 ),
-                "gain": layer.sound_gain,
+                "gain": 0.0 if player.muted else layer.sound_gain,
             }
             for layer in player.playing.layers if layer.sound_id not in blocked
         ],

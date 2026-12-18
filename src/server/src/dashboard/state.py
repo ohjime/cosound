@@ -122,6 +122,7 @@ def _receiver_status(player):
 
 def _playing_controls(player):
     return {
+        "muted": player.muted,
         "can_resume": bool(player.stopped_mix and not player.playing),
         "mix_transition_seconds": player.mix_transition_seconds,
     }

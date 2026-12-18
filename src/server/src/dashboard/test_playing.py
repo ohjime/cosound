@@ -2,23 +2,26 @@ import os
 from datetime import timedelta
 from unittest.mock import patch
 
-from django.test import Client, SimpleTestCase, TestCase, override_settings
+from django.test import Client, RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import formats
 from django.utils import timezone
 
+from app.api import get_cosound, get_player
 from config.settings import _operator_hold_minutes
 from core.eligibility import eligible_sounds
 from core.models import (
     MAX_ALGORITHM_LAYERS, AlgorithmDecision, Cosound, Manager, PlaybackExposure,
     Player, Prediction, Sound, User,
 )
+from core.player_mix import player_mix
+from core.predict import Algorithm
 from library.models import SoundMix
 
 
 ACTIONS = (
     "algorithm", "extend", "take-control", "return-to-algorithm", "gain", "gains", "add", "remove",
-    "stop", "resume", "save-mix", "load-mix",
+    "stop", "resume", "wake", "sleep", "off", "mute", "save-mix", "load-mix",
 )
 
 
@@ -76,11 +79,13 @@ class PlayingTests(TestCase):
     def precondition(self, state):
         return {
             "revision": state["playback_sync"]["revision"],
+            **({"can_resume": True} if state["player"]["can_resume"] else {}),
             "control_mode": state["player"]["control_mode"],
             "control_hold_until": state["player"]["control_hold_until"],
         }
 
     def post(self, action, status=200, **data):
+        mode = self.player.control_mode
         response = self.client.post(
             self.urls[action], {"expected": self.expected, **data}, content_type="application/json",
         )
@@ -89,8 +94,11 @@ class PlayingTests(TestCase):
         if status == 200:
             self.expected = response.json()["expected"]
             self.assertEqual(self.expected["revision"], self.player.playback_sync["revision"])
-            automatic = action == "return-to-algorithm" or (action == "algorithm" and data["enabled"])
-            self.assertEqual(self.player.control_mode, "algorithm" if automatic else "operator")
+            automatic = action in ("wake", "sleep", "return-to-algorithm") or (action == "algorithm" and data["enabled"])
+            if action == "mute":
+                self.assertEqual(self.player.control_mode, mode)
+            else:
+                self.assertEqual(self.player.control_mode, "algorithm" if automatic else "operator")
         return response.json()
 
     def mix(self, title, sounds, creator=None):
@@ -349,6 +357,80 @@ class PlayingTests(TestCase):
         self.assertTrue(saved.cosound.layers.filter(pk=self.first.pk).exists())
         self.assertTrue(self.player.sleeping)
         self.post("resume", 400)
+
+    def test_manual_wake_sleep_and_turn_off_have_distinct_wake_rules(self):
+        Sound.objects.filter(pk=self.first.pk).update(file="sounds/rain.wav")
+        self.post("wake", 400)
+        self.post("sleep")
+        self.assertTrue(self.player.sleeping)
+        self.assertFalse(self.player.stopped_mix)
+        self.assertIsNone(self.player.activated_at)
+        self.assertFalse(self.state()["mix"])
+        self.post("wake")
+        self.assertFalse(self.player.sleeping)
+        self.assertIsNotNone(self.player.activated_at)
+        self.assertEqual([layer.sound_id for layer in self.player.playing.layers], [self.first.pk])
+        self.post("off")
+        self.assertTrue(self.player.sleeping)
+        self.assertIsNone(self.player.control_hold_until)
+        self.assertIsNone(Algorithm.awaken(self.player))
+        self.assertTrue(self.player.sleeping)
+        self.post("wake")
+        self.assertFalse(self.player.sleeping)
+        self.assertTrue(self.state()["player"]["algorithm_enabled"])
+
+    def test_failed_wake_preserves_off_and_gives_an_actionable_reason(self):
+        self.post("off")
+        self.player.program.collection.clear()
+        self.assertIn("published", self.post("wake", 400)["error"])
+        self.assertTrue(self.player.sleeping)
+        self.assertFalse(self.state()["player"]["algorithm_enabled"])
+        self.player.program.collection.add(self.first)
+        self.assertIn("audio", self.post("wake", 400)["error"])
+        self.assertEqual(self.player.control_mode, "operator")
+
+    def test_off_after_indefinite_pause_invalidates_stale_resume(self):
+        self.post("algorithm", enabled=False)
+        self.post("stop")
+        paused = self.expected
+        self.post("wake", 400)
+        self.post("off")
+        self.assertFalse(self.state()["player"]["can_resume"])
+        self.post("resume", 409, expected=paused)
+        self.post("resume", 400)
+        self.post("sleep")
+        self.assertTrue(self.state()["player"]["algorithm_enabled"])
+
+    def test_mute_silences_receiver_outputs_without_losing_faders_or_loop_timing(self):
+        self.post("mute", 400, muted=1)
+        self.post("add", sound_id=self.second.pk)
+        self.post("gain", sound_id=self.second.pk, gain=0)
+        before = self.expected
+        epoch = self.player.playback_sync["epoch"]
+        now = timezone.now() + timedelta(seconds=20)
+        with patch("django.utils.timezone.now", return_value=now):
+            self.post("mute", muted=True)
+        self.assertTrue(self.state()["player"]["muted"])
+        self.assertFalse(self.player.sleeping)
+        self.assertEqual(self.state()["mix"][0]["gain"], .63)
+        self.assertEqual(self.expected["control_hold_until"], before["control_hold_until"])
+        self.assertNotEqual(self.expected["revision"], before["revision"])
+        self.assertEqual(self.player.playback_sync["previous_layers"], [{"sound_id": self.first.pk, "gain": .63}])
+        self.post("mute", 409, expected=before, muted=True)
+        request = RequestFactory().get("/")
+        request.auth = self.player
+        self.assertEqual(list(get_cosound(request).values()), [0, 0])
+        self.assertEqual(get_player(request)["chime"]["volume"], 0)
+        for mix in (get_player(request), player_mix(self.player)):
+            self.assertEqual([layer["gain"] for layer in mix["layers"]], [0, 0])
+        with patch("django.utils.timezone.now", return_value=now + timedelta(seconds=30)):
+            self.post("gain", sound_id=self.first.pk, gain=.31)
+            self.assertEqual(player_mix(self.player)["layers"][0]["gain"], 0)
+            self.post("mute", muted=False)
+        self.assertEqual(self.player.playback_sync["previous_layers"], [])
+        self.assertEqual(self.player.playback_sync["epoch"], epoch)
+        self.assertEqual(list(get_cosound(request).values()), [.31, 0])
+        self.assertFalse(self.state()["player"]["muted"])
 
     def test_stop_and_resume_preserve_exact_gains_and_loop_epoch(self):
         self.post("add", sound_id=self.second.pk)

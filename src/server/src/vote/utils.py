@@ -7,6 +7,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.models import Listener, ListenerPresence, Player, Sound
+from vote.links import vote_player
 
 VOTE_THROTTLE_WINDOW = timedelta(seconds=getattr(settings, "VOTE_THROTTLE_SECONDS", 60))
 
@@ -69,13 +70,7 @@ def build_vote_context(request):
     if choice not in ("0", "1"):
         choice = "1"
 
-    player = None
-    if token:
-        player = (
-            Player.objects.select_related("manager", "program__post")
-            .filter(token=token)
-            .first()
-        )
+    player = vote_player(Player.objects.select_related("manager", "program__post"), token)
 
     layers = serialize_player_for_carousel(player, request.user, choice) if player else []
 

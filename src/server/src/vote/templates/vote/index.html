@@ -103,7 +103,7 @@
                                 <span class="sr-only">Loading recent voters…</span>
                                 <c-vote-voters-skeleton />
                             </div>
-                            <div x-ref="voterList" hx-get="{% url 'vote:recent_voters' %}?player={{ player.token|urlencode }}"
+                            <div x-ref="voterList" hx-get="{% url 'vote:recent_voters' %}?player={{ request.GET.player|urlencode }}"
                                  hx-trigger="refresh-voters queue:last" hx-swap="innerHTML" hx-request='{"timeout":10000}'
                                  x-show="!showLoader" :data-vote-voters-animate="animateVoters" :aria-busy="fetching || showLoader"
                                  @htmx:before-request="startVoters()"

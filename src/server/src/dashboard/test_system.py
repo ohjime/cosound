@@ -119,6 +119,15 @@ class SystemTests(TestCase):
         self.assertFalse(SpatialRoom.objects.exists())
 
     @patch("dashboard.views_system.publish_output_test")
+    def test_room_mute_prevents_speaker_test_tones(self, publish):
+        self.player.muted = True
+        self.player.save(update_fields=["muted"])
+        result = self.post("test", id=self.ids[0])
+        self.assertEqual(result.status_code, 409)
+        self.assertIn("Unmute", result.json()["error"])
+        publish.assert_not_called()
+
+    @patch("dashboard.views_system.publish_output_test")
     def test_group_switch_split_and_test_online_channels_only(self, publish):
         first, second, third = self.ids
         self.assertEqual(self.post("speakers", group=[first, first]).status_code, 400)

@@ -15,8 +15,9 @@ from django.views.decorators.http import require_GET, require_POST
 from core.discussion import build_discussion_context
 from core.eligibility import eligible_sounds
 from core.models import MAX_ALGORITHM_LAYERS, Cosound, Player, Prediction
-from core.predict import _end_current_exposure
+from core.predict import Algorithm, _end_current_exposure
 from library.models import SoundMix
+from vote.links import vote_url
 
 from .permissions import can_operate
 from .state import algorithm_enabled, build_player_state, sound_card_info
@@ -79,6 +80,7 @@ def playing(request, player):
         sounds=_picker(player, sounds),
         mixes=_mix_choices(request.user, sounds), max_layers=MAX_ALGORITHM_LAYERS,
         room_heading=_heading(player),
+        vote_url=vote_url(request, player),
         # c-explore-cosound-card names a save after post.post.title.
         room_card={"post": {"title": player.name}},
         **_discussion(request, player),
@@ -96,6 +98,9 @@ def _expected(player):
     until = player.control_hold_until
     return {
         "revision": player.playback_sync.get("revision"),
+        # An indefinite pause can become Off without changing the silent
+        # playback timeline or the hold. A stale Resume must still conflict.
+        **({"can_resume": True} if player.stopped_mix and not player.playing else {}),
         "control_mode": player.control_mode,
         "control_hold_until": DjangoJSONEncoder().default(until) if until else None,
     }
@@ -246,7 +251,34 @@ def _apply(player, user, action, data):
         action = "return-to-algorithm" if data["enabled"] else "take-control"
         data = {}  # Switching off is always indefinite.
 
-    if action == "return-to-algorithm":
+    if action == "wake":
+        if player.playing or player.stopped_mix:
+            raise ValidationError("This player already has a mix. Resume a paused mix instead.")
+        # Explicitly starting a new mix releases an empty operator hold.
+        # The outer transaction also rolls that release back on failure.
+        if player.control_mode != "algorithm":
+            player.control_mode = "algorithm"
+            player.control_hold_until = None
+            player.save(update_fields=["control_mode", "control_hold_until"])
+        error = Algorithm.wake_player(player)
+        if error:
+            raise ValidationError(error)
+        fields = set()  # The configured predictor saved the mix and its timeline.
+    elif action in ("sleep", "off"):
+        # In standby a listener can wake the room. Off uses the same
+        # indefinite operator hold that blocks automatic and NFC wake-ups.
+        _end_current_exposure(player, now)
+        player.playing = Prediction.new()
+        player.stopped_mix = []
+        player.control_mode = "algorithm" if action == "sleep" else "operator"
+        player.control_hold_until = None
+        fields = {"playing", "current_exposure", "stopped_mix", "control_mode", "control_hold_until"}
+    elif action == "mute":
+        if type(data.get("muted")) is not bool:
+            raise ValidationError("Choose mute or unmute.")
+        player.muted = data["muted"]
+        fields = {"muted", "playing"}
+    elif action == "return-to-algorithm":
         player.control_mode = "algorithm"
         player.control_hold_until = None
         player.stopped_mix = []

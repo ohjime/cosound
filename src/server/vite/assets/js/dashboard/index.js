@@ -44,6 +44,9 @@ function mount() {
 }
 content.addEventListener('htmx:load', mount);
 mount();
+// The base page normally waits 900 ms before allowing a click. Once the
+// dashboard is mounted there is no audio or artwork to wait for.
+document.getElementById('page-loader')?.remove();
 store.start();
 window.addEventListener('pagehide', () => store.stop());
 window.addEventListener('pageshow', () => store.start());

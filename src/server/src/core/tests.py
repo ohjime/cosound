@@ -368,7 +368,7 @@ class PlayerAdminAwakenTests(TestCase):
             {
                 "name": self.player.name,
                 "manager": self.manager.pk,
-                "post": self.player.program_id,
+                "program": self.player.program_id,
                 "mix_transition_seconds": self.player.mix_transition_seconds,
                 "state_refresh_interval_seconds": (
                     self.player.state_refresh_interval_seconds
@@ -386,19 +386,71 @@ class PlayerAdminAwakenTests(TestCase):
         self.assertEqual(response.status_code, 302)
         awaken.assert_called_once()
         self.assertEqual(awaken.call_args.args[0].pk, self.player.pk)
+        self.assertTrue(awaken.call_args.kwargs["manual"])
 
-    def test_player_editor_warns_when_algorithm_cannot_awaken(self):
-        with patch("core.predict.Algorithm.awaken", return_value=None) as awaken:
-            with self.captureOnCommitCallbacks(execute=True):
-                response = self.submit_awake_edit()
+    @override_settings(COSOUND_CORE_PREDICTOR="core.predict.stable_preference_predictor")
+    def test_admin_wake_starts_an_idle_program_without_a_baseline_or_fake_listener(self):
+        self.player.program.collection.add(self.sound)
+        with patch.object(Player, "announce"), self.captureOnCommitCallbacks(execute=True):
+            response = self.submit_awake_edit()
 
-        awaken.assert_called_once()
+        self.assertEqual(response.status_code, 302)
+        self.player.refresh_from_db()
+        self.assertFalse(self.player.sleeping)
+        self.assertIsNotNone(self.player.activated_at)
+        self.assertEqual([layer.sound_id for layer in self.player.playing.layers], [self.sound.pk])
+        decision = AlgorithmDecision.objects.get(player=self.player)
+        self.assertEqual(decision.outcome, "manual_wake")
+        self.assertEqual(decision.active_listener_ids, [])
+        self.assertEqual(self.player.current_exposure.opening_decision, decision)
+        self.assertFalse(Listener.objects.exists())
+        self.assertFalse(Vote.objects.exists())
+
+    def test_player_editor_explains_when_no_published_sound_is_available(self):
+        private = Sound.objects.create(
+            private_player=self.player, published=True, title="Private birds",
+            file="sounds/private.wav", embeddings=[0] * 5,
+        )
+        self.player.program.collection.add(private)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.submit_awake_edit()
+        self.player.refresh_from_db()
+        self.assertTrue(self.player.sleeping)
         messages = [str(message) for message in get_messages(response.wsgi_request)]
         self.assertIn(
-            "This player stayed asleep because the algorithm could not select a "
-            "playable mix.",
+            "This program has no published sounds. Add a published sound to its collection, then try again.",
             messages,
         )
+        self.assertNotIn(private.title, " ".join(messages))
+
+    def test_admin_wake_respects_an_operator_stop(self):
+        self.player.program.collection.add(self.sound)
+        self.player.stopped_mix = [{"sound_id": self.sound.pk, "sound_gain": .7}]
+        self.player.control_mode = "operator"
+        self.player.save(update_fields=["control_mode", "stopped_mix"])
+        before = self.player.stopped_mix, self.player.playback_sync
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.submit_awake_edit()
+        self.player.refresh_from_db()
+        self.assertTrue(self.player.sleeping)
+        self.assertEqual(self.player.control_mode, "operator")
+        self.assertEqual((self.player.stopped_mix, self.player.playback_sync), before)
+        messages = [str(message) for message in get_messages(response.wsgi_request)]
+        self.assertIn(
+            "The operator stopped playback. Resume the mix in PLAYING or return control to the algorithm.",
+            messages,
+        )
+
+    @override_settings(COSOUND_CORE_PREDICTOR="core.predict.random_predictor")
+    def test_legacy_manual_wake_requires_an_audio_file(self):
+        empty = Sound.objects.create(published=True, title="Empty", embeddings=[0] * 5)
+        self.player.program.collection.add(empty)
+        self.assertIn("no audio files", Algorithm.wake_player(self.player))
+        self.assertTrue(self.player.sleeping)
+        self.player.program.collection.add(self.sound)
+        with patch.object(Player, "announce"):
+            self.assertIsNone(Algorithm.wake_player(self.player))
+        self.assertEqual([layer.sound_id for layer in self.player.playing.layers], [self.sound.pk])
 
     def test_player_editor_reports_post_commit_algorithm_failure(self):
         self.player.program.collection.add(self.sound)
@@ -1094,6 +1146,11 @@ class StableSelectionTests(SimpleTestCase):
         self.assertIsNone(awakened.selected_mix)
         self.assertEqual(awakened.reason, "silent_no_active_listeners")
 
+        manual = select_mix(**arguments, awaken=True, manual_wake=True)
+        self.assertEqual(manual.reason, "manual_wake")
+        self.assertEqual(manual.selected_mix.sound_ids, (1, 2))
+        self.assertEqual(manual.ranked_scores, ())
+
     def test_minimum_hold_temporarily_retains_listener_mix_before_baseline(self):
         now = timezone.now()
         current = Mix((MixLayer(1, 1.0), MixLayer(2, 1.0)))
@@ -1655,6 +1712,24 @@ class StablePredictorIntegrationTests(TestCase):
         self.assertIsNone(self.player.current_exposure)
         self.assertEqual(AlgorithmDecision.objects.get().outcome, "no_feasible_mix")
         announce.assert_not_called()
+
+    @override_settings(COSOUND_CORE_PREDICTOR="core.predict.stable_preference_predictor")
+    def test_manual_wake_survives_refresh_with_a_fileless_baseline(self):
+        self.configure_algorithm(min_layers=2, max_layers=3, minimum_hold_seconds=0)
+        empty = Sound.objects.create(published=True, title="Empty", embeddings=[0] * 5)
+        rain = self.make_sound("rain")
+        self.player.program.collection.add(empty, rain)
+        self.player.program.baseline = empty
+        self.player.program.save(update_fields=["baseline"])
+        with patch.object(Player, "announce"):
+            self.assertIsNone(Algorithm.wake_player(self.player))
+        self.assertEqual([layer.sound_id for layer in self.player.playing.layers], [rain.pk])
+        before = self.player.playback_sync
+        self.assertEqual(self.predict(), 1)
+        self.player.refresh_from_db()
+        self.assertFalse(self.player.sleeping)
+        self.assertEqual(self.player.playback_sync, before)
+        self.assertEqual(AlgorithmDecision.objects.latest("decided_at").outcome, "retained_no_active_listeners")
 
     @override_settings(
         COSOUND_CORE_PREDICTOR="core.predict.stable_preference_predictor"

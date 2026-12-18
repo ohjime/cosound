@@ -33,6 +33,7 @@ from core.utils import (
     get_random_avatar_url,
 )
 from core.validators import validate_chime
+from vote.links import vote_url
 
 
 MIN_ALGORITHM_REFRESH_SECONDS = 5
@@ -586,6 +587,7 @@ class Player(DjangoDB.Model):
         help_text="How long this room fades to its next mix. Set 0 for an instant change, or up to 60 seconds.",
     )
     sleeping = DjangoDB.BooleanField(default=True)
+    muted = DjangoDB.BooleanField(default=False, db_default=False, editable=False)
     activated_at = DjangoDB.DateTimeField(blank=True, null=True)
     manager = DjangoDB.ForeignKey(Manager, on_delete=DjangoDB.CASCADE)
     token = DjangoDB.CharField(max_length=64, unique=True, editable=False)
@@ -637,7 +639,7 @@ class Player(DjangoDB.Model):
                 return
             kwargs["update_fields"] = update_fields
         if self.pk and self.program_id is not None and update_fields is not None and not {
-            "playing", "program", "program_id",
+            "playing", "program", "program_id", "muted",
         }.intersection(update_fields):
             return self._save_player(*args, **kwargs)
 
@@ -647,7 +649,7 @@ class Player(DjangoDB.Model):
         with transaction.atomic(using=using):
             previous = (
                 type(self).objects.using(using).select_for_update()
-                .only("playing", "program_id", "playback_sync", "mix_transition_seconds")
+                .only("playing", "program_id", "playback_sync", "mix_transition_seconds", "muted")
                 .filter(pk=self.pk).first()
                 if self.pk else None
             )
@@ -667,7 +669,9 @@ class Player(DjangoDB.Model):
         )
         before = gains(previous.playing) if previous is not None else {}
         after = gains(self.playing) if writes_playing or previous is None else before
-        if prior.get("version") == 1 and before == after and (
+        was_muted = previous is not None and previous.muted
+        muted = self.muted if update_fields is None or "muted" in update_fields else was_muted
+        if prior.get("version") == 1 and before == after and muted == was_muted and (
             not writes_program or previous.program_id == self.program_id
         ):
             # A full metadata save may use a stale model instance. Preserve
@@ -687,7 +691,10 @@ class Player(DjangoDB.Model):
             fraction = min(1.0, max(0.0, elapsed / duration)) if duration else float(elapsed >= 0)
             for sound_id in sorted(starts.keys() | before.keys()):
                 start = starts.get(sound_id, 0.0)
-                gain = start + (before.get(sound_id, 0.0) - start) * fraction
+                # Evaluate the outgoing envelope at its actual output level.
+                # The manager's faders remain intact throughout a room mute.
+                target = 0.0 if was_muted else before.get(sound_id, 0.0)
+                gain = start + (target - start) * fraction
                 if gain > 0.0:
                     previous_layers.append({"sound_id": sound_id, "gain": gain})
         self.playback_sync = {
@@ -1409,9 +1416,7 @@ class PlayerProgram(DjangoDB.Model):
             player = self.player
         except Player.DoesNotExist:
             return reverse("vote:vote", urlconf="config.urls")
-        return reverse(
-            "vote:vote", urlconf="config.urls", query={"player": player.token}
-        )
+        return vote_url(None, player)
 
 
 class ProgramTrackReverb(DjangoDB.Model):

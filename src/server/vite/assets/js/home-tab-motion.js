@@ -18,7 +18,15 @@ export function installHomeTabMotion(doc = document, win = window, htmx = win.ht
         group.style.setProperty('--home-tab-marker-x', `${center}px`);
         group.setAttribute('data-home-tab-marked', '');
     };
-    const align = (group) => choose(group, group.querySelector('[data-home-tab]:checked'));
+    const loadedTab = group => group.querySelector(`#home-tab-${group.dataset.homeTabLoaded}`);
+    const align = group => {
+        if (!group.hasAttribute('data-dashboard-tabs')) return choose(group, group.querySelector('[data-home-tab]:checked'));
+        // History restoration can check a different radio from the panel on
+        // screen. Prefer the request in flight, then the panel we actually have.
+        const tab = pending.get(group)?.tab ?? loadedTab(group);
+        if (tab && !tab.checked) tab.checked = true;
+        choose(group, tab);
+    };
     const refresh = () => doc.querySelectorAll('[data-home-tabs]').forEach((group) => {
         align(group);
         if (!win.ResizeObserver || observers.has(group)) return;
@@ -36,6 +44,7 @@ export function installHomeTabMotion(doc = document, win = window, htmx = win.ht
         observers.delete(detail.elt);
     });
     win.addEventListener('resize', refresh);
+    win.addEventListener('pageshow', refresh);
     doc.fonts?.ready.then(refresh);
     const current = (state) => pending.get(state.group) === state && state.target.isConnected;
     const setPhase = (state, phase) => {
@@ -48,13 +57,38 @@ export function installHomeTabMotion(doc = document, win = window, htmx = win.ht
         delete state.group.dataset.homeTabPhase;
         pending.delete(state.group);
     };
+    // htmx:confirm runs before hx-sync aborts the old request. Retire that
+    // request first, so its synchronous afterRequest cannot restore the old
+    // radio or announce a load failure in the middle of a new selection.
+    doc.addEventListener('htmx:confirm', event => {
+        const tab = event.detail.elt;
+        const group = tab?.closest?.('[data-dashboard-tabs]');
+        if (!group || !tab.matches('[data-home-tab]')) return;
+        const prior = pending.get(group);
+        if (prior?.tab === tab) {
+            event.preventDefault(); // A radio press can emit both click and change.
+            return;
+        }
+        if (prior) pending.delete(group);
+        if (tab !== loadedTab(group)) return;
+        // Returning to the visible panel cancels the switch in place. Do not
+        // replace the card, its fader draft or a library upload with a refetch.
+        event.preventDefault();
+        if (prior) {
+            delete prior.target.dataset.homeTabPhase;
+            finish(prior);
+            prior.xhr.abort();
+            announce(group, `${tab.getAttribute('aria-label')} loaded`);
+        }
+        align(group);
+    });
     doc.addEventListener('htmx:beforeRequest', ({ detail }) => {
         const tab = detail.elt;
         const group = tab?.closest?.('[data-home-tabs]');
         if (!group || !tab.matches('[data-home-tab]') || detail.target?.id !== 'tab_content') return;
         const prior = pending.get(group);
         if (prior) win.clearTimeout(prior.timer);
-        const state = { tab, group, target: detail.target, ready: false, started: win.performance.now() };
+        const state = { tab, group, xhr: detail.xhr, target: detail.target, ready: false, started: win.performance.now() };
         pending.set(group, state);
         requests.set(detail.xhr, state);
         tab.checked = true;
@@ -83,14 +117,17 @@ export function installHomeTabMotion(doc = document, win = window, htmx = win.ht
             finish(state);
             announce(state.group, `${state.tab.getAttribute('aria-label')} loaded`);
         };
-        const remaining = motion() ? Math.max(0, fadeDuration - (win.performance.now() - state.started)) : 0;
+        // A timed exit on the dashboard hides the still-mounted player,
+        // delays controls and leaves a window for another press mid-swap.
+        const remaining = !state.group.hasAttribute('data-dashboard-tabs') && motion()
+            ? Math.max(0, fadeDuration - (win.performance.now() - state.started)) : 0;
         if (remaining > 0) state.timer = win.setTimeout(commit, remaining);
         else commit();
     });
     doc.addEventListener('htmx:afterRequest', ({ detail }) => {
         const state = requests.get(detail.xhr);
         if (!state || !current(state) || state.ready) return;
-        const loaded = state.group.querySelector(`#home-tab-${state.group.dataset.homeTabLoaded}`);
+        const loaded = loadedTab(state.group);
         if (loaded) loaded.checked = true;
         choose(state.group, loaded);
         delete state.target.dataset.homeTabPhase;

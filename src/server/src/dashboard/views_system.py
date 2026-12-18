@@ -55,6 +55,7 @@ def _lock_player(request, player):
     )
     if not can_operate(request.user, locked):
         raise Http404
+    return locked
 
 
 def _check_revision(player, revision):
@@ -140,7 +141,9 @@ class RoomTest(OutputTest):
 @transaction.atomic
 def test_output(request, player):
     edit = RoomTest.model_validate_json(request.body)
-    _lock_player(request, player)
+    player = _lock_player(request, player)
+    if player.muted:
+        raise LayoutConflict("Unmute the player in PLAYING before testing a speaker.")
     _check_revision(player, edit.revision)
     if not any(leader.output_id == edit.id for leader, _ in room_speakers(player.pk)):
         raise LayoutConflict("The linked outputs changed. Reload the map.")

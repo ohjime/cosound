@@ -17,7 +17,15 @@ from vote.models import Vote
 
 REFRESH_INTENT = "refresh"
 AWAKEN_INTENT = "awaken"
+MANUAL_WAKE_INTENT = "manual_wake"
+WAKE_INTENTS = {AWAKEN_INTENT, MANUAL_WAKE_INTENT}
 PREDICTION_RETRY = -1
+
+
+def _program_audio(program):
+    # Match get_manifest: a published row with no file cannot reach a receiver.
+    # Use the same candidates on refresh so the next tick keeps a valid start.
+    return program.collection.published().exclude(file="")
 
 
 def _operator_gate(player: Player, *, awakening: bool) -> int | None:
@@ -62,7 +70,7 @@ def _predict_for_player(player_id: int, *, intent: str = REFRESH_INTENT) -> int:
     than leaving request-time activation permanently coupled to the stable
     mixer.
     """
-    if intent not in {REFRESH_INTENT, AWAKEN_INTENT}:
+    if intent != REFRESH_INTENT and intent not in WAKE_INTENTS:
         raise ValueError(f"Unknown prediction intent: {intent!r}")
 
     prediction_to_announce = None
@@ -72,13 +80,13 @@ def _predict_for_player(player_id: int, *, intent: str = REFRESH_INTENT) -> int:
             .select_related("program")
             .get(pk=player_id)
         )
-        gated = _operator_gate(player, awakening=intent == AWAKEN_INTENT)
+        gated = _operator_gate(player, awakening=intent in WAKE_INTENTS)
         if gated is not None:
             return gated
 
-        if intent == AWAKEN_INTENT:
+        if intent in WAKE_INTENTS:
             sound_ids = list(
-                player.program.collection.published()
+                _program_audio(player.program)
                 .select_for_update()
                 .order_by("pk")
                 .values_list("pk", flat=True)
@@ -161,7 +169,7 @@ def _predict_for_player(player_id: int, *, intent: str = REFRESH_INTENT) -> int:
             selected_sound_ids: set[int] = set()
 
             library_by_tag: dict[int, list[Sound]] = defaultdict(list)
-            for sound in program.collection.published().prefetch_related("tags"):
+            for sound in _program_audio(program).prefetch_related("tags"):
                 for tag in sound.tags.all():
                     library_by_tag[tag.pk].append(sound)
 
@@ -264,15 +272,34 @@ class Algorithm:
             ) from error
 
     @classmethod
-    def awaken(cls, player: Player, listener=None) -> Prediction | None:
+    def wake_player(cls, player: Player) -> str | None:
+        """Explicit admin or manager wake. Return a safe failure message or None.
+
+        Never release an operator hold here. A manager can do that explicitly
+        in the revision-checked command that invokes this method.
+        """
+        if cls.awaken(player, manual=True) is not None:
+            return None
+        if player.control_mode == "operator":
+            if player.stopped_mix:
+                return "The operator stopped playback. Resume the mix in PLAYING or return control to the algorithm."
+            return "The operator controls this player. Return control to the algorithm in PLAYING before waking it."
+        if not player.program.collection.published().exists():
+            return "This program has no published sounds. Add a published sound to its collection, then try again."
+        if not _program_audio(player.program).exists():
+            return "This program's published sounds have no audio files. Attach audio to a sound, then try again."
+        return "The algorithm could not start a mix. Reload the player and retry. If this continues, check the algorithm logs."
+
+    @classmethod
+    def awaken(cls, player: Player, listener=None, *, manual=False) -> Prediction | None:
         """Synchronously resume the configured policy for ``player``.
 
         ``listener`` is whoever asked for the activation, when a request can
         name them. A tap that wakes a resting room casts no vote — there is no
         mix yet to have an opinion about. Naming them lets the policy treat the
         requester as active and weigh their saved sounds; without a requester,
-        the Player Program's baseline-or-silence fallback applies. Policies that
-        have no use for the listener ignore the argument.
+        the Player Program's baseline-or-silence fallback applies. An explicit
+        manual wake also permits a starter mix when no baseline is configured.
         """
         if player.pk is None:
             raise ValueError("Cannot awaken an unsaved player")
@@ -281,7 +308,7 @@ class Algorithm:
             try:
                 completed = predictor.call(
                     player_id=player.pk,
-                    intent=AWAKEN_INTENT,
+                    intent=MANUAL_WAKE_INTENT if manual else AWAKEN_INTENT,
                     listener_id=listener.pk if listener is not None else None,
                 )
             except Player.DoesNotExist:
@@ -296,7 +323,7 @@ class Algorithm:
             # An operator can mute individual layers. Keep the algorithm's
             # stricter validation for its own predictions.
             operator = player.control_mode == "operator"
-            sounds = eligible_sounds(player) if operator else player.program.collection.published()
+            sounds = eligible_sounds(player) if operator else _program_audio(player.program)
             audible = sum(layer.sound_gain > 0 for layer in layers)
             prediction_is_playable = bool(
                 not player.sleeping

@@ -1,5 +1,7 @@
 <section data-playing data-max-layers="{{ max_layers }}" aria-label="Playing"
-         x-data="{ get room() { return Alpine.store('soundLayers'); } }"
+         x-data
+         data-wake-url="{% url 'dashboard:wake' player.pk %}" data-sleep-url="{% url 'dashboard:sleep' player.pk %}"
+         data-off-url="{% url 'dashboard:off' player.pk %}" data-mute-url="{% url 'dashboard:mute' player.pk %}"
          data-gain-url="{% url 'dashboard:gain' player.pk %}" data-gains-url="{% url 'dashboard:gains' player.pk %}"
          data-add-url="{% url 'dashboard:add' player.pk %}" data-remove-url="{% url 'dashboard:remove' player.pk %}"
          data-stop-url="{% url 'dashboard:stop' player.pk %}" data-resume-url="{% url 'dashboard:resume' player.pk %}"
@@ -10,27 +12,43 @@
     {% csrf_token %}
     <div class="px-6 sm:px-12">
         <c-core-post-heading :post="room_heading" hideDate="true" data-player-name />
-        <!-- Alpine starts before the dashboard module. Reading Alpine.store
-             in the getter subscribes even before the first store is registered.
-             Size the artwork grid to the deck so narrow screens keep all controls. -->
-        <div data-room-card class="mb-12 mt-8 flex w-full flex-col items-center [&_#card-figure]:grid-cols-1 [&_#card-figure]:grid-rows-1">
-            <template x-if="room?.isRoom && !room.isEmpty">
-                <div class="contents" x-init="$nextTick(() => htmx.process($el))">
+        <!-- Keep a server-rendered card in place until Alpine has actually
+             drawn the deck. A non-empty snapshot alone cannot prove that. -->
+        <div data-room-card class="mb-10 mt-6 flex w-full flex-col items-center [&_#card-figure]:grid-cols-1 [&_#card-figure]:grid-rows-1">
+            <template x-if="$store.soundLayers?.isRoom && !$store.soundLayers.isEmpty">
+                <div class="contents" data-live-mix x-init="$nextTick(() => htmx.process($el))">
                     <c-core-deck>
                         <c-explore-cosound-card :post="room_card" />
                     </c-core-deck>
                 </div>
             </template>
-            <div data-empty-mix hidden class="flex w-full max-w-80 flex-col items-center gap-5 rounded-3xl bg-[#1f3f23] px-6 py-12 text-center text-white ring-8 ring-[#2d2d2d] shadow-xl">
-                <p role="status"></p>
-                <button type="button" class="btn btn-sm" data-action="resume" aria-label="Resume this Cosound" hidden>Resume</button>
-                <button type="button" class="btn btn-sm btn-outline" data-action="pick" aria-label="Add a layer">+ Add a layer</button>
+            <div data-empty-mix class="flex min-h-80 w-full max-w-80 flex-col items-center justify-center gap-5 rounded-t-3xl rounded-b-4xl bg-[#1f3f23] px-5 py-8 text-center text-white ring-8 ring-[#2d2d2d] shadow-xl">
+                <svg viewBox="0 0 48 48" aria-hidden="true" class="size-14 text-emerald-100/85" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M6 21v6m7-14v22m7-29v36m8-30v24m7-20v16m7-11v6"/>
+                </svg>
+                <div role="status">
+                    <h3 data-room-title class="text-2xl font-semibold">{% if player.playing %}Loading mix…{% elif player.stopped_mix %}Paused{% elif not algorithm_enabled %}Player off{% else %}Sleeping{% endif %}</h3>
+                    <p data-room-note class="mt-2 text-sm leading-snug text-white/80">{% if player.playing %}Connecting the controls…{% elif player.stopped_mix %}Resume to bring back the same mix.{% else %}Start a mix or add a layer.{% endif %}</p>
+                </div>
+                <div class="flex flex-wrap justify-center gap-2">
+                    <button type="button" class="btn btn-sm" data-action="wake" disabled {% if player.playing or player.stopped_mix %}hidden{% endif %}>{% if algorithm_enabled %}Wake player{% else %}Turn on{% endif %}</button>
+                    <button type="button" class="btn btn-sm" data-action="resume" aria-label="Resume this Cosound" disabled {% if not player.stopped_mix %}hidden{% endif %}>Resume</button>
+                    <button type="button" class="btn btn-sm border-white/65 bg-transparent text-white hover:bg-white/15" data-action="pick" aria-label="Add a layer" disabled {% if player.playing %}hidden{% endif %}>+ Add a layer</button>
+                </div>
             </div>
         </div>
     </div>
     <p data-current-track-status role="status" class="mx-auto max-w-lg text-center text-sm font-medium text-base-content/75 empty:hidden"
-       x-effect="$dispatch('current-track', room?.currentLayer?.sound_id)"></p>
+       x-effect="$dispatch('current-track', $store.soundLayers?.isRoom ? $store.soundLayers.currentLayer?.sound_id : null)"></p>
 
+    <fieldset data-transport disabled aria-label="Player controls" class="mx-auto mt-4 flex min-w-0 flex-wrap items-center justify-center gap-2 px-1">
+        <button type="button" class="btn btn-sm btn-outline" data-action="stop" {% if not player.playing %}hidden{% endif %}>Pause</button>
+        <button type="button" class="btn btn-sm btn-outline" data-action="mute" aria-pressed="{{ player.muted|yesno:'true,false' }}">{% if player.muted %}Unmute{% else %}Mute{% endif %}</button>
+        <button type="button" class="btn btn-sm btn-outline" data-action="sleep" title="Stop playback and allow listeners to wake this player">Sleep</button>
+        <button type="button" class="btn btn-sm btn-outline" data-action="off" title="Stop playback and block automatic wake-ups">Turn off</button>
+    </fieldset>
+    <p data-muted-message role="status" {% if not player.muted %}hidden{% endif %} class="mt-2 text-center text-sm font-semibold">Room muted · Fader levels are preserved</p>
+    <p data-command-status role="status" class="mx-auto mt-2 max-w-md text-pretty text-center text-sm font-medium empty:hidden"></p>
     <fieldset data-toolbar disabled class="mx-auto mt-5 flex min-w-0 max-w-lg flex-col items-center gap-3">
         <div class="flex w-full items-center justify-center gap-3">
             <button type="button" role="switch" aria-label="Algorithm" aria-describedby="algorithm-mode"
@@ -62,7 +80,7 @@
                 <p data-auto-hint class="mt-1 text-pretty text-sm text-base-content/75" {% if not algorithm_enabled %}hidden{% endif %}>
                     Each edit gives you at least {{ hold_minutes }} minute{{ hold_minutes|pluralize }}. Switch off to keep control.
                 </p>
-                <p data-command-status role="status" class="mt-1 text-sm font-medium empty:hidden"></p>
+
             </div>
         </div>
         <div data-hold-actions class="flex shrink-0 gap-2" {% if not player.control_hold_until %}hidden{% endif %}>
@@ -71,6 +89,7 @@
         </div>
     </fieldset>
 
+    {% include "dashboard/vote_link.html" %}
     <div class="mx-auto mt-8 max-w-160" x-data="{ tab: 'discussion' }">
         <div class="mb-6 flex justify-center">
             <div class="tabs tabs-box flex-nowrap" role="tablist" aria-label="Playing details"

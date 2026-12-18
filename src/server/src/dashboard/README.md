@@ -173,17 +173,18 @@ It uses a loopback-only Django test server and command-driven state refreshes.
 
 ## S5 · PLAYING controls
 
-Run `core.0031_player_control` before starting the updated web and prediction
-workers. The player snapshot adds `control_mode` (`algorithm` or `operator`),
-`control_hold_until` (ISO timestamp or null), `can_resume` and
+Apply migrations through `core.0033_player_muted` before starting the updated
+web and prediction workers. The player snapshot adds `control_mode` (`algorithm` or `operator`),
+`control_hold_until` (ISO timestamp or null), `muted`, `can_resume` and
 `mix_transition_seconds` under `player`. The transition is the duration for
 the **next** mix change. The current timeline can have a different fade.
 
 Reverse each route as `dashboard:<name>` with `player_id`. POST JSON with
 `X-CSRFToken` and an `expected` object copied from the snapshot at the start
 of the edit. Use `playback_sync.revision` as `revision` and copy both player
-control fields verbatim, including nulls. The server checks all three under
-the player lock. A control change alone can leave the playback revision intact.
+control fields verbatim, including nulls. Include `can_resume: true` only while
+a paused mix is available. The server checks these under the player lock. A
+control change alone can leave the playback revision intact.
 
 | Route name | Extra JSON fields |
 | --- | --- |
@@ -192,7 +193,10 @@ the player lock. A control change alone can leave the playback revision intact.
 | `gain` | `sound_id`, numeric `gain` from 0 to 1 |
 | `gains` | `gains` maps current sound IDs to gains from 0 to 1. Mute, isolate and volume steps each produce one revision. |
 | `add`, `remove` | `sound_id` |
-| `stop`, `resume` | None |
+| `stop`, `resume` | None. Pause and restore the current mix. |
+| `sleep`, `off` | None. Clear the mix, allowing listener wake-ups only for Sleep. |
+| `wake` | None. Start a fresh algorithm mix, releasing an empty operator hold. |
+| `mute` | Boolean `muted`. Keep mix selection, hold and layer gains intact. |
 | `save-mix` | Optional `title` up to 255 characters |
 | `load-mix` | `mix_id` of the user's SoundMix |
 
@@ -210,6 +214,23 @@ then schedules silence through Player.save. Resume rechecks eligibility and
 restores the layers on the shared epoch, even for a legacy prediction above
 the add limit. Adding or loading a replacement clears the stopped mix.
 Playback stays Scheduled until confirmed by receivers.
+
+Sleep releases operator control. Turn off clears the mix and holds silence
+indefinitely. It leaves the receiver computer running. Turn on and Wake
+player both ask the configured policy for a fresh mix. If the room has no
+active listeners or playable baseline, explicit wake can start a minimum-size
+mix from published program tracks with audio. Public NFC activation keeps
+its existing policy. Neither mode restores a paused mix. Use Resume for that.
+
+Room mute persists across reloads and mix changes. It sends zero gains over
+the existing receiver protocol and suppresses vote chimes. Unmute uses the
+current fader settings. Like other mix changes it follows the scheduled
+transition. Unmute before testing speakers in SYSTEM or admin.
+
+Open voting page and Copy vote link use an independently signed public key.
+Existing printed vote links remain valid. Rotating the player key invalidates
+both formats. Preserve the Django signing key or configure a signing-key
+fallback when rotating secrets for existing printed links.
 
 PLAYING uses `core.eligibility.eligible_sounds(player)` for the picker and
 rechecks eligibility at write time. This includes the program’s published
@@ -301,7 +322,7 @@ resume automatically. Switching off cancels the timer without changing the
 mix. Further edits leave it off. The predictor checks expiry on its next
 cycle. A stopped room waits for the next prediction or NFC activation.
 
-Use the same CSRF header and three-field `expected` as S5. POST
+Use the same CSRF header and `expected` as S5. POST
 `dashboard:algorithm` with a JSON boolean `enabled`. Switching on and
 **Return now** (`dashboard:return-to-algorithm`) both clear the hold and
 stopped mix. POST `dashboard:extend` with just `expected` to renew a timed

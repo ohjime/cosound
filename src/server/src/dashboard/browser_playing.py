@@ -35,13 +35,14 @@ class PlayingBrowserTests(TransactionTestCase):
     def setUp(self):
         self.enterContext(patch.object(DjangoViteAssetLoader, "_instance", None))
         user = User.objects.create_user(username="operator", email="operator@example.org")
-        sound = Sound.objects.create(title="Rain", published=True, embeddings=[0] * 5)
+        sound = Sound.objects.create(title="Rain", published=True, file="sounds/rain.wav", embeddings=[0] * 5)
         mix = Prediction.new()
         mix.add_layer(sound.pk, .5)
         self.player = Player.objects.create(
             name="Hall", manager=Manager.objects.create(name="Venue", user=user), playing=mix,
         )
         self.player.program.collection.add(sound)
+        self.vote_path = self.player.program.get_absolute_url()
         self.errors = []
         self.sessions = (Client(), Client())
         for session in self.sessions:
@@ -85,6 +86,136 @@ class PlayingBrowserTests(TransactionTestCase):
                 self.assertEqual(self.errors, [])
             finally:
                 await browser.close()
+
+    async def test_tabs_follow_last_press_and_recover_from_restored_radio(self):
+        async with self.browser() as browser:
+            page = await self.open_page(browser, self.sessions[0])
+            group = page.locator("[data-dashboard-tabs]")
+            system = group.get_by_role("radio", name="SYSTEM")
+            playing = group.get_by_role("radio", name="PLAYING")
+            library = group.get_by_role("radio", name="LIBRARY")
+            requests = []
+            page.on("request", lambda request: requests.append(request.url))
+
+            async def settled(tab):
+                await expect(group).to_have_attribute("data-home-tab-loaded", tab)
+                await expect(group.get_by_role("radio", name=tab.upper())).to_be_checked()
+                await expect(page.locator(f'[data-dashboard-tab="{tab}"]')).to_be_visible()
+                await page.wait_for_function("""() => {
+                    const radio = document.querySelector('[data-home-tab]:checked').getBoundingClientRect();
+                    const marker = document.querySelector('[data-home-tab-marker]').getBoundingClientRect();
+                    return !document.getElementById('tab_content').inert
+                        && Math.abs(marker.left - (radio.left + radio.width / 2)) < 2;
+                }""")
+
+            # A radio can already be checked without the matching panel (e.g.
+            # browser form restoration). A click must still open SYSTEM.
+            await system.evaluate("tab => { tab.checked = true }")
+            await system.click()
+            await settled("system")
+            await system.click()
+            await system.press("ArrowRight")
+            await settled("playing")
+            await expect(page.get_by_role("slider", name="Gain for Rain")).to_be_visible()
+            self.assertEqual(requests.count(self.url("system")), 1)
+
+            # Return to the active card before LIBRARY arrives, then supersede
+            # another slow load with SYSTEM. Neither must refetch the card.
+            await page.get_by_role("tab", name="Mixes").click()
+            release = asyncio.Event()
+
+            async def slow_library(route):
+                await release.wait()
+                await route.continue_()
+
+            await page.route(self.url("library"), slow_library)
+            try:
+                async with page.expect_request(self.url("library")):
+                    await library.click()
+                await library.click()
+                await playing.click()
+                await settled("playing")
+                await expect(page.locator("[data-saved]")).to_be_visible()
+                self.assertEqual(requests.count(self.url("playing")), 1)
+                async with page.expect_request(self.url("library")):
+                    await library.click()
+                await system.click()
+                await settled("system")
+            finally:
+                release.set()
+            self.assertEqual(requests.count(self.url("library")), 2)
+            await playing.click()
+            await settled("playing")
+            await expect(page.get_by_role("slider", name="Gain for Rain")).to_be_visible()
+
+    async def test_card_survives_a_delayed_dashboard_bundle_on_direct_visit(self):
+        async with self.browser() as browser:
+            page = await self.open_page(browser, self.sessions[0])
+            await expect(page.locator("[data-live-mix] [data-core-card]")).to_be_visible()
+            release = asyncio.Event()
+
+            async def hold_bundle(route):
+                await release.wait()
+                await route.continue_()
+
+            await page.route("**/vite/index-*.js", hold_bundle)
+            try:
+                await page.reload(wait_until="commit")
+                await expect(page.locator("[data-empty-mix]")).to_be_visible()
+                await expect(page.locator("[data-room-title]")).to_have_text("Loading mix…")
+            finally:
+                release.set()
+            await expect(page.locator("[data-empty-mix]")).to_be_hidden()
+            await expect(page.get_by_role("slider", name="Gain for Rain")).to_be_visible()
+            await expect(page.locator("[data-live-mix] [data-core-card]")).to_have_count(1)
+
+    async def test_sleeping_player_opens_with_controls_and_can_wake_mute_pause_and_turn_off(self):
+        self.player.playing = Prediction.new()
+        await self.player.asave(update_fields=["playing"])
+        async with self.browser() as browser:
+            page = await self.open_page(
+                browser, self.sessions[0], viewport={"width": 390, "height": 844}, color_scheme="dark",
+            )
+            card = page.locator("[data-empty-mix]")
+            layer = page.get_by_role("slider", name="Gain for Rain")
+            await expect(card).to_be_visible()
+            await expect(card).to_contain_text("Sleeping")
+            await expect(page.get_by_role("link", name="Open voting page")).to_have_attribute(
+                "href", self.origin + self.vote_path,
+            )
+            await page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=self.origin)
+            await page.get_by_role("button", name="Copy vote link").click()
+            await expect(page.locator("[data-copy-vote]")).to_have_text("Link copied")
+            copied = await page.evaluate("navigator.clipboard.readText()")
+            self.assertEqual(copied, await page.locator("[data-share-vote] a").get_attribute("href"))
+            self.assertNotIn(self.player.token, copied)
+
+            async def press(route, name):
+                await self.hold_after(page, route, page.get_by_role("button", name=name, exact=True).click)
+
+            await press("wake", "Wake player")
+            await expect(layer).to_be_visible()
+            await expect(card).to_be_hidden()
+            await press("mute", "Mute")
+            await expect(page.locator("[data-muted-message]")).to_be_visible()
+            level = await layer.get_attribute("aria-valuenow")
+            await page.reload()
+            await expect(page.locator("[data-connection]")).to_have_text("Dashboard connected")
+            await expect(layer).to_have_attribute("aria-valuenow", level)
+            await press("mute", "Unmute")
+            await press("stop", "Pause")
+            await expect(card).to_contain_text("Paused")
+            await press("resume", "Resume this Cosound")
+            await expect(layer).to_have_attribute("aria-valuenow", level)
+            await press("sleep", "Sleep")
+            await expect(card).to_contain_text("Sleeping")
+            await press("off", "Turn off")
+            await expect(card).to_contain_text("Player off")
+            await expect(page.get_by_role("switch")).not_to_be_checked()
+            await press("wake", "Turn on")
+            await expect(page.get_by_role("switch")).to_be_checked()
+            await expect(layer).to_be_visible()
+            self.assertTrue(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
 
     async def test_control_across_sessions(self):
         async with self.browser() as browser:

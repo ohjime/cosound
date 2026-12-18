@@ -166,3 +166,15 @@ test('the indicator awaits the picker and the bin removes by id only after a sna
     assert.deepEqual(calls, [['remove', 2], ['add']]);
     assert.equal(store.layers.length, 2);
 });
+
+test('status refreshes preserve carousel identity while applying new gains', () => {
+    const { store } = fixture();
+    const layers = store.layers;
+    store.currentIndex = 1;
+    assert.equal(store.sync([{ ...rain, gain: .4 }, sea, wind]), null);
+    assert.equal(store.layers, layers);
+    assert.equal(store.layers[0].gain, 40);
+    assert.equal(store.currentIndex, 1);
+    assert.equal(store.sync([sea, rain, wind]), 0);
+    assert.notEqual(store.layers, layers);
+});

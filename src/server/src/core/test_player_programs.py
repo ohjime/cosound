@@ -5,6 +5,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.models import Comment, PlayerProgram, Manager, Player, Post, Prediction, Sound, User
+from vote.links import vote_key
 
 
 class PlayerProgramModelTests(TestCase):
@@ -153,7 +154,7 @@ class PlayerProgramModelTests(TestCase):
         self.assertEqual(player.library(), [sound])
         self.assertEqual(
             program.get_absolute_url(),
-            reverse("vote:vote", query={"player": player.token}),
+            reverse("vote:vote", query={"player": vote_key(player)}),
         )
         first_post.refresh_from_db()
         self.assertEqual(first_post.get_absolute_url(), reverse("vote:vote"))
@@ -161,4 +162,4 @@ class PlayerProgramModelTests(TestCase):
     def test_link_reverses_against_main_urls_from_the_admin_host(self):
         player = self.make_player()
         with self.settings(ROOT_URLCONF="config.urls_admin"):
-            self.assertEqual(player.program.get_absolute_url(), f"/vote/?player={player.token}")
+            self.assertEqual(player.program.get_absolute_url(), f"/vote/?player={vote_key(player)}")

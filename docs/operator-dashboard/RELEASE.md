@@ -159,9 +159,13 @@ ssh -o RemoteCommand=none -o RequestTTY=no cosound 'cd /opt/cosound && make dock
 | Chain | First | Then | Reversal loses |
 | --- | --- | --- | --- |
 | Receiver | `receivers.0001_initial` | `receivers.0002_receiver_status` | Latest reports, then credential hashes, bindings, revocations and legacy-use history |
-| Core | `core.0031_player_control` | `core.0032_sound_private_player` | Sound ownership, then holds, control mode and stopped mixes |
+| Core | `core.0031_player_control` | `core.0032_sound_private_player`, then `core.0033_player_muted` | Room mute, then sound ownership, holds, control mode and stopped mixes |
 
-All four migrations are schema-reversible. The `0032` reverse guard refuses
+The update from `788ea61` needs only `0033`. Existing players start unmuted.
+Before rolling back to a build without room mute, verify every muted room
+can safely play or put it to sleep. Old readers send the stored fader gains.
+
+All five migrations are schema-reversible. The `0032` reverse guard refuses
 to drop ownership while private rows exist. Applying it leaves existing files
 in place and existing sounds unassigned. It protects a player from deletion
 while it owns sounds. New artist and operator uploads use unique keys for
@@ -175,7 +179,7 @@ audio and artwork. Reversing the migration does not rename any objects.
   re-provisioning. Follow [the cutover inventory](../receiver-credentials.md#cutover),
   including offline units. With separate approval disable legacy access across
   all serving processes and recheck NFC voting and receiver authentication.
-  While legacy access is on, anyone with a vote link can authenticate.
+  While legacy access is on, anyone with an old token-based vote link can authenticate.
 - [ ] Obtain go-ahead to enable the dashboard. This switch is global.
   Recheck gate, operator commands, private media access and acknowledgements.
 

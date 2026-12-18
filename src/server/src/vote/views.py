@@ -2,8 +2,8 @@ import json
 
 from django.db import IntegrityError, transaction
 from django.db.models import OuterRef, Subquery
-from django.http import HttpResponse
-from django.shortcuts import get_object_or_404, redirect, render
+from django.http import Http404, HttpResponse
+from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
@@ -13,6 +13,7 @@ from core.models import Comment, Cosound, Listener, Player, Sound
 from core.predict import Algorithm
 from core.utils import show_modal
 from login.views import _authenticate_anonymously
+from vote.links import vote_player
 from vote.models import Vote
 from vote.utils import (
     build_vote_context,
@@ -47,13 +48,20 @@ def vote_about(request):
     return render(request, "app/home.html#tab_about")
 
 
+def _published_player(request, **filters):
+    players = Player.objects.select_related("program__post").filter(
+        program__post__publication_date__isnull=False, **filters,
+    )
+    player = vote_player(players, request.GET.get("player"))
+    if player is None:
+        raise Http404
+    return player
+
+
 @never_cache
 @require_GET
 def recent_voters(request):
-    player = get_object_or_404(
-        Player, token=request.GET.get("player", ""),
-        program__post__publication_date__isnull=False,
-    )
+    player = _published_player(request)
     room_votes = Vote.objects.filter(player=player)
     newest_vote = room_votes.filter(voter_id=OuterRef("voter_id")).order_by(
         "-created_at", "-pk"
@@ -82,13 +90,7 @@ def recent_voters(request):
 
 
 def get_player_program(request, slug):
-    player = get_object_or_404(
-        Player.objects.select_related("program__post"),
-        token=request.GET.get("player", ""),
-        program__post__slug=slug,
-        program__post__publication_date__isnull=False,
-    )
-    return player.program
+    return _published_player(request, program__post__slug=slug).program
 
 
 @require_GET

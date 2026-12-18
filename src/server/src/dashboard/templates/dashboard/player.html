@@ -1,5 +1,7 @@
 {% extends "core/base.html" %}
 {% block title %}{{ player.name }}{% endblock title %}
+<!-- All of the player controls and program fonts are served locally. -->
+{% block external_fonts %}{% endblock external_fonts %}
 {% block content %}
     <!-- Laid out like Home's #initial: the logo, the tabs, then the section. -->
     <main data-dashboard data-state-url="{% url 'dashboard:state' player.pk %}" data-socket-url="{{ socket_url }}"
@@ -15,19 +17,21 @@
             <c-core-header />
         </div>
         <div class="-mt-5 flex h-fit w-full flex-col items-center">
-            <!-- Home's radio bar; home-tab-motion.js handles loading, cancellation and focus. -->
+            <!-- A browser can restore a radio independently of the panel. A press
+                 should still work in that case. Home tab motion coalesces the
+                 click and change from a single activation. -->
             <nav aria-label="Player sections" class="flex w-full flex-col items-center justify-center gap-1.5 pb-6">
-                <div class="relative tabs tabs-lift flex-nowrap" data-home-tabs data-home-tab-loaded="{{ tab }}" role="radiogroup" aria-label="Player sections">
+                <div class="relative tabs tabs-lift flex-nowrap" data-home-tabs data-dashboard-tabs data-home-tab-loaded="{{ tab }}" role="radiogroup" aria-label="Player sections">
                     {% for section in tabs %}
                         {% with route="dashboard:"|add:section %}
-                            <input type="radio" id="home-tab-{{ section }}" name="player_tabs" data-home-tab
+                            <input type="radio" id="home-tab-{{ section }}" name="player_tabs" data-home-tab autocomplete="off"
                                    class="tab w-auto" aria-label="{{ section|upper }}" aria-controls="tab_content"
                                    {% if section == tab %}checked{% endif %}
                                    hx-get="{% url route player.pk %}" hx-target="#tab_content" hx-sync="#tab_content:replace"
-                                   hx-request='{"timeout":12000}' hx-swap="innerHTML" />
+                                   hx-trigger="click, change" hx-params="none" hx-request='{"timeout":12000}' hx-swap="innerHTML" />
                         {% endwith %}
                     {% endfor %}
-                    <span data-home-tab-marker aria-hidden="true"></span>
+                    <span data-home-tab-marker aria-hidden="true" class="motion-safe:ease-out! motion-safe:duration-150!"></span>
                 </div>
                 <p data-home-tab-status role="status" class="sr-only mt-2 text-sm text-base-content/75"></p>
             </nav>

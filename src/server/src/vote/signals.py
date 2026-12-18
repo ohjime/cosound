@@ -8,5 +8,5 @@ from vote.models import Vote
 @receiver(post_save, sender=Vote, dispatch_uid="player_events.vote_received")
 def vote_received(sender, instance, created, raw, using, **kwargs):
     # Rejected requests never create a vote. Edits and fixture loads aren't taps.
-    if created and not raw:
+    if created and not raw and not instance.player.muted:
         notify_player_vote(instance.player_id, instance.pk, instance.pleasant, using=using)

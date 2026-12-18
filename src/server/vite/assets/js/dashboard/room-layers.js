@@ -238,7 +238,11 @@ export function createRoomLayersStore(actions, { maxLayers = 5 } = {}) {
                 fresh.isolated = layer.isolated;
                 return Object.assign(layer, fresh);
             });
-            this.layers = next;
+            // Presence and socket updates can deliver the same mix multiple
+            // times. Keep the carousel and its selection stationary in that case.
+            if (next.length !== this.layers.length || next.some((layer, i) => layer !== this.layers[i])) {
+                this.layers = next;
+            }
             // Isolation only survives while every other layer is still held at zero.
             if (!this.anyIsolated() || next.some(layer => !layer.isolated && !layer.mute)) {
                 this.clearIsolation();

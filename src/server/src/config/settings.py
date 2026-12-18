@@ -184,7 +184,7 @@ INSTALLED_APPS = [
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
-    "whitenoise.middleware.WhiteNoiseMiddleware",
+    "config.vite.ViteWhiteNoiseMiddleware",
     # Host-based URLconf switch (admin/api subdomains -> app at root). Must
     # precede CommonMiddleware so request.urlconf is set before URL resolution.
     "config.middleware.SubdomainURLConf",
@@ -324,6 +324,7 @@ STATICFILES_DIRS = [
 ]
 DJANGO_VITE = {
     "default": {
+        "app_client_class": "config.vite.ViteAppClient",
         "dev_mode": DEBUG,
         "dev_server_host": LOCAL_IP,
         "dev_server_port": 5173,

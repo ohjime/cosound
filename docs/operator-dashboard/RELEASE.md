@@ -7,6 +7,10 @@ approvals and times. Keep credentials and signed media URLs out of this record.
 
 ## 1. Review the release and compatibility
 
+- [ ] [Check the player tabs](PLAYER-TABS.md#how-to-check-a-release) after
+  building and collecting static files. Confirm the highlighted tab matches
+  the visible panel after both slow and rapid switches.
+
 ### Layer editor, pause and media search
 
 - [ ] For an upgrade from `a5c0ef5`, back up the database and apply

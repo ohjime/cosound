@@ -1,7 +1,14 @@
 """Real HTMX tab exits, slow feedback and recovery on the loopback server."""
 
 import asyncio
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from django.conf import settings
+from django.contrib.staticfiles.storage import staticfiles_storage
+from django.core.management import call_command
+from django.test import override_settings
 from playwright.async_api import expect
 
 from .browser_playing import DashboardBrowserCase
@@ -9,8 +16,34 @@ from .browser_playing import DashboardBrowserCase
 
 class DashboardTabBrowserTests(DashboardBrowserCase):
     async def test_slow_system_fades_loader_out_before_entry(self):
+        # The normal browser fixture skips Django's extra filename hash.
+        # Collect to a private directory, then serve those files on loopback.
+        root = self.enterContext(TemporaryDirectory())
+        self.enterContext(override_settings(
+            DEBUG=False,
+            STORAGES={
+                **settings.STORAGES,
+                "staticfiles": {
+                    "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+                    "OPTIONS": {"location": root},
+                },
+            },
+        ))
+        await asyncio.to_thread(call_command, "collectstatic", interactive=False, verbosity=0)
         async with self.browser() as browser:
+            # Outside debug mode the socket requires HTTPS or an explicit
+            # trusted origin. Allow only this test server's ephemeral port.
+            self.enterContext(override_settings(STATICFILES_DIRS=[root], CSRF_TRUSTED_ORIGINS=[self.origin]))
             page = await self.open_page(browser, self.sessions[0], viewport={"width": 390, "height": 844})
+            # The lazy dashboard imports the entry too. Both references must
+            # resolve to the same URL or Chromium installs two tab controllers.
+            manifest = Path(settings.DJANGO_VITE["default"]["manifest_path"])
+            entry = json.loads(manifest.read_text())["assets/js/main.js"]["file"]
+            vite_url = settings.STATIC_URL + entry
+            entry_urls = {vite_url, staticfiles_storage.url(entry)}
+            resources = await page.evaluate("""performance.getEntriesByType('resource')
+                .map(resource => new URL(resource.name).pathname)""")
+            self.assertEqual([url for url in resources if url in entry_urls], [vite_url])
             panel = page.locator("#tab_content")
             loader = page.locator("[data-dashboard-loader]")
             release = asyncio.Event()
@@ -47,6 +80,10 @@ class DashboardTabBrowserTests(DashboardBrowserCase):
             await expect(page.locator('[data-dashboard-tab="system"]')).to_be_visible()
             await expect(loader).to_be_hidden()
             await expect(panel).to_have_css("opacity", "1")
+            await expect(page.locator("[data-dashboard-tabs]")).to_have_attribute("data-home-tab-loaded", "system")
+            await expect(page.get_by_role("radio", name="SYSTEM")).to_be_checked()
+            await expect(page.locator("[data-home-tab-status]")).to_have_text("SYSTEM loaded")
+            await expect(page.locator("[data-tab-recovery]")).to_be_hidden()
             events = await page.evaluate("window.tabEvents")
             self.assertGreaterEqual(events["waiting"] - events["loading"], 1950)
             self.assertGreaterEqual(events["entering"] - events["leaving"], 125)

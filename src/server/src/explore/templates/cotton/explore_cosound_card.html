@@ -32,7 +32,7 @@ layers were deleted underneath it rather than throw on render.
         <c-core-sound-indicator-dock>
             <c-core-sound-card-header>
                 <template x-if="!$store.soundLayers.isEmpty">
-                    <c-core-sound-indicator />
+                    <c-core-sound-indicator :question_mark_for_empty="room" />
                 </template>
             </c-core-sound-card-header>
         </c-core-sound-indicator-dock>

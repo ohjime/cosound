@@ -209,6 +209,13 @@ export function mountPlaying(panel, store) {
     const updateAlgorithm = algorithmSwitch(root, options);
     let snapshot, stale, gainIntro, covering;
     const activate = action('activate');
+    const sleepButton = action('sleep');
+    const sleepDialog = root.querySelector('[data-sleep-dialog]');
+    const confirmSleep = sleepDialog.querySelector('[data-confirm-sleep]');
+    const cancelSleep = sleepDialog.querySelector('[data-cancel-sleep]');
+    const sleepStatus = sleepDialog.querySelector('[data-sleep-status]');
+    const sleepManualNote = sleepDialog.querySelector('[data-sleep-manual-note]');
+    let sleepPending = false;
 
     const commands = playingCommands({
         post: (url, data) => postCommand(root, url, data),
@@ -223,6 +230,10 @@ export function mountPlaying(panel, store) {
     function say(message, error = false) {
         status.classList.toggle('sr-only', !error);
         status.textContent = message;
+        if (sleepPending && sleepDialog.open) {
+            sleepStatus.textContent = message;
+            sleepStatus.classList.toggle('text-error', error);
+        }
     }
 
     function filter() {
@@ -364,8 +375,20 @@ export function mountPlaying(panel, store) {
         const { player } = snapshot;
         const waking = !overlay.hidden;
         const locked = stale || commands.busy || waking;
-        toolbar.disabled = locked;
+        const sleeping = snapshot.sleeping;
+        toolbar.disabled = locked || sleeping;
         activate.disabled = locked;
+        const sleepLabel = sleeping
+            ? (player.algorithm_enabled ? 'Player sleeping' : 'Player off')
+            : (player.can_resume ? 'Player paused. Put player to sleep' : 'Player awake. Put player to sleep');
+        sleepButton.classList.toggle('swap-active', !sleeping);
+        sleepButton.setAttribute('aria-label', sleepLabel);
+        sleepButton.disabled = locked || sleeping;
+        if (sleepButton.disabled) sleepButton.removeAttribute('title');
+        else sleepButton.title = 'Press to Sleep';
+        confirmSleep.disabled = locked || sleeping || sleepPending;
+        cancelSleep.disabled = sleepPending;
+        sleepManualNote.hidden = player.control_mode !== 'operator';
         updateAlgorithm(player, commands.busy);
         // Keep the status accessible while the new deck mounts behind it.
         // Ordinary gain writes must retain pointer capture and keyboard focus.
@@ -433,8 +456,31 @@ export function mountPlaying(panel, store) {
         run('add', { sound_id: Number(choice.dataset.addSound) }, 'Addition scheduled.');
     }, options);
     activate.addEventListener('click', startMix, options);
+    sleepButton.addEventListener('click', () => {
+        if (sleepButton.disabled) return;
+        sleepStatus.textContent = '';
+        sleepStatus.classList.remove('text-error');
+        window.showCoSoundModal(sleepDialog);
+    }, options);
+    sleepDialog.addEventListener('cancel', event => {
+        if (sleepPending) event.preventDefault();
+    }, options);
+    confirmSleep.addEventListener('click', async () => {
+        if (confirmSleep.disabled) return;
+        sleepPending = true;
+        try {
+            const result = await run('sleep', {}, 'Sleep scheduled.');
+            if (events.signal.aborted) return;
+            if (result && !stale && snapshot.sleeping) sleepDialog.close();
+            else if (result) say('Sleep was scheduled, but the current player state could not be confirmed.', true);
+        } finally {
+            sleepPending = false;
+            if (!events.signal.aborted) controls();
+        }
+    }, options);
     const button = action('algorithm');
     button.addEventListener('click', async event => {
+        if (button.matches(':disabled') || snapshot.sleeping || stale) return;
         const enabled = snapshot.player.control_mode === 'operator';
         await run('algorithm', { enabled }, enabled ? returned : 'Manual control will stay on.');
         if (!event.detail && document.activeElement === document.body && root.isConnected) {
@@ -450,6 +496,7 @@ export function mountPlaying(panel, store) {
         unsubscribe();
         commands.dispose();
         picker.close();
+        sleepDialog.close();
         const live = card.querySelector('[data-live-mix]');
         if (live) Alpine.destroyTree(live);
         if (Alpine.store('soundLayers') === room) Alpine.store('soundLayers', { isRoom: false, isEmpty: true });

@@ -1,9 +1,9 @@
 <!--
-The pill on the card: one numbered button per layer, then `+`.
+The pill on the card: one button per layer, then `+`.
 
 Tapping a number moves to that layer; tapping the one you are already on mutes
 it — except on a blank layer, which has nothing to mute yet, so that tap does
-nothing and the dotted underline says why.
+nothing. PLAYING and LIBRARY mark blank slots with '?' instead of a dotted number.
 
 `+` rides at the end so it slides right as layers appear, and it leaves entirely
 once `canAddLayer` goes false — at the eight-layer cap, or on a mix mounted with
@@ -12,15 +12,16 @@ adding switched off (c-core-sound-player's `disable_add`). It is `x-if` rather t
 measures this element to centre it at that count, and a hidden ninth button
 would still be inside the width it measures.
 -->
-<c-vars isOriginalMix="false" />
+<c-vars isOriginalMix="false" question_mark_for_empty="" />
 <div class="join w-fit ring-4" x-data="{ isOriginalMix: {% if isOriginalMix and isOriginalMix != 'false' %}true{% else %}false{% endif %} }" rounded-none>
     <template x-for="(layer, index) in $store.soundLayers.layers" :key="layer.sound_id">
         <button type="button"
                 class="font-mono join-item btn-sm btn btn-neutral border-none h-7 rounded-none"
-                :class="[ (isOriginalMix && $store.soundLayers.layers.length === 1) ? 'px-2 min-w-7.5 w-auto' : 'w-[var(--indicator-width,1.875rem)] px-0', $store.soundLayers.currentIndex === index ? (!isOriginalMix || $store.soundLayers.layers.length > 1 ? '!text-white text-xl font-extrabold' : '!text-white text-xs font-bold tracking-wider') : 'text-gray-300 text-xs font-light', layer.isDraft ? 'underline decoration-dotted underline-offset-2' : '', $store.soundLayers.swappingLayer ? '!bg-neutral-content transition-none' : '', $store.soundLayers.currentIndex === index && $store.soundLayers.swappingLayer ? 'text-shadow-lg/30 motion-preset-pulse-sm motion-delay-500 pointer-events-none' : '', $store.soundLayers.currentIndex !== index && $store.soundLayers.swappingLayer ? '!text-neutral/40 pointer-events-none' : '' ]"
+                :class="[ (isOriginalMix && $store.soundLayers.layers.length === 1) ? 'px-2 min-w-7.5 w-auto' : 'w-[var(--indicator-width,1.875rem)] px-0', $store.soundLayers.currentIndex === index ? (!isOriginalMix || $store.soundLayers.layers.length > 1 ? '!text-white text-xl font-extrabold' : '!text-white text-xs font-bold tracking-wider') : 'text-gray-300 text-xs font-light', {% if not question_mark_for_empty %}layer.isDraft ? 'underline decoration-dotted underline-offset-2' : '', {% endif %} $store.soundLayers.swappingLayer ? '!bg-neutral-content transition-none' : '', $store.soundLayers.currentIndex === index && $store.soundLayers.swappingLayer ? 'text-shadow-lg/30 motion-preset-pulse-sm motion-delay-500 pointer-events-none' : '', $store.soundLayers.currentIndex !== index && $store.soundLayers.swappingLayer ? '!text-neutral/40 pointer-events-none' : '' ]"
                 :style="$store.soundLayers.swappingLayer ? '' : `opacity: ${($store.soundLayers.isSilenced(layer) ? 50 : 50 + (layer.gain || 0) * 0.5) / 100};`"
+                {% if question_mark_for_empty %}:aria-label="layer.isDraft ? 'Empty layer ' + (index + 1) : null"{% endif %}
                 @click="$store.soundLayers.currentIndex !== index ? $dispatch('carousel-goto', index) : (!layer.isDraft && $store.soundLayers.toggleMute(layer))">
-            <span data-layer-label x-text="(isOriginalMix && $store.soundLayers.layers.length === 1) ? 'SINGLE' : (index + 1)"></span>
+            <span data-layer-label x-text="{% if question_mark_for_empty %}layer.isDraft ? '?' : {% endif %}(isOriginalMix && $store.soundLayers.layers.length === 1) ? 'SINGLE' : (index + 1)"></span>
         </button>
     </template>
     <!-- Adds an empty layer and rides the carousel over to it. The goto is

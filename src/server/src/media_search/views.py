@@ -2,7 +2,8 @@
 
 from django import forms
 from django.conf import settings
-from django.http import Http404, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
+from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 
 from dashboard.views import dashboard_required
@@ -66,7 +67,25 @@ def search(request, player):
         available = provider != "freesound" or oauth.connected()
     except providers.ProviderError as error:
         return _error(error)
+    if provider == "openverse":
+        for item in results:
+            item["preview_url"] = reverse("dashboard:media-thumbnail", args=[player.pk, item["id"]])
     return JsonResponse({"results": results, "import_available": available})
+
+
+@dashboard_required
+@require_GET
+def thumbnail(request, player, provider_id):
+    if not _enabled("openverse"):
+        raise Http404
+    try:
+        data, kind = providers.thumbnail(str(provider_id))
+    except providers.ProviderError:
+        # The picker shows "Preview unavailable" on any image error.
+        return HttpResponse(status=502)
+    response = HttpResponse(data, content_type=kind)
+    response["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    return response
 
 
 class ImportForm(forms.Form):

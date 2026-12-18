@@ -71,5 +71,11 @@ test('source links and secure previews accept only ordinary URLs, licences stay 
     assert.equal(mediaUrl('http://example.org/x', true), null);
     assert.equal(mediaUrl('https://example.org/x', true), 'https://example.org/x');
     assert.equal(mediaUrl('http://example.org/x'), 'http://example.org/x');
+    const site = 'http://cosound.test';
+    assert.equal(mediaUrl('/player/3/library/media-search/openverse/x/', true, site), site + '/player/3/library/media-search/openverse/x/');
+    assert.equal(mediaUrl('/player/3/x', false, site), null);
+    assert.equal(mediaUrl('/player/3/x', true, undefined), null);
+    assert.equal(mediaUrl('javascript:alert(1)', true, site), null);
+    assert.equal(mediaUrl('http://elsewhere.test/x', true, site), null);
     assert.deepEqual(['cc0', 'by', 'by-nc-sa', 'pdm'].map(licenseLabel), ['CC0', 'CC BY', 'CC BY-NC-SA', 'Public domain']);
 });

@@ -16,12 +16,13 @@ from library.forms import ARTWORK_MAX_BYTES
 
 from . import oauth
 from .licenses import FREESOUND_LICENSES, allowed_licenses, license_details
-from .transport import ProviderError, download_to, get_json, https_url
+from .transport import ProviderError, download_to, get_bytes, get_json, https_url
 
 
 OPENVERSE_API = "https://api.openverse.org/v1/"
 SOUND_FIELDS = "id,name,url,username,license,duration,filesize,type,previews"
 PAGE_SIZE = 12
+THUMBNAIL_MAX_BYTES = 2 * 1024**2
 
 
 @sensitive_variables()
@@ -91,7 +92,10 @@ def _item(provider, record):
         title = _text(record.get("title")) or "Untitled artwork"
         creator = _text(record.get("creator"))
         source = https_url(record.get("foreign_landing_url"))
-        preview = OPENVERSE_API + f"images/{identifier}/thumb/"
+        # Openverse sends thumbnails with Cross-Origin-Resource-Policy:
+        # same-origin, so browsers refuse them on our pages. The search view
+        # points previews at thumbnail() below instead.
+        preview = ""
         attribution = _text(record.get("attribution"))
     if not title or not source or len(creator) > 255 or (not creator and code.startswith("by")):
         return None
@@ -186,3 +190,29 @@ def import_media(provider, provider_id):
     with upload:
         download_to(upload, url, authorization, limit)
         yield upload, metadata
+
+
+def _image_type(data):
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return ""
+
+
+@sensitive_variables("authorization")
+def thumbnail(provider_id):
+    """Fetch an Openverse thumbnail and serve it only if it really is an image."""
+    identifier = _id("openverse", provider_id)
+    if not identifier:
+        raise ProviderError("Select a valid provider item.")
+    authorization = _authorization("openverse")
+    data = get_bytes(OPENVERSE_API + f"images/{identifier}/thumb/", authorization, THUMBNAIL_MAX_BYTES)
+    kind = _image_type(data)
+    if not kind:
+        raise ProviderError("The provider returned an invalid image.")
+    return data, kind

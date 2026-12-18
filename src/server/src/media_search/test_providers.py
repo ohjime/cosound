@@ -127,6 +127,21 @@ class ProviderTests(SimpleTestCase):
                 self.assertEqual(self.json.call_args.args[1], "Bearer mock-openverse")
                 self.download.assert_called_once_with(upload, IMAGE["url"], "", 10 * 1024**2)
 
+    def test_openverse_thumbnails_are_fetched_here_and_must_be_images(self):
+        self.json.return_value = {"results": [IMAGE]}
+        self.assertEqual(providers.search("openverse", "tower")[0]["preview_url"], "")
+        webp = b"RIFF\x00\x00\x00\x00WEBPVP8 "
+        with patch("media_search.providers.get_bytes", side_effect=[webp, b"<html>"]) as fetch:
+            self.assertEqual(providers.thumbnail(IMAGE["id"]), (webp, "image/webp"))
+            fetch.assert_called_once_with(
+                f"https://api.openverse.org/v1/images/{IMAGE['id']}/thumb/", "", 2 * 1024**2,
+            )
+            with self.assertRaisesRegex(ProviderError, "invalid image"):
+                providers.thumbnail(IMAGE["id"])
+            with self.assertRaises(ProviderError):
+                providers.thumbnail("../private/")
+            self.assertEqual(fetch.call_count, 2)
+
     def test_invalid_credentials_and_ids_fail_before_http(self):
         with self.settings(FREESOUND_CLIENT_SECRET=""), self.assertRaisesRegex(ProviderError, "API key"):
             providers.search("freesound", "bells")

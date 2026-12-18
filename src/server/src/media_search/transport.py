@@ -118,6 +118,12 @@ def get_json(url, authorization="", *, form=None):
 
 
 @sensitive_variables()
+def get_bytes(url, authorization, limit):
+    with _response(url, authorization, download=True) as (response, deadline):
+        return b"".join(_chunks(response, deadline, limit))
+
+
+@sensitive_variables()
 def download_to(upload, url, authorization, limit):
     with _response(url, authorization, download=True) as (response, deadline):
         for chunk in _chunks(response, deadline, limit):

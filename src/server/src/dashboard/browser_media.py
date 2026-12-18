@@ -3,6 +3,7 @@
 from unittest.mock import patch
 
 from django.test import override_settings
+from django.urls import reverse
 from playwright.async_api import expect
 
 from core.models import Sound
@@ -17,7 +18,6 @@ from .browser_playing import DashboardBrowserCase
 class MediaPickerBrowserTests(DashboardBrowserCase):
     async def test_create_from_playing(self):
         audio = "https://preview.example.org/rain.wav"
-        image = "https://preview.example.org/cloud.png"
 
         def results(provider, query, **options):
             if query == "offline":
@@ -27,17 +27,17 @@ class MediaPickerBrowserTests(DashboardBrowserCase):
             return [{
                 **metadata(provider, identifier), "id": identifier,
                 "title": "Gentle rain" if sound else "Cloud study",
-                "duration": 3 if sound else None, "preview_url": audio if sound else image,
+                "duration": 3 if sound else None, "preview_url": audio if sound else "",
             }]
 
         self.enterContext(patch("media_search.providers.search", side_effect=results))
         self.enterContext(patch("media_search.oauth.connected", return_value=True))
         self.enterContext(patch("media_search.providers.import_media", side_effect=original))
+        self.enterContext(patch("media_search.providers.thumbnail", return_value=(png_upload().read(), "image/png")))
 
         async with self.browser() as browser:
             page = await self.open_page(browser, self.sessions[0], viewport={"width": 375, "height": 780})
             await page.route(audio, lambda route: route.fulfill(content_type="audio/wav", body=tone_upload().read()))
-            await page.route(image, lambda route: route.fulfill(content_type="image/png", body=png_upload().read()))
 
             await page.get_by_role("button", name="Add a layer").click()
             await page.get_by_role("button", name="Create new sound").click()
@@ -66,7 +66,11 @@ class MediaPickerBrowserTests(DashboardBrowserCase):
             await picker.locator("[data-media-search]").click()
             await expect(picker.locator("audio")).to_have_count(0)
             await search("clouds")
-            await expect(picker.locator("img")).to_have_attribute("src", image)
+            # Openverse forbids embedding its thumbnails, so this site serves them.
+            await expect(picker.locator("img")).to_have_attribute(
+                "src", self.origin + reverse("dashboard:media-thumbnail", args=[self.player.pk, ART_ID]),
+            )
+            self.assertTrue(await picker.locator("img").evaluate("img => img.decode().then(() => img.naturalWidth > 0)"))
             await expect(picker.locator("[data-media-results]")).to_contain_text("Cloud photographer")
             await expect(picker.locator("[data-media-attribution]")).to_have_text("Rain & clouds <openverse>")
             self.assertTrue(await picker.locator(".modal-box").evaluate("box => box.scrollWidth <= box.clientWidth"))

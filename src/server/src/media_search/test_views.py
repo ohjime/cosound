@@ -119,12 +119,31 @@ class MediaViewTests(TestCase):
         self.search.assert_called_once_with(
             "freesound", "rain", license="by", min_duration=1.25, max_duration=180,
         )
-        self.search.return_value = []
+        self.search.return_value = [dict(row, id=ART_ID, duration=None, preview_url="")]
         response = self.client.get(self.search_url, {"provider": "openverse", "q": "cloud", "license": "pdm"})
-        self.assertEqual(response.json(), {"results": [], "import_available": True})
+        thumbnail = self.url("media-thumbnail", ART_ID)
+        self.assertEqual(response.json()["results"][0]["preview_url"], thumbnail)
+        self.assertTrue(response.json()["import_available"])
         self.search.assert_called_with("openverse", "cloud", license="pdm")
         self.connected.assert_called_once()
         self.download.assert_not_called()
+
+    def test_openverse_thumbnail_is_served_from_this_site_to_operators_only(self):
+        thumbnail = self.url("media-thumbnail", ART_ID)
+        with patch("media_search.providers.thumbnail", return_value=(b"\x89PNG", "image/png")) as fetch:
+            response = self.client.get(thumbnail)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response["Content-Type"], "image/png")
+            self.assertEqual(response.content, b"\x89PNG")
+            self.assertIn("sandbox", response["Content-Security-Policy"])
+            fetch.assert_called_once_with(ART_ID)
+            fetch.side_effect = ProviderError("down")
+            self.assertEqual(self.client.get(thumbnail).status_code, 502)
+            self.assertEqual(self.client.post(thumbnail).status_code, 405)
+            self.assertEqual(self.client.get(self.url("media-thumbnail", ART_ID, player=self.foreign)).status_code, 404)
+            with override_settings(OPENVERSE_ENABLED=False):
+                self.assertEqual(self.client.get(thumbnail).status_code, 404)
+            self.assertEqual(fetch.call_count, 2)
 
     def test_bad_filters_and_source_ids_do_not_consume_quota(self):
         for data in (

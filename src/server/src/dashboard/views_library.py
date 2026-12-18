@@ -126,7 +126,7 @@ def create_private_sound(request, player, *, sources):
 def _store_sound(user, player, expected, add, data, credits):
     # Network, decoding and uploads finish before we lock the player. Any
     # concurrent edit discards the new files, tags and provider records.
-    with prepared_sound(data, private_player=player) as sound, transaction.atomic():
+    with prepared_sound(data, private_player=player, created_by=user) as sound, transaction.atomic():
         locked = get_object_or_404(
             Player.objects.select_related("manager", "program").select_for_update(),
             pk=player.pk,

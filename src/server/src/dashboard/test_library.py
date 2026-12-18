@@ -98,6 +98,7 @@ class LibraryTests(TestCase):
         self.assertFalse(Artist.objects.exists())
         sound = self.make()
         self.assertEqual(sound.private_player, self.player)
+        self.assertEqual(sound.created_by, self.player.manager.user)
         self.assertFalse(sound.published or sound.artist_id or sound.art)
         self.assertEqual(sound.artist_name, self.player.manager.name)
         self.assertEqual((sound.trim_start, sound.trim_end, sound.loop_crossfade), (.25, 2.75, .5))

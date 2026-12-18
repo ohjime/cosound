@@ -311,3 +311,53 @@ class PlayerProgramRenameMigrationTests(TransactionTestCase):
             list(program.collection.values_list("pk", flat=True)),
             [self.sound_id],
         )
+
+
+class SoundCreatorMigrationTests(TransactionTestCase):
+    """Known uploaders are recorded without touching updated_at."""
+
+    def migrate(self, targets):
+        executor = MigrationExecutor(connection)
+        executor.migrate(targets)
+        return executor.loader.project_state(targets).apps
+
+    def tearDown(self):
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
+        super().tearDown()
+
+    def test_player_sounds_go_to_the_manager_and_artist_sounds_to_the_artist(self):
+        apps = self.migrate([("core", "0033_player_muted")])
+        User = apps.get_model("core", "User")
+        Sound = apps.get_model("core", "Sound")
+        manager_user = User.objects.create(username="creator-manager", email="creator-manager@example.com")
+        artist_user = User.objects.create(username="creator-artist", email="creator-artist@example.com")
+        manager = apps.get_model("core", "Manager").objects.create(user=manager_user, name="Venue")
+        post = apps.get_model("core", "Post").objects.create(title="Atrium", composer=manager_user)
+        program = apps.get_model("core", "PlayerProgram").objects.create(post=post)
+        player = apps.get_model("core", "Player").objects.create(
+            manager=manager, program=program, name="Atrium", token="creator-token",
+        )
+        Artist = apps.get_model("core", "Artist")
+        artist = Artist.objects.create(user=artist_user, name="Maker")
+        orphan = Artist.objects.create(user=None, name="Archive")
+
+        def sound(title, **fields):
+            return Sound.objects.create(file=f"sounds/{title}.flac", title=title, embeddings=[0] * 5, **fields).pk
+
+        ids = {
+            "private": sound("private", private_player=player),
+            "artist": sound("artist", artist=artist),
+            "orphan": sound("orphan", artist=orphan),
+            "staff": sound("staff"),
+        }
+        stamps = dict(Sound.objects.values_list("pk", "updated_at"))
+
+        apps = self.migrate([("core", "0034_sound_created_by")])
+        Sound = apps.get_model("core", "Sound")
+        creators = dict(Sound.objects.values_list("pk", "created_by_id"))
+        self.assertEqual(
+            {name: creators[pk] for name, pk in ids.items()},
+            {"private": manager_user.pk, "artist": artist_user.pk, "orphan": None, "staff": None},
+        )
+        self.assertEqual(dict(Sound.objects.values_list("pk", "updated_at")), stamps)

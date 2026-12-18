@@ -241,6 +241,7 @@ class SoundAdmin(FileFormAdmin, ModelAdmin, ImportExportModelAdmin):  # type: ig
                     "set",
                     "flavor",
                     "tags",
+                    "created_by",
                 ],
             },
         ),
@@ -263,6 +264,7 @@ class SoundAdmin(FileFormAdmin, ModelAdmin, ImportExportModelAdmin):  # type: ig
         ),
     ]
     readonly_fields = [
+        "created_by",
         "seamless",
         "duration",
         "trim_start",
@@ -275,6 +277,11 @@ class SoundAdmin(FileFormAdmin, ModelAdmin, ImportExportModelAdmin):  # type: ig
     def get_queryset(self, request):
         # Scope the change page, exports, bulk actions and autocomplete too.
         return super().get_queryset(request).filter(private_player=None)
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            obj.created_by = request.user
+        super().save_model(request, obj, form, change)
 
     # One save per sound rather than queryset.update(): the save is what tells
     # the players holding a sound to plan again, and an unpublished sound has

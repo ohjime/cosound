@@ -398,7 +398,7 @@ def library_create_sound(request):
         return JsonResponse({"error": f"{label}{errors[0]}"}, status=400)
 
     try:
-        with prepared_sound(form.cleaned_data, artist=artist) as sound, transaction.atomic():
+        with prepared_sound(form.cleaned_data, artist=artist, created_by=request.user) as sound, transaction.atomic():
             sound.save()
             sound.tags.set(form.cleaned_data["tags"])
     except ValidationError as error:

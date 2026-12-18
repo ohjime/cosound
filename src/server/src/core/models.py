@@ -93,6 +93,12 @@ class Sound(DjangoDB.Model):
         "Player", null=True, editable=False, related_name="private_sounds",
         on_delete=DjangoDB.PROTECT,
     )
+    # Who uploaded it. A player may edit the sounds its manager created.
+    created_by = DjangoDB.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, editable=False, related_name="created_sounds",
+        on_delete=DjangoDB.SET_NULL,
+        help_text="The account that uploaded this sound. Empty when that was never recorded.",
+    )
     file = DjangoDB.FileField(upload_to=sound_upload_path)
     title = DjangoDB.CharField(max_length=255)
     artist = DjangoDB.ForeignKey(

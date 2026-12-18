@@ -140,6 +140,7 @@ class CreateSoundTests(MediaTestCase):
         sound = Sound.objects.get(title="Tin roof")
         self.assertFalse(sound.published)
         self.assertEqual(sound.artist, self.artist)
+        self.assertEqual(sound.created_by, self.artist_user)
         self.assertEqual(sound.flavor, "Rain on the shed.")
         self.assertTrue(sound.file.name.startswith("sounds/"))
         self.assertTrue(sound.art.name.startswith("sound_arts/"))

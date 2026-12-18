@@ -2,7 +2,8 @@
 
 from django import forms
 from django.conf import settings
-from django.http import Http404, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
+from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 
 from dashboard.views import dashboard_required
@@ -66,7 +67,26 @@ def search(request, player):
         available = provider != "freesound" or oauth.connected()
     except providers.ProviderError as error:
         return _error(error)
+    if provider == "openverse":
+        for item in results:
+            item["preview_url"] = reverse("dashboard:media-preview", args=[player.pk, item["id"]])
     return JsonResponse({"results": results, "import_available": available})
+
+
+@dashboard_required
+@require_GET
+def artwork_preview(request, player, identifier):
+    # Same origin, so content blockers and networks that block Openverse
+    # still show the artwork the import would fetch server-side.
+    if not _enabled("openverse"):
+        raise Http404
+    try:
+        body, content_type = providers.artwork_thumbnail(identifier)
+    except providers.ProviderError:
+        return HttpResponse(status=502)
+    response = HttpResponse(body, content_type=content_type)
+    response["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    return response
 
 
 class ImportForm(forms.Form):

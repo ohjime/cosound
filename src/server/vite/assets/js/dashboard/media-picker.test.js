@@ -73,3 +73,14 @@ test('source links and secure previews accept only ordinary URLs, licences stay 
     assert.equal(mediaUrl('http://example.org/x'), 'http://example.org/x');
     assert.deepEqual(['cc0', 'by', 'by-nc-sa', 'pdm'].map(licenseLabel), ['CC0', 'CC BY', 'CC BY-NC-SA', 'Public domain']);
 });
+
+test('previews relayed by the site are same-origin paths', () => {
+    const origin = 'http://dashboard.test';
+    const path = '/7/library/media-preview/openverse/3d32b0c5-58b3-4e38-b034-cd6c8d674d73/';
+    assert.equal(mediaUrl(path, true, origin), origin + path);
+    assert.equal(mediaUrl('http://other.test/x', true, origin), null);
+    assert.equal(mediaUrl('javascript:alert(1)', true, origin), null);
+    assert.equal(mediaUrl('https://user@dashboard.test/x', true, 'https://dashboard.test'), null);
+    // Links that leave the site never resolve against it.
+    assert.equal(mediaUrl(path, false, origin), null);
+});

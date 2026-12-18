@@ -118,6 +118,16 @@ def get_json(url, authorization="", *, form=None):
 
 
 @sensitive_variables()
+def get_image(url, authorization, limit, types):
+    """A small image with a declared raster type, for same-origin previews."""
+    with _response(url, authorization, download=True) as (response, deadline):
+        content_type = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
+        if content_type not in types:
+            raise ProviderError("The provider returned an unsupported image.")
+        return b"".join(_chunks(response, deadline, limit)), content_type
+
+
+@sensitive_variables()
 def download_to(upload, url, authorization, limit):
     with _response(url, authorization, download=True) as (response, deadline):
         for chunk in _chunks(response, deadline, limit):

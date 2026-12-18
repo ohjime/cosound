@@ -3,6 +3,7 @@
 from unittest.mock import patch
 
 from django.test import override_settings
+from django.urls import reverse
 from playwright.async_api import expect
 
 from core.models import Sound
@@ -33,11 +34,13 @@ class MediaPickerBrowserTests(DashboardBrowserCase):
         self.enterContext(patch("media_search.providers.search", side_effect=results))
         self.enterContext(patch("media_search.oauth.connected", return_value=True))
         self.enterContext(patch("media_search.providers.import_media", side_effect=original))
+        # Openverse previews come from this site, which relays the thumbnail.
+        self.enterContext(patch("media_search.providers.artwork_thumbnail", return_value=(png_upload().read(), "image/png")))
 
         async with self.browser() as browser:
             page = await self.open_page(browser, self.sessions[0], viewport={"width": 375, "height": 780})
+            relayed = self.origin + reverse("dashboard:media-preview", args=[self.player.pk, ART_ID])
             await page.route(audio, lambda route: route.fulfill(content_type="audio/wav", body=tone_upload().read()))
-            await page.route(image, lambda route: route.fulfill(content_type="image/png", body=png_upload().read()))
 
             await page.get_by_role("button", name="Add a layer").click()
             await page.get_by_role("button", name="Create new sound").click()
@@ -66,7 +69,9 @@ class MediaPickerBrowserTests(DashboardBrowserCase):
             await picker.locator("[data-media-search]").click()
             await expect(picker.locator("audio")).to_have_count(0)
             await search("clouds")
-            await expect(picker.locator("img")).to_have_attribute("src", image)
+            await expect(picker.locator("img")).to_have_attribute("src", relayed)
+            # decode() rejects unless the relayed thumbnail really loads.
+            self.assertGreater(await picker.locator("img").evaluate("img => img.decode().then(() => img.naturalWidth)"), 0)
             await expect(picker.locator("[data-media-results]")).to_contain_text("Cloud photographer")
             await expect(picker.locator("[data-media-attribution]")).to_have_text("Rain & clouds <openverse>")
             self.assertTrue(await picker.locator(".modal-box").evaluate("box => box.scrollWidth <= box.clientWidth"))

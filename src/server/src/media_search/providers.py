@@ -16,12 +16,15 @@ from library.forms import ARTWORK_MAX_BYTES
 
 from . import oauth
 from .licenses import FREESOUND_LICENSES, allowed_licenses, license_details
-from .transport import ProviderError, download_to, get_json, https_url
+from .transport import ProviderError, download_to, get_image, get_json, https_url
 
 
 OPENVERSE_API = "https://api.openverse.org/v1/"
 SOUND_FIELDS = "id,name,url,username,license,duration,filesize,type,previews"
 PAGE_SIZE = 12
+# Raster types only: the site serves these bytes from its own origin.
+THUMBNAIL_TYPES = frozenset({"image/jpeg", "image/png", "image/webp", "image/gif"})
+THUMBNAIL_MAX_BYTES = 2 * 1024 * 1024
 
 
 @sensitive_variables()
@@ -59,6 +62,16 @@ def _id(provider, raw):
         return str(UUID(str(raw)))
     except ValueError:
         return ""
+
+
+@sensitive_variables()
+def artwork_thumbnail(provider_id):
+    """Some browsers cannot reach Openverse directly, so the server relays its thumbnail."""
+    identifier = _id("openverse", provider_id)
+    if not identifier:
+        raise ProviderError("Select a valid provider item.")
+    authorization = _authorization("openverse")
+    return get_image(OPENVERSE_API + f"images/{identifier}/thumb/", authorization, THUMBNAIL_MAX_BYTES, THUMBNAIL_TYPES)
 
 
 def _text(raw):

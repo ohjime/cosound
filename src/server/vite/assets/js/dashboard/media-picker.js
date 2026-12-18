@@ -8,11 +8,13 @@ export function licenseLabel(code) {
 }
 
 // Provider data stays text, including titles and creator names. Only ordinary
-// web links may leave the site and remote previews must use HTTPS.
-export function mediaUrl(value, preview = false) {
+// web links may leave the site and remote previews must use HTTPS. A preview
+// may also be a path on this site, which relays artwork some browsers block.
+export function mediaUrl(value, preview = false, origin = globalThis.location?.origin) {
     try {
-        const url = new URL(value);
+        const url = preview && origin ? new URL(value, origin) : new URL(value);
         if (url.username || url.password) return null;
+        if (preview && origin && url.origin === origin) return url.href;
         if (url.protocol === 'https:' || (!preview && url.protocol === 'http:')) return url.href;
     } catch { /* Missing or malformed link. */ }
     return null;

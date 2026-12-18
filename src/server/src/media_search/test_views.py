@@ -3,6 +3,7 @@
 import json
 from contextlib import contextmanager
 from unittest.mock import call, patch
+from uuid import UUID
 
 from django.core.exceptions import ValidationError
 from django.core.files.storage import InMemoryStorage, default_storage
@@ -125,6 +126,26 @@ class MediaViewTests(TestCase):
         self.search.assert_called_with("openverse", "cloud", license="pdm")
         self.connected.assert_called_once()
         self.download.assert_not_called()
+
+    def test_openverse_previews_are_relayed_from_this_site(self):
+        self.search.return_value = [{"id": ART_ID, "title": "Cloud", "license": "by",
+                                     "preview_url": f"https://api.openverse.org/v1/images/{ART_ID}/thumb/"}]
+        response = self.client.get(self.search_url, {"provider": "openverse", "q": "cloud"})
+        preview = self.url("media-preview", ART_ID)
+        self.assertEqual(response.json()["results"][0]["preview_url"], preview)
+        with patch("media_search.providers.artwork_thumbnail", return_value=(b"webp", "image/webp")) as thumbnail:
+            response = self.client.get(preview)
+            self.assertEqual((response.status_code, response.content, response["Content-Type"]), (200, b"webp", "image/webp"))
+            self.assertIn("sandbox", response["Content-Security-Policy"])
+            thumbnail.assert_called_once_with(UUID(ART_ID))
+            thumbnail.side_effect = ProviderError("Provider request limit reached.")
+            self.assertEqual(self.client.get(preview).status_code, 502)
+            with override_settings(OPENVERSE_ENABLED=False):
+                self.assertEqual(self.client.get(preview).status_code, 404)
+            self.client.force_login(self.other)
+            self.assertEqual(self.client.get(self.url("media-preview", ART_ID, player=self.player)).status_code, 404)
+            self.assertEqual(thumbnail.call_count, 2)
+        self.assertEqual(self.client.get(preview.replace(ART_ID, "not-a-uuid")).status_code, 404)
 
     def test_bad_filters_and_source_ids_do_not_consume_quota(self):
         for data in (

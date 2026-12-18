@@ -127,6 +127,19 @@ class ProviderTests(SimpleTestCase):
                 self.assertEqual(self.json.call_args.args[1], "Bearer mock-openverse")
                 self.download.assert_called_once_with(upload, IMAGE["url"], "", 10 * 1024**2)
 
+    def test_artwork_relay_fetches_only_the_openverse_thumbnail(self):
+        image = self.enterContext(patch("media_search.providers.get_image", return_value=(b"webp", "image/webp")))
+        self.assertEqual(providers.artwork_thumbnail(IMAGE["id"]), (b"webp", "image/webp"))
+        image.assert_called_once_with(
+            providers.OPENVERSE_API + f"images/{IMAGE['id']}/thumb/", "",
+            providers.THUMBNAIL_MAX_BYTES, providers.THUMBNAIL_TYPES,
+        )
+        with self.assertRaisesRegex(ProviderError, "valid"):
+            providers.artwork_thumbnail("../../private/")
+        with self.settings(OPENVERSE_ENABLED=False), self.assertRaisesRegex(ProviderError, "disabled"):
+            providers.artwork_thumbnail(IMAGE["id"])
+        image.assert_called_once()
+
     def test_invalid_credentials_and_ids_fail_before_http(self):
         with self.settings(FREESOUND_CLIENT_SECRET=""), self.assertRaisesRegex(ProviderError, "API key"):
             providers.search("freesound", "bells")
@@ -176,6 +189,16 @@ class TransportTests(SimpleTestCase):
             transport.download_to(BytesIO(), "https://freesound.org/download/", "Bearer mock", 1024)
         self.open.assert_called_once()
         self.assertFalse(self.open.call_args.kwargs["retries"])
+
+    def test_relayed_images_must_declare_a_raster_type(self):
+        types = frozenset({"image/png"})
+        self.open.return_value = self.response(b"png", **{"Content-Type": "image/png; charset=binary"})
+        self.assertEqual(transport.get_image("https://provider.example/thumb/", "", 10, types), (b"png", "image/png"))
+        for content_type in ("image/svg+xml", "text/html", None):
+            headers = {"Content-Type": content_type} if content_type else {}
+            self.open.return_value = self.response(b"<svg/>", **headers)
+            with self.subTest(content_type=content_type), self.assertRaisesRegex(ProviderError, "unsupported"):
+                transport.get_image("https://provider.example/thumb/", "", 10, types)
 
     def test_reject_oversize_with_or_without_length_header(self):
         for headers in ({}, {"Content-Length": "10"}):

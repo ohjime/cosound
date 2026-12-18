@@ -1,5 +1,7 @@
 /* Only the Playing toolbar changes tone. The Wake up card stays fully lit. */
 [data-playing] [data-toolbar] {
+    position: relative;
+    z-index: 5;
     filter: grayscale(0) brightness(1);
 }
 
@@ -14,17 +16,45 @@
 }
 
 [data-playing] [data-action="sleep"] {
+    position: relative;
+    isolation: isolate;
     cursor: pointer;
-    /* Match the gain track, and give the sun the gain handle's amber fill and light edge. */
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+[data-playing] [data-action="sleep"]:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: -4px;
+}
+
+[data-playing] [data-action="sleep"]::before,
+[data-playing] [data-action="sleep"]::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    border-radius: 50%;
+}
+
+[data-playing] [data-action="sleep"]::before {
+    /* The whole face lights the page; the glyph stays crisp and unoutlined. */
+    inset: -.65rem;
+    z-index: -2;
+    background: radial-gradient(circle, color-mix(in oklab, var(--color-amber-500) 56%, transparent) 0%,
+        color-mix(in oklab, var(--color-amber-500) 30%, transparent) 37%, transparent 72%);
+    opacity: 1;
+}
+
+[data-playing] [data-action="sleep"]::after {
+    /* The 32px disc sits inside the unchanged 44px keyboard/touch target. */
+    inset: .375rem;
+    z-index: -1;
     background-color: var(--color-amber-500);
-    border: 1px solid var(--color-amber-600);
 }
 
 [data-playing] [data-action="sleep"] .swap-on {
-    color: var(--color-amber-600);
-    stroke: #fff7d6;
-    stroke-width: .75;
-    filter: drop-shadow(0 0 4px #fff2a5);
+    color: color-mix(in oklab, var(--color-amber-500) 17%, white);
 }
 
 [data-playing] [data-action="sleep"] .swap-off {
@@ -33,8 +63,20 @@
 
 [data-playing] [data-toolbar][data-sleeping="true"] [data-action="sleep"] {
     cursor: default;
+}
+
+[data-playing] [data-toolbar][data-sleeping="true"] [data-action="sleep"]::before {
+    opacity: 0;
+}
+
+[data-playing] [data-toolbar][data-sleeping="true"] [data-action="sleep"]::after {
     background-color: var(--color-base-200);
-    border-color: color-mix(in oklab, var(--color-base-content) 28%, var(--color-base-200));
+}
+
+/* Anchor the side bubbles to the triangle, not its wide transparent target. */
+[data-playing] :is([aria-label="Previous layer"], [aria-label="Next layer"]).tooltip {
+    --tt-off: calc(50% + .85rem);
+    --tt-tail: calc(50% + .47rem);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -42,8 +84,12 @@
         transition: filter 280ms ease;
     }
 
-    [data-playing] [data-action="sleep"] {
-        transition: background-color 280ms ease, border-color 280ms ease;
+    [data-playing] [data-action="sleep"]::before {
+        transition: opacity 280ms ease;
+    }
+
+    [data-playing] [data-action="sleep"]::after {
+        transition: background-color 280ms ease;
     }
 }
 

@@ -57,7 +57,7 @@
 }
 [data-post-content] .ProseMirror > :last-child { margin-bottom: 0; }
 [data-post-content] .ProseMirror li > p:only-child { margin-bottom: 0; }
-[data-post-editor] [data-post-status][data-dirty] { color: var(--color-warning); }
+[data-post-editor] [data-post-status][data-dirty] { color: var(--color-base-content); font-weight: 600; }
 [data-post-editor] [data-post-content] { overflow-wrap: anywhere; }
 [data-post-editor] [data-post-content] table { table-layout: fixed; }
 [data-post-editor] [data-post-content] pre { white-space: pre-wrap; }

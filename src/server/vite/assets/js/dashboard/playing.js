@@ -213,21 +213,40 @@ export function mountPlaying(panel, store) {
     const sleepTip = root.querySelector('[data-sleep-tip]');
     const algorithmTip = root.querySelector('[data-algorithm-tip]');
     const manualGuidance = root.querySelector('[data-manual-guidance]');
+    const dismissGuidanceButton = manualGuidance.querySelector('[data-guidance-dismiss]');
     let guidanceTimer;
     function hideGuidance() {
         clearTimeout(guidanceTimer);
         manualGuidance.hidden = true;
     }
+    function dismissGuidance() {
+        const restoreFocus = manualGuidance.contains(document.activeElement);
+        hideGuidance();
+        controls();
+        if (restoreFocus) action('algorithm').focus({ preventScroll: true });
+    }
+    function armGuidanceTimeout() {
+        clearTimeout(guidanceTimer);
+        if (!events.signal.aborted && !manualGuidance.hidden && !manualGuidance.matches(':hover, :focus-within')) {
+            guidanceTimer = setTimeout(dismissGuidance, 6000);
+        }
+    }
+    dismissGuidanceButton.addEventListener('click', dismissGuidance, options);
+    for (const event of ['pointerenter', 'pointerleave', 'focusin', 'focusout']) {
+        manualGuidance.addEventListener(event, () => queueMicrotask(armGuidanceTimeout), options);
+    }
+    root.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && !manualGuidance.hidden && !root.querySelector('dialog[open]')) {
+            event.preventDefault();
+            dismissGuidance();
+        }
+    }, options);
     function changeAllowed() {
         if (stale || snapshot.sleeping) return false;
         if (snapshot.player.control_mode === 'operator') return true;
         delete algorithmTip.dataset.tip;
         manualGuidance.hidden = false;
-        clearTimeout(guidanceTimer);
-        guidanceTimer = setTimeout(() => {
-            hideGuidance();
-            controls();
-        }, 6000);
+        armGuidanceTimeout();
         return false;
     }
     const saveDialog = root.querySelector('[data-playing-save-dialog]');

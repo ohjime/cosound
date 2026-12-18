@@ -28,7 +28,15 @@
                     <span id="control-mode" data-control-mode class="block text-[light-dark(#6630ac,#c9a6ff)] group-aria-checked:text-[light-dark(#a44408,#ffb477)]">{% if player.control_mode == "operator" %}Manual control on{% else %}Algorithmic control on{% endif %}</span>
                 </span>
             </button>
-                <p data-manual-guidance role="status" hidden>Turn on Manual Control to change what’s playing.</p>
+                <div data-manual-guidance hidden>
+                    <p role="status">Turn on Manual Control to change what’s playing.</p>
+                    <button type="button" data-guidance-dismiss aria-label="Dismiss Manual Control message"
+                            class="grid size-7 shrink-0 cursor-pointer place-items-center rounded-md hover:bg-base-100/15 focus-visible:outline-2 focus-visible:outline-offset-2">
+                        <svg aria-hidden="true" viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                            <path d="M6 6l12 12M18 6L6 18" />
+                        </svg>
+                    </button>
+                </div>
             </div>
 
             <div class="tooltip tooltip-left shrink-0" data-sleep-tip>

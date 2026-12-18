@@ -39,10 +39,12 @@
 
 [data-playing] [data-action="sleep"]::before {
     /* The whole face lights the page; the glyph stays crisp and unoutlined. */
-    inset: -.65rem;
+    inset: -.35rem;
     z-index: -2;
-    background: radial-gradient(circle, color-mix(in oklab, var(--color-amber-500) 56%, transparent) 0%,
-        color-mix(in oklab, var(--color-amber-500) 30%, transparent) 37%, transparent 72%);
+    background: radial-gradient(circle closest-side,
+        color-mix(in oklab, var(--color-amber-500) 42%, transparent) 0%,
+        color-mix(in oklab, var(--color-amber-500) 32%, transparent) 35%,
+        color-mix(in oklab, var(--color-amber-500) 9%, transparent) 73%, transparent 100%);
     opacity: 1;
 }
 
@@ -126,6 +128,9 @@
 }
 
 [data-playing] [data-manual-guidance]:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: .4rem;
     position: absolute;
     inset-block-start: calc(100% + .4rem);
     inset-inline-start: 0;
@@ -134,12 +139,17 @@
     max-width: min(16.5rem, calc(100vw - 3rem));
     border-radius: .6rem;
     padding: .5rem .65rem;
-    background: var(--color-base-content);
+    background: color-mix(in oklab, var(--color-base-content) 96%, transparent);
     color: var(--color-base-100);
     font-size: .8rem;
     text-align: start;
     line-height: 1.3;
     pointer-events: none;
+}
+
+/* The hint can overlap the deck, but only its X should catch a click. */
+[data-playing] [data-guidance-dismiss] {
+    pointer-events: auto;
 }
 
 [data-playing] [data-manual-guidance]::before {

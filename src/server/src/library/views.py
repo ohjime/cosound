@@ -10,6 +10,7 @@ from django.core.exceptions import ValidationError
 from library.uploads import UploadUnavailable, prepared_sound
 from core.models import Cosound, Listener, Sound
 from core.utils import add_card, close_modal, get_artist, show_modal
+from dashboard.permissions import operable_players
 from app.utils import serialize_mix
 from login.views import login_modal
 from library.forms import NewSoundForm
@@ -338,7 +339,8 @@ def library_tag_search(request):
     """
     if not request.htmx:
         return HttpResponse("Request Denied.")
-    if get_artist(request.user) is None:
+    # Artists tag new sounds here; player managers tag theirs on PLAYING.
+    if get_artist(request.user) is None and not operable_players(request.user).exists():
         return HttpResponse("Request Denied.", status=403)
 
     from django.contrib.contenttypes.models import ContentType

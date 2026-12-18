@@ -253,10 +253,11 @@ class DashboardTests(TestCase):
         self.assertEqual(snapshot["mix"], [
             {"sound_id": self.other_sound.pk, "title": "River", "gain": 0.22,
              "artist": "Old credit", "artwork_url": "", "flavor": "", "tags": "Unknown",
-             "published": True, "saved": False},
+             "published": True, "saved": False, "editable": False},
             {"sound_id": self.sound.pk, "title": "Rain", "gain": 0.67,
              "artist": "Composer", "artwork_url": "/media/art/rain.png",
-             "flavor": "A summer shower", "tags": "Forest", "published": True, "saved": True},
+             "flavor": "A summer shower", "tags": "Forest", "published": True, "saved": True,
+             "editable": False},
         ])
         room = snapshot["room"]
         group, stale = room["speakers"]

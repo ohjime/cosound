@@ -30,6 +30,21 @@ def sound_card_info(player, sound, *, empty_tags=""):
     }
 
 
+def can_edit_sound(player, sound):
+    """A player may change the sounds its manager uploaded."""
+    return sound.created_by_id is not None and sound.created_by_id == player.manager.user_id
+
+
+def edit_info(player, sound):
+    if not can_edit_sound(player, sound):
+        return {"editable": False}
+    # An artist's credit belongs to their profile, not to one sound.
+    return {
+        "editable": True, "artist_editable": not sound.artist_id,
+        "tag_list": [tag.name for tag in sound.tags.all()],
+    }
+
+
 def sound_credits(sound):
     """Only return public attribution fields, never original download links."""
     return [
@@ -64,6 +79,7 @@ def _operator_mix(player):
             **({"credits": credits} if credits else {}),
             "published": public,
             "saved": public and sound.saved,
+            **edit_info(player, sound),
         })
     return mix
 

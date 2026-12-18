@@ -13,7 +13,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from app.sound_links import private_storage_url
 from core.eligibility import eligible_sounds
-from core.models import Player
+from core.models import Player, Sound
 from core.renderer import render_markdown
 from library.forms import NewSoundForm
 from library.uploads import UploadUnavailable, prepared_sound
@@ -22,7 +22,7 @@ from media_search.views import media_search_context
 
 from .events import notify_dashboard
 from .permissions import can_operate
-from .state import build_player_state, sound_card_info, sound_credits
+from .state import build_player_state, can_edit_sound, edit_info, sound_card_info, sound_credits
 from .views import dashboard_required, render_tab
 from .views_playing import MAX_MANUAL_LAYERS, _apply, _discussion, _expected, _mix_choices
 
@@ -74,6 +74,68 @@ class MixConflict(Exception):
 class PrivateSoundForm(NewSoundForm):
     artist = forms.CharField(max_length=255, required=False)
     tags = forms.CharField(max_length=350, required=False)
+
+
+class SoundEditForm(forms.Form):
+    """The words and artwork a player's manager may change on their own sound."""
+    title = forms.CharField(max_length=255)
+    artist = forms.CharField(max_length=255, required=False)
+    flavor = forms.CharField(max_length=200, required=False)
+    tags = forms.CharField(max_length=350, required=False)
+    art = forms.ImageField(required=False)
+
+    clean_art = NewSoundForm.clean_art
+    clean_tags = NewSoundForm.clean_tags
+
+
+@dashboard_required
+@require_POST
+def edit(request, player, sound_id):
+    """Save words and artwork. The audio is baked, so a new take is a new sound."""
+    if not 0 < sound_id < 2**63:
+        raise Http404
+    form = SoundEditForm(request.POST, request.FILES)
+    if not form.is_valid():
+        field, errors = next(iter(form.errors.items()))
+        label = "" if field == "__all__" else f"{field.capitalize()}: "
+        return JsonResponse({"error": f"{label}{errors[0]}"}, status=400)
+    data = form.cleaned_data
+    stored = None
+    try:
+        with transaction.atomic():
+            sound = get_object_or_404(
+                Sound.objects.select_for_update().filter(created_by_id=player.manager.user_id), pk=sound_id,
+            )
+            if not can_edit_sound(player, sound):
+                raise Http404
+            sound.title = data["title"]
+            sound.flavor = data["flavor"]
+            if not sound.artist_id:
+                sound.artist_legacy = data["artist"] or player.manager.name
+            if data["art"]:
+                replaced = sound.art.name or None
+                try:
+                    sound.art.save(data["art"].name, data["art"], save=False)
+                except Exception as error:
+                    raise UploadUnavailable("Storage unavailable. Please retry.") from error
+                stored = sound.art.name
+                if replaced:
+                    storage = sound.art.storage
+                    transaction.on_commit(lambda: storage.delete(replaced))
+            sound.save()
+            sound.tags.set(data["tags"])
+            notify_dashboard(player.pk, "mix")
+    except UploadUnavailable as error:
+        return JsonResponse({"error": str(error)}, status=503)
+    except Exception:
+        # The row rolled back, so the new artwork belongs to nothing.
+        if stored:
+            sound.art.storage.delete(stored)
+        raise
+    return JsonResponse({"sound": {
+        "id": sound.pk, **sound_card_info(player, sound), "flavor": sound.flavor or "",
+        **edit_info(player, sound),
+    }})
 
 
 @dashboard_required

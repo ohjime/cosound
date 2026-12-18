@@ -24,6 +24,7 @@ from core.models import (
 )
 from core.player_events import publish_current_mix
 from core.predict import Algorithm, random_predictor, stable_preference_predictor
+from dashboard.state import build_player_state, edit_info as edit_info_for
 from dashboard.views_playing import _expected
 from library.test_new_sounds import png_upload, stored_audio, tone_upload
 from receivers.models import Receiver
@@ -93,6 +94,57 @@ class LibraryTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("no-store", response["Cache-Control"])
         return response.json()
+
+    def test_manager_edits_words_and_artwork_of_sounds_they_created(self):
+        sound = self.make()
+        rows = {row["sound_id"]: row for row in build_player_state(self.player)["mix"]}
+        self.assertEqual(
+            (rows[sound.pk]["editable"], rows[sound.pk]["artist_editable"], rows[sound.pk]["tag_list"]), (True, True, []),
+        )
+        edit_url = self.url("library-edit", sound.pk)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(edit_url, {
+                "title": "Low tide", "artist": "Harbour", "flavor": "Slack water.",
+                "tags": "Sea\nsea\nTide", "art": png_upload(),
+            })
+        self.assertEqual(response.status_code, 200, response.content[:250])
+        sound.refresh_from_db()
+        self.assertEqual((sound.title, sound.artist_legacy, sound.flavor), ("Low tide", "Harbour", "Slack water."))
+        self.assertCountEqual(sound.tags.names(), ["Sea", "Tide"])
+        self.assertCountEqual(response.json()["sound"]["tag_list"], ["Sea", "Tide"])
+        first_art = sound.art.name
+        self.assertTrue(first_art)
+
+        # New artwork replaces the old file once the row commits.
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.client.post(edit_url, {"title": "Low tide", "art": png_upload()}).status_code, 200)
+        sound.refresh_from_db()
+        self.assertNotEqual(sound.art.name, first_art)
+        self.assertFalse(sound.art.storage.exists(first_art))
+        self.assertEqual(sound.artist_legacy, "The venue")
+
+        # The manager's own artist upload is editable, but not its artist credit.
+        own = Sound.objects.create(
+            title="Mine", file="sounds/mine.flac", embeddings=[0] * 5, published=True, created_by=self.user,
+            artist=Artist.objects.create(user=self.user, name="Maker"),
+        )
+        self.assertEqual(self.client.post(self.url("library-edit", own.pk), {"title": "Mine too", "artist": "Else"}).status_code, 200)
+        own.refresh_from_db()
+        self.assertEqual((own.title, own.artist_name), ("Mine too", "Maker"))
+
+        # Sounds without a creator, or made by another account, stay as they are.
+        theirs = Sound.objects.create(title="Theirs", file="sounds/theirs.flac", embeddings=[0] * 5, created_by=self.other)
+        for target in (self.public, theirs):
+            self.assertEqual(self.client.post(self.url("library-edit", target.pk), {"title": "Mine"}).status_code, 404)
+        self.player.program.collection.add(self.public)
+        self.assertFalse(edit_info_for(self.player, self.public)["editable"])
+        self.assertEqual(self.client.post(edit_url, {"title": ""}).status_code, 400)
+        self.assertEqual(self.client.get(edit_url).status_code, 405)
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.post(edit_url, {"title": "Taken"}).status_code, 404)
+        self.assertEqual(self.client.post(self.url("library-edit", sound.pk, player=self.foreign), {"title": "Taken"}).status_code, 404)
+        sound.refresh_from_db()
+        self.assertEqual(sound.title, "Low tide")
 
     def test_create_trim_check_load_remove_and_keep(self):
         self.assertFalse(Artist.objects.exists())

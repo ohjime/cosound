@@ -300,8 +300,14 @@ class TagSearchTests(TestCase):
             reverse("library:tag_search"), params, HTTP_HX_REQUEST="true"
         )
 
-    def test_only_artists_may_search(self):
+    def test_only_artists_and_player_managers_may_search(self):
         self.assertEqual(self.search(q="rain").status_code, 403)
+        listener = get_user_model().objects.create_user(username="tag-listener", email="tag-listener@example.com")
+        self.client.force_login(listener)
+        self.assertEqual(self.search(q="rain").status_code, 403)
+        # A manager tags their own sounds on PLAYING without an artist profile.
+        Player.objects.create(manager=Manager.objects.create(user=listener, name="Venue"), name="Atrium")
+        self.assertContains(self.search(q="rain"), "Rainforest")
 
     def test_offers_existing_tags_and_no_new_tag_offer_on_an_exact_match(self):
         self.client.force_login(self.user)

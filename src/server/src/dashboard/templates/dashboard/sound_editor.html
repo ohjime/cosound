@@ -1,77 +1,77 @@
 <!-- Mount the editor only on request. Its preview has a separate audio store
-     so that the room card can still receive real-time changes underneath. -->
-<div data-sound-editor class="mx-auto mt-4 mb-8 w-full max-w-80" hidden></div>
+     so that the room card can still receive real-time changes underneath.
+     The form is itself a keyed card, so PLAYING can draw it onto the room's
+     deck. LIBRARY has no card to stack on and draws it onto this empty deck. -->
+<div data-sound-editor class="mx-auto mt-4 mb-8 w-full max-w-80" hidden><c-core-deck depth_transition_ms="0"></c-core-deck></div>
 <template data-editor-template>
-    <form data-create data-artist="{{ player.manager.name }}" action="{% url 'dashboard:library-create' player.pk %}" data-import-url="{% url 'dashboard:media-import' player.pk %}" method="post" enctype="multipart/form-data">
+    <form data-create data-core-card data-card-key="create" class="relative z-10 col-start-1 row-start-1 w-full min-w-0" data-artist="{{ player.manager.name }}" action="{% url 'dashboard:library-create' player.pk %}" data-import-url="{% url 'dashboard:media-import' player.pk %}" method="post" enctype="multipart/form-data">
         {% csrf_token %}
         <input type="file" name="file" accept=".wav,.flac,.ogg,.mp3,.aif,.aiff" hidden />
         <input type="file" name="art" accept="image/*" hidden />
         <fieldset class="min-w-0" x-data="{ get draft() { return $store.soundDraft } }">
-            <c-core-deck depth_transition_ms="0">
-                <c-core-mix-card variant="editor">
-                    <c-slot name="layer_dock">
-                        <span class="absolute top-0 left-4 z-20 -translate-y-1/2 rounded-md bg-neutral px-3 py-1.5 font-mono text-xs font-bold tracking-widest text-white uppercase ring-4 ring-neutral-content/70">
-                            New sound
-                        </span>
-                    </c-slot>
-                    <c-slot name="art">
-                        <div class="relative isolate h-full w-full">
-                            <template x-for="(layer, index) in draft.layers" :key="layer.sound_id">
-                                <div class="absolute inset-0">
-                                    <c-core-sound-new-layer name="soundDraft" />
-                                    <template x-if="!layer.isDraft && layer.settingsOpen">
-                                        <c-core-sound-layer-settings loop_only="true" name="soundDraft" />
-                                    </template>
-                                </div>
-                            </template>
-                            <div x-show="!draft.currentLayer.settingsOpen" class="absolute inset-0 z-10 font-serif italic text-white">
-                                <label class="absolute inset-x-3 top-7 flex items-center gap-1 rounded bg-black/20 px-1.5 py-1 focus-within:bg-black/60 focus-within:ring-1">
-                                    <input type="text" aria-label="Sound title" name="title" placeholder="New sound" maxlength="255" required
-                                           class="min-w-0 flex-1 bg-transparent text-lg leading-tight font-bold italic text-white outline-none placeholder:text-white/70"
-                                           @input="draft.updateLayer(0, { sound_title: $el.value })" />
-                                    <c-icons.edit class="size-4 shrink-0 text-white/70" />
-                                </label>
-                                <div class="absolute bottom-3 left-3 flex flex-col gap-2">
-                                    <button type="button" data-choose-media="artwork" aria-label="Artwork" title="Artwork" class="relative btn btn-circle btn-sm border-white/20 bg-black/50 text-white backdrop-blur-sm hover:bg-black/80">
-                                        <c-icons.image class="size-4" />
-                                        <c-icons.check-circle data-has-art hidden class="absolute -top-1 -right-1 size-3 rounded-full bg-white text-green-600" />
-                                    </button>
-                                    <button type="button" data-choose-media="sound" aria-label="Sound" title="Sound" class="relative btn btn-circle btn-sm border-white/20 bg-black/50 text-white backdrop-blur-sm hover:bg-black/80">
-                                        <c-icons.sound class="size-4" />
-                                        <c-icons.check-circle data-has-file hidden class="absolute -top-1 -right-1 size-3 rounded-full bg-white text-green-600" />
-                                    </button>
-                                </div>
-                                <label class="absolute right-3 bottom-3 flex w-2/3 items-center gap-1.5 rounded bg-black/20 px-1.5 py-1 focus-within:bg-black/60 focus-within:ring-1">
-                                    <input type="text" name="artist" maxlength="255" aria-label="Artist" value="{{ player.manager.name }}" placeholder="Artist" class="min-w-0 flex-1 bg-transparent text-right text-sm italic outline-none placeholder:text-white/70" />
-                                    <c-icons.edit class="size-3 shrink-0 opacity-70" />
-                                </label>
+            <c-core-mix-card variant="editor">
+                <c-slot name="layer_dock">
+                    <span class="absolute top-0 left-4 z-20 -translate-y-1/2 rounded-md bg-neutral px-3 py-1.5 font-mono text-xs font-bold tracking-widest text-white uppercase ring-4 ring-neutral-content/70">
+                        New sound
+                    </span>
+                </c-slot>
+                <c-slot name="art">
+                    <div class="relative isolate h-full w-full">
+                        <template x-for="(layer, index) in draft.layers" :key="layer.sound_id">
+                            <div class="absolute inset-0">
+                                <c-core-sound-new-layer name="soundDraft" />
+                                <template x-if="!layer.isDraft && layer.settingsOpen">
+                                    <c-core-sound-layer-settings loop_only="true" name="soundDraft" />
+                                </template>
                             </div>
-                        </div>
-                    </c-slot>
-                    <c-slot name="strip">
-                        <div class="flex h-14 items-center justify-center gap-2 px-2">
-                            <button type="button" data-loop class="btn btn-xs rounded-full border-white/15 bg-black/20 text-white disabled:text-white/55" :disabled="draft.currentIsDraft || draft.tracksLoading || draft.external"
-                                    @click="draft.toggleSettings(0)" x-text="draft.currentLayer.settingsOpen ? 'Show artwork' : 'Loop check'"></button>
-                            <button type="button" data-preview class="btn btn-xs rounded-full border-white/15 bg-black/20 text-white disabled:text-white/55" :disabled="draft.external ? !draft.externalPreview : draft.currentIsDraft || draft.tracksLoading"
-                                    x-text="(draft.external ? draft.previewing : draft.started && !draft.paused) ? 'Pause preview' : 'Preview'"></button>
-                        </div>
-                    </c-slot>
-                    <c-slot name="story">
-                        <div class="flex flex-col gap-1 font-serif text-black">
-                            <label class="flex items-center gap-1 py-1 text-xs font-bold">[
-                                <input name="tags" type="text" aria-label="Tags" placeholder="Add tags, e.g. rain, wind" maxlength="350" class="min-w-0 flex-1 bg-transparent outline-none placeholder:text-black/60 focus:underline" />
-                                ]
+                        </template>
+                        <div x-show="!draft.currentLayer.settingsOpen" class="absolute inset-0 z-10 font-serif italic text-white">
+                            <label class="absolute inset-x-3 top-7 flex items-center gap-1 rounded bg-black/20 px-1.5 py-1 focus-within:bg-black/60 focus-within:ring-1">
+                                <input type="text" aria-label="Sound title" name="title" placeholder="New sound" maxlength="255" required
+                                       class="min-w-0 flex-1 bg-transparent text-lg leading-tight font-bold italic text-white outline-none placeholder:text-white/70"
+                                       @input="draft.updateLayer(0, { sound_title: $el.value })" />
+                                <c-icons.edit class="size-4 shrink-0 text-white/70" />
                             </label>
-                            <textarea name="flavor" aria-label="Story" rows="3" maxlength="200" class="h-10 w-full resize-none rounded-xs bg-transparent text-[8pt] leading-4 italic outline-none placeholder:text-black/60 focus:bg-white/20" placeholder="Type a story for this sound"></textarea>
-                            <div data-editor-credits class="flex flex-wrap gap-2 pb-4 text-[10px] leading-snug wrap-anywhere empty:hidden"></div>
+                            <div class="absolute bottom-3 left-3 flex flex-col gap-2">
+                                <button type="button" data-choose-media="artwork" aria-label="Artwork" title="Artwork" class="relative btn btn-circle btn-sm border-white/20 bg-black/50 text-white backdrop-blur-sm hover:bg-black/80">
+                                    <c-icons.image class="size-4" />
+                                    <c-icons.check-circle data-has-art hidden class="absolute -top-1 -right-1 size-3 rounded-full bg-white text-green-600" />
+                                </button>
+                                <button type="button" data-choose-media="sound" aria-label="Sound" title="Sound" class="relative btn btn-circle btn-sm border-white/20 bg-black/50 text-white backdrop-blur-sm hover:bg-black/80">
+                                    <c-icons.sound class="size-4" />
+                                    <c-icons.check-circle data-has-file hidden class="absolute -top-1 -right-1 size-3 rounded-full bg-white text-green-600" />
+                                </button>
+                            </div>
+                            <label class="absolute right-3 bottom-3 flex w-2/3 items-center gap-1.5 rounded bg-black/20 px-1.5 py-1 focus-within:bg-black/60 focus-within:ring-1">
+                                <input type="text" name="artist" maxlength="255" aria-label="Artist" value="{{ player.manager.name }}" placeholder="Artist" class="min-w-0 flex-1 bg-transparent text-right text-sm italic outline-none placeholder:text-white/70" />
+                                <c-icons.edit class="size-3 shrink-0 opacity-70" />
+                            </label>
                         </div>
-                    </c-slot>
-                    <div class="join w-full">
-                        <button type="button" data-editor-cancel class="btn btn-sm join-item btn-soft rounded-tl-2xl rounded-bl-none">Cancel</button>
-                        <button type="submit" value="add" class="btn btn-sm join-item btn-primary min-w-0 flex-1 rounded-tr-2xl rounded-br-none px-1 text-xs">Create &amp; add to mix</button>
                     </div>
-                </c-core-mix-card>
-            </c-core-deck>
+                </c-slot>
+                <c-slot name="strip">
+                    <div class="flex h-14 items-center justify-center gap-2 px-2">
+                        <button type="button" data-loop class="btn btn-xs rounded-full border-white/15 bg-black/20 text-white disabled:text-white/55" :disabled="draft.currentIsDraft || draft.tracksLoading || draft.external"
+                                @click="draft.toggleSettings(0)" x-text="draft.currentLayer.settingsOpen ? 'Show artwork' : 'Loop check'"></button>
+                        <button type="button" data-preview class="btn btn-xs rounded-full border-white/15 bg-black/20 text-white disabled:text-white/55" :disabled="draft.external ? !draft.externalPreview : draft.currentIsDraft || draft.tracksLoading"
+                                x-text="(draft.external ? draft.previewing : draft.started && !draft.paused) ? 'Pause preview' : 'Preview'"></button>
+                    </div>
+                </c-slot>
+                <c-slot name="story">
+                    <div class="flex flex-col gap-1 font-serif text-black">
+                        <label class="flex items-center gap-1 py-1 text-xs font-bold">[
+                            <input name="tags" type="text" aria-label="Tags" placeholder="Add tags, e.g. rain, wind" maxlength="350" class="min-w-0 flex-1 bg-transparent outline-none placeholder:text-black/60 focus:underline" />
+                            ]
+                        </label>
+                        <textarea name="flavor" aria-label="Story" rows="3" maxlength="200" class="h-10 w-full resize-none rounded-xs bg-transparent text-[8pt] leading-4 italic outline-none placeholder:text-black/60 focus:bg-white/20" placeholder="Type a story for this sound"></textarea>
+                        <div data-editor-credits class="flex flex-wrap gap-2 pb-4 text-[10px] leading-snug wrap-anywhere empty:hidden"></div>
+                    </div>
+                </c-slot>
+                <div class="join w-full">
+                    <button type="button" data-editor-cancel class="btn btn-sm join-item btn-soft rounded-tl-2xl rounded-bl-none">Cancel</button>
+                    <button type="submit" value="add" class="btn btn-sm join-item btn-primary min-w-0 flex-1 rounded-tr-2xl rounded-br-none px-1 text-xs">Create &amp; add to mix</button>
+                </div>
+            </c-core-mix-card>
             <div class="mt-4 text-center">
                 <button type="submit" class="btn btn-ghost btn-sm underline underline-offset-2" value="save">Create only</button>
                 <p class="mt-1 text-xs leading-relaxed text-base-content/75">Private to {{ player.name }}. Playback requires individual receiver credentials. Trim uploads to {{ max_seconds }} seconds or less.</p>

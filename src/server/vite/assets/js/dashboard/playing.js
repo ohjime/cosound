@@ -192,6 +192,11 @@ function revealGain(card) {
     ], { duration: 760, delay: 240, fill: 'backwards' });
 }
 
+// The maker's exit (150 ms) plus the deck's depth transition (200 ms).
+const STACK_SETTLE_MS = 450;
+// The room's own cards, not a maker drawn on top of them.
+const BASE_CARDS = ':is([data-live-mix], [data-empty-mix]) > div > [data-core-card]:not([data-create])';
+
 export function mountPlaying(panel, store) {
     const root = panel.querySelector('[data-playing]');
     const card = root.querySelector('[data-room-card]');
@@ -254,8 +259,13 @@ export function mountPlaying(panel, store) {
     const room = Alpine.store('soundLayers');
     const editor = mountSoundEditor(root, {
         submit: (...args) => commands.run(snapshot, ...args),
+        place(form) {
+            card.dataset.stacking = '';
+            roomDeck().append(form);
+        },
         closed() {
-            card.style.removeProperty('display');
+            // Let the maker slide off and the room's card settle first.
+            setTimeout(() => { if (!editor.active) delete card.dataset.stacking; }, STACK_SETTLE_MS);
             controls();
             window.dispatchEvent(new CustomEvent('carousel-goto', { detail: room.currentIndex }));
         },
@@ -290,7 +300,6 @@ export function mountPlaying(panel, store) {
         add: openPicker,
         create() {
             if (stale || commands.busy) return;
-            card.style.display = 'none';
             editor.open();
             controls();
         },
@@ -339,7 +348,9 @@ export function mountPlaying(panel, store) {
         updateAlgorithm(player, commands.busy);
         // Keep the status accessible while the new deck mounts behind it.
         // Ordinary gain writes must retain pointer capture and keyboard focus.
-        card.inert = !waking && Boolean(stale || commands.editingMix);
+        // An open maker stays usable; only the room's card waits behind it.
+        card.inert = !editor.active && !waking && Boolean(stale || commands.editingMix);
+        for (const base of card.querySelectorAll(BASE_CARDS)) base.inert = editor.active;
         const live = card.querySelector('[data-live-mix]');
         if (live) live.inert = waking;
         if (!picker.open) return;
@@ -358,6 +369,18 @@ export function mountPlaying(panel, store) {
         controls();
     }
 
+    function roomDeck() {
+        return (card.querySelector('[data-live-mix]') || card.querySelector('[data-empty-mix]')).firstElementChild;
+    }
+
+    // An open maker follows the room between its live and sleeping decks.
+    // It must leave the live deck before that deck is destroyed.
+    function keepEditor() {
+        const form = editor.element;
+        const deck = roomDeck();
+        if (form && form.parentElement !== deck) Alpine.mutateDom(() => deck.append(form));
+    }
+
     let firstCard = true;
     function syncCard() {
         // Socket, POST refresh and local manual drafts can all beat the
@@ -368,7 +391,10 @@ export function mountPlaying(panel, store) {
             editingEmpty: snapshot.player.editing_empty,
             paused: snapshot.player.can_resume, draft: id => commands.draft(id),
         });
+        const form = editor.element;
+        if (room.isEmpty && form) Alpine.mutateDom(() => card.querySelector('[data-empty-mix]').firstElementChild.append(form));
         displayRoom(card, room, Alpine, !firstCard);
+        keepEditor();
         firstCard = false;
         if (index !== null) window.dispatchEvent(new CustomEvent('carousel-goto', { detail: index }));
     }
@@ -381,12 +407,15 @@ export function mountPlaying(panel, store) {
     card.addEventListener('keydown', () => gainIntro?.cancel(), { ...options, capture: true });
     card.addEventListener('pointerdown', event => {
         gainIntro?.cancel();
+        if (event.target.closest('[data-create]')) return;
         if (event.target.closest('[role=slider]') && !stale && !commands.editingMix) commands.beginDrag(snapshot);
     }, { ...options, capture: true });
     document.addEventListener('pointerup', commands.endDrag, options);
     document.addEventListener('pointercancel', commands.endDrag, options);
     card.addEventListener('click', event => {
         // Don't let an optimistic mute or volume step race a fader write.
+        // The maker on top guards its own controls.
+        if (event.target.closest('[data-create]')) return;
         if (stale || commands.busy) {
             event.preventDefault();
             event.stopImmediatePropagation();

@@ -24,23 +24,26 @@
                 </span>
             </button>
         </fieldset>
-        <div data-room-card inert class="relative mb-10 mt-4 flex w-full flex-col items-center [&_#card-figure]:grid-cols-1 [&_#card-figure]:grid-rows-1">
+        <div data-room-card inert class="relative mb-10 mt-4 flex w-full flex-col items-center transition-[margin] duration-200 ease-out data-[stacking]:mt-10 [&_#card-figure]:grid-cols-1 [&_#card-figure]:grid-rows-1">
             <c-core-wake-overlay />
             <template data-room-template>
-                <div data-live-mix class="w-full max-w-80">
-                    <c-core-deck>
+                <div data-live-mix class="w-full max-w-80 [&>div>[data-core-card]]:self-start">
+                    <c-core-deck depth_translate_y="36">
                         <c-explore-cosound-card room="true" />
                     </c-core-deck>
                 </div>
             </template>
-            <div data-empty-mix class="w-full max-w-80">
-                <c-core-deck>
+            <div data-empty-mix class="w-full max-w-80 [&>div>[data-core-card]]:self-start">
+                <c-core-deck depth_translate_y="36">
                     <c-core-sleep-card room="true">
                         <button type="button" data-action="activate" class="btn btn-sm btn-soft w-full rounded-t-2xl rounded-b-none font-extrabold uppercase" disabled>Wake up</button>
                     </c-core-sleep-card>
                 </c-core-deck>
             </div>
         </div>
+        <!-- Create draws the maker onto whichever deck shows the room, so the
+             room's card waits behind it. Cards keep their own height there:
+             the maker's form also carries the "Create only" row. -->
         {% include "dashboard/sound_editor.html" %}
     </div>
     <p data-command-status role="status" class="sr-only mx-auto mt-2 max-w-md text-pretty text-center text-sm font-medium text-error empty:hidden"></p>

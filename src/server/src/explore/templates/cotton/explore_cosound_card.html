@@ -26,13 +26,13 @@ The `isEmpty` guards mirror the library card's. A published post always has laye
 reads `currentLayer.gain` unguarded, so the card must survive a cosound whose
 layers were deleted underneath it rather than throw on render.
 -->
-<c-core-mix-card>
+<c-core-mix-card :room="room">
     <c-slot name="card_loader"><c-core-sound-loading /></c-slot>
     <c-slot name="layer_dock">
         <c-core-sound-indicator-dock>
             <c-core-sound-card-header>
                 <template x-if="!$store.soundLayers.isEmpty">
-                    <c-core-sound-indicator :question_mark_for_empty="room" />
+                    <c-core-sound-indicator :question_mark_for_empty="room" :room="room" />
                 </template>
             </c-core-sound-card-header>
         </c-core-sound-indicator-dock>
@@ -46,12 +46,12 @@ layers were deleted underneath it rather than throw on render.
     </c-slot>
     <c-slot name="arrows">
         <template x-if="!$store.soundLayers.isEmpty">
-            <div class="contents"><c-core-sound-arrows /></div>
+            <div class="contents"><c-core-sound-arrows :room="room" /></div>
         </template>
     </c-slot>
     <c-slot name="strip">
         <template x-if="!$store.soundLayers.isEmpty">
-            <c-core-sound-slider />
+            <c-core-sound-slider :room="room" />
         </template>
     </c-slot>
     <c-slot name="story"><c-core-sound-card-body>

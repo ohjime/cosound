@@ -132,10 +132,10 @@ export function createRoomLayersStore(actions, { maxLayers = MAX_LAYERS } = {}) 
             return false;
         },
         get canSave() {
-            return this.layers.length > 0 && !this.currentIsDraft;
+            return this.savableLayers.length > 0;
         },
         get saveBlockedReason() {
-            return this.layers.length ? '' : "Can't save empty Cosound.";
+            return this.canSave ? '' : "Can't save empty Cosound.";
         },
         get saveLayers() {
             return this.layers.filter(inRoom).map(layer => ({
@@ -165,7 +165,10 @@ export function createRoomLayersStore(actions, { maxLayers = MAX_LAYERS } = {}) 
             }
         },
 
+        allowChange() { return actions.changeAllowed?.() ?? true; },
+
         setGain(layer, value) {
+            if (!this.allowChange()) return;
             if (layer?.isNew) return this.local?.setGain(this.local.layers[0], value);
             if (!inRoom(layer)) return;
             if (!layer.isolated && this.anyIsolated()) this.clearIsolation();
@@ -174,6 +177,7 @@ export function createRoomLayersStore(actions, { maxLayers = MAX_LAYERS } = {}) 
             actions.gain(layer.sound_id, layer.gain / 100);
         },
         toggleMute(layer) {
+            if (!this.allowChange()) return;
             if (layer?.isNew) return this.local?.toggleMute(this.local.layers[0]);
             if (!inRoom(layer)) return;
             if (layer.mute && !layer.isolated && this.anyIsolated()) this.clearIsolation();
@@ -184,6 +188,7 @@ export function createRoomLayersStore(actions, { maxLayers = MAX_LAYERS } = {}) 
             );
         },
         toggleIsolate(layer) {
+            if (!this.allowChange()) return;
             if (!inRoom(layer)) return;
             const gains = {};
             if (layer.isolated) {
@@ -214,6 +219,7 @@ export function createRoomLayersStore(actions, { maxLayers = MAX_LAYERS } = {}) 
             return actions.gains(gains, 'Scheduled solo.');
         },
         _shift(delta, message) {
+            if (!this.allowChange()) return;
             const gains = {};
             for (const layer of this.layers) {
                 if (!inRoom(layer) || this.isSilenced(layer)) continue;
@@ -250,11 +256,12 @@ export function createRoomLayersStore(actions, { maxLayers = MAX_LAYERS } = {}) 
         },
         playAll() {},
         initialize() {},
-        chooseSound() { actions.add(); },
+        chooseSound() { if (this.allowChange()) actions.add(); },
 
         // Make the blank slot a new sound, exactly as the LIBRARY tab does,
         // backed by a one-layer engine that previews it in this browser.
         createSound() {
+            if (!this.allowChange()) return;
             if (!this.currentIsDraft || this.local || !actions.localStore) return;
             const index = this.currentIndex;
             this.local = actions.localStore();
@@ -395,6 +402,7 @@ export function createRoomLayersStore(actions, { maxLayers = MAX_LAYERS } = {}) 
         // One local slot follows the real mix. Never schedule it or send
         // its id in a batch of fader changes.
         async addBlankLayer() {
+            if (!this.allowChange()) return;
             if (this.isEmpty || !this.canAddLayer) return;
             this.layers.push(normalizeUiLayer({
                 ...makeDraftLayer(), flavor: 'Choose a sound or create one for this layer.',
@@ -403,6 +411,7 @@ export function createRoomLayersStore(actions, { maxLayers = MAX_LAYERS } = {}) 
             return this.currentLayer;
         },
         removeLayer(index) {
+            if (!this.allowChange()) return;
             const layer = this.layers[index];
             if (layer?.isNew) return this.discardLocal();
             if (layer?.isDraft && this.layers.length > 1) {

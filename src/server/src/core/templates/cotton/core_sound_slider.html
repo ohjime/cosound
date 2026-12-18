@@ -1,3 +1,4 @@
+<c-vars room="" />
 <!--
 The fader, with mute on its left and solo on its right.
 
@@ -29,7 +30,8 @@ slider has to sit through that on every page that mounts it.
         </button>
     </div>
     <!-- djlint:off -->
-    <div class="w-full min-w-0 px-2 py-6 select-none touch-none"
+    <div class="w-full min-w-0 px-2 py-6 select-none touch-none {% if room %}tooltip tooltip-top{% endif %}"
+         {% if room %}:data-tip="_disabled() ? null : 'Volume: ' + Math.round(display) + '%'" :class="{ 'tooltip-open': dragging }"{% endif %}
         x-data="{
             display: 0,
             dragging: false,
@@ -57,6 +59,7 @@ slider has to sit through that on every page that mounts it.
                 return Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
             },
             _set(v) {
+                {% if room %}if (!$store.soundLayers.allowChange()) return;{% endif %}
                 cancelAnimationFrame(this._raf);
                 this.display = v;
                 $store.soundLayers.setGain($store.soundLayers.currentLayer, v);
@@ -74,6 +77,7 @@ slider has to sit through that on every page that mounts it.
             },
             beginDrag(e) {
                 if (this._disabled()) return;
+                {% if room %}if (!$store.soundLayers.allowChange()) return;{% endif %}
                 this.dragging = true;
                 this.moved = false;
                 this._startX = e.clientX;

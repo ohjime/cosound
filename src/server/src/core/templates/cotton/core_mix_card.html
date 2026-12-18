@@ -18,7 +18,7 @@
             </div>
             <div class="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-neutral-content/80 to-transparent rounded-b-2xl"></div>
         </div>
-        <div {% if variant == "vote" %}data-vote-transport{% elif variant == "sleep" %}data-sleep-transport{% endif %}
+        <div {% if room %}data-room-transport{% endif %} {% if variant == "vote" %}data-vote-transport{% elif variant == "sleep" %}data-sleep-transport{% endif %}
              class="absolute z-10 bottom-0 left-1/2 -translate-x-1/2 ring-6 ring-[#2d2d2d]/60 drop-shadow-2xl flex justify-center rounded-t-2xl bg-base-100 {% if variant == 'player' %}w-fit{% elif room %}w-40.5{% else %}w-56 max-w-[calc(100%-1rem)]{% endif %}">
             {{ slot }}
         </div>

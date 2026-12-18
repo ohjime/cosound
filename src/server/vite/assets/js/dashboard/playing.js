@@ -38,7 +38,7 @@ export function playingCommands({ post, refresh, changed, report, saved, conflic
                 report(body.error || 'Change rejected. Refresh the page and try again.', true);
             } else {
                 expected = body.expected;
-                if (body.saved_mix) saved(body.saved_mix);
+                if (body.saved_mix) saved?.(body.saved_mix);
                 report(command.message);
                 return body;
             }
@@ -210,6 +210,32 @@ export function mountPlaying(panel, store) {
     let snapshot, stale, gainIntro, covering;
     const activate = action('activate');
     const sleepButton = action('sleep');
+    const sleepTip = root.querySelector('[data-sleep-tip]');
+    const algorithmTip = root.querySelector('[data-algorithm-tip]');
+    const manualGuidance = root.querySelector('[data-manual-guidance]');
+    let guidanceTimer;
+    function hideGuidance() {
+        clearTimeout(guidanceTimer);
+        manualGuidance.hidden = true;
+    }
+    function changeAllowed() {
+        if (stale || snapshot.sleeping) return false;
+        if (snapshot.player.control_mode === 'operator') return true;
+        delete algorithmTip.dataset.tip;
+        manualGuidance.hidden = false;
+        clearTimeout(guidanceTimer);
+        guidanceTimer = setTimeout(() => {
+            hideGuidance();
+            controls();
+        }, 6000);
+        return false;
+    }
+    const saveDialog = root.querySelector('[data-playing-save-dialog]');
+    const saveTitle = saveDialog.querySelector('[name=title]');
+    const saveSubmit = saveDialog.querySelector('[type=submit]');
+    const saveCancel = saveDialog.querySelector('[data-cancel-playing-save]');
+    const saveError = saveDialog.querySelector('[role=alert]');
+    let namingSnapshot, saving = false;
     const sleepDialog = root.querySelector('[data-sleep-dialog]');
     const confirmSleep = sleepDialog.querySelector('[data-confirm-sleep]');
     const cancelSleep = sleepDialog.querySelector('[data-cancel-sleep]');
@@ -230,6 +256,7 @@ export function mountPlaying(panel, store) {
     function say(message, error = false) {
         status.classList.toggle('sr-only', !error);
         status.textContent = message;
+        if (saving && saveDialog.open && error) saveError.textContent = message;
         if (sleepPending && sleepDialog.open) {
             sleepStatus.textContent = message;
             sleepStatus.classList.toggle('text-error', error);
@@ -255,7 +282,9 @@ export function mountPlaying(panel, store) {
 
     const urls = root.dataset;
     const run = (name, data, message = 'Scheduled mix change.') => {
-        if (!stale) return commands.run(snapshot, urls[name + 'Url'], data, message);
+        if (stale) return;
+        if (!['algorithm', 'wake', 'sleep'].includes(name) && !changeAllowed()) return;
+        return commands.run(snapshot, urls[name + 'Url'], data, message);
     };
     const { Alpine } = window;
     // A direct visit has a primed store. A swap from another section
@@ -282,6 +311,7 @@ export function mountPlaying(panel, store) {
     }
 
     async function saveSound(id, body) {
+        if (!changeAllowed()) return null;
         say('Saving changes…');
         try {
             const response = await fetch(urls.editUrl.replace('/sounds/0/', `/sounds/${id}/`), {
@@ -314,10 +344,11 @@ export function mountPlaying(panel, store) {
     }, options);
 
     room.connect({
+        changeAllowed,
         gain(id, value) {
             // The shared fader writes its local display first. During a
             // rejected drag restore the authoritative level on every move.
-            if (stale || !commands.gain(snapshot, urls.gainUrl, id, value)) syncCard();
+            if (!changeAllowed() || !commands.gain(snapshot, urls.gainUrl, id, value)) syncCard();
         },
         gains: (gains, message) => run('gains', { gains }, message),
         remove: sound_id => run('remove', { sound_id }),
@@ -329,7 +360,7 @@ export function mountPlaying(panel, store) {
             allowCreate: true, artistName: urls.artist || '', settleProgress: () => {},
         }),
         async upload(body, imported) {
-            if (stale) return null;
+            if (!changeAllowed()) return null;
             const result = await commands.run(snapshot, imported ? urls.importUrl : urls.createUrl, { upload: body },
                 'Sound created. Addition scheduled.');
             if (result?.sound) listSound(result.sound);
@@ -351,7 +382,7 @@ export function mountPlaying(panel, store) {
         controls();
         try {
             if (snapshot.player.can_resume) {
-                await run('resume', {}, 'Wake scheduled.');
+                await commands.run(snapshot, urls.resumeUrl, {}, 'Wake scheduled.');
             } else if (manual) {
                 // The blank layer is local. Adding a real sound starts the room.
                 store.blankRevision = snapshot.playback_sync.revision;
@@ -376,6 +407,7 @@ export function mountPlaying(panel, store) {
         const waking = !overlay.hidden;
         const locked = stale || commands.busy || waking;
         const sleeping = snapshot.sleeping;
+        toolbar.dataset.sleeping = String(sleeping);
         toolbar.disabled = locked || sleeping;
         activate.disabled = locked;
         const sleepLabel = sleeping
@@ -384,8 +416,14 @@ export function mountPlaying(panel, store) {
         sleepButton.classList.toggle('swap-active', !sleeping);
         sleepButton.setAttribute('aria-label', sleepLabel);
         sleepButton.disabled = locked || sleeping;
-        if (sleepButton.disabled) sleepButton.removeAttribute('title');
-        else sleepButton.title = 'Press to Sleep';
+        if (sleepButton.disabled) delete sleepTip.dataset.tip;
+        else sleepTip.dataset.tip = 'Press to Sleep';
+        if (sleeping || stale || player.control_mode === 'operator') hideGuidance();
+        if (toolbar.disabled || !manualGuidance.hidden) delete algorithmTip.dataset.tip;
+        else algorithmTip.dataset.tip = player.control_mode === 'operator'
+            ? 'Return to algorithmic control' : 'Turn on manual control';
+        saveSubmit.disabled = locked || saving;
+        saveCancel.disabled = saving;
         confirmSleep.disabled = locked || sleeping || sleepPending;
         cancelSleep.disabled = sleepPending;
         sleepManualNote.hidden = player.control_mode !== 'operator';
@@ -411,7 +449,7 @@ export function mountPlaying(panel, store) {
         controls();
     }
 
-    let firstCard = true;
+    let firstCard = true, previousSleeping, sleepEntrance;
     function syncCard() {
         // Socket, POST refresh and local manual drafts can all beat the
         // veil. Commit the latest snapshot once when it covers the card.
@@ -422,6 +460,19 @@ export function mountPlaying(panel, store) {
             paused: snapshot.player.can_resume, draft: id => commands.draft(id),
         });
         displayRoom(card, room, Alpine, !firstCard);
+        // The confirmed false-to-true edge includes pausing first, but a
+        // pause itself and the initial sleeping render never play this motion.
+        if (previousSleeping !== snapshot.sleeping) {
+            sleepEntrance?.cancel();
+            if (previousSleeping === false && snapshot.sleeping &&
+                !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                sleepEntrance = card.querySelector('[data-empty-mix]').animate(
+                    [{ transform: 'translateY(-7px) scale(.98)' }, { transform: 'translateY(0) scale(1)' }],
+                    { duration: 400, easing: 'cubic-bezier(.2,.7,.3,1)' },
+                );
+            }
+            previousSleeping = snapshot.sleeping;
+        }
         firstCard = false;
         if (index !== null) window.dispatchEvent(new CustomEvent('carousel-goto', { detail: index }));
     }
@@ -436,7 +487,7 @@ export function mountPlaying(panel, store) {
         gainIntro?.cancel();
         // A sound being made previews here; its sliders never touch the room.
         if (room.currentLayer?.isNew) return;
-        if (event.target.closest('[role=slider]') && !stale && !commands.editingMix) commands.beginDrag(snapshot);
+        if (event.target.closest('[role=slider]') && !commands.editingMix && changeAllowed()) commands.beginDrag(snapshot);
     }, { ...options, capture: true });
     document.addEventListener('pointerup', commands.endDrag, options);
     document.addEventListener('pointercancel', commands.endDrag, options);
@@ -454,6 +505,33 @@ export function mountPlaying(panel, store) {
         if (!choice || choice.disabled || stale) return;
         picker.close();
         run('add', { sound_id: Number(choice.dataset.addSound) }, 'Addition scheduled.');
+    }, options);
+    card.addEventListener('click', event => {
+        const button = event.target.closest('[data-action="save"]');
+        if (!button || button.disabled || !room.canSave || commands.busy || !changeAllowed()) return;
+        namingSnapshot = snapshot;
+        saveTitle.value = snapshot.player.name;
+        saveError.textContent = '';
+        window.showCoSoundModal(saveDialog);
+        saveTitle.select();
+    }, options);
+    saveCancel.addEventListener('click', () => saveDialog.close(), options);
+    saveDialog.addEventListener('cancel', event => {
+        if (saving) event.preventDefault();
+    }, options);
+    saveDialog.querySelector('form').addEventListener('submit', async event => {
+        event.preventDefault();
+        if (!namingSnapshot || saveSubmit.disabled || commands.busy || !changeAllowed()) return;
+        saveError.textContent = '';
+        saving = true;
+        try {
+            const response = await commands.run(namingSnapshot, urls.saveUrl, { title: saveTitle.value },
+                'Mix saved to your library.');
+            if (response?.saved_mix && !events.signal.aborted) saveDialog.close();
+        } finally {
+            saving = false;
+            if (!events.signal.aborted) controls();
+        }
     }, options);
     activate.addEventListener('click', startMix, options);
     sleepButton.addEventListener('click', () => {
@@ -490,6 +568,8 @@ export function mountPlaying(panel, store) {
 
     return () => {
         events.abort();
+        clearTimeout(guidanceTimer);
+        sleepEntrance?.cancel();
         room.discardLocal();
         media.destroy();
         disposePost();
@@ -497,6 +577,7 @@ export function mountPlaying(panel, store) {
         commands.dispose();
         picker.close();
         sleepDialog.close();
+        saveDialog.close();
         const live = card.querySelector('[data-live-mix]');
         if (live) Alpine.destroyTree(live);
         if (Alpine.store('soundLayers') === room) Alpine.store('soundLayers', { isRoom: false, isEmpty: true });

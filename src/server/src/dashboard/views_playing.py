@@ -57,13 +57,10 @@ def _picker(player, sounds):
 
 
 def _heading(player):
-    # Explore's heading, saying what the room is playing instead of presenting a post.
+    # Keep the program's title typography for the room name.
     post = player.program.post
     return {
-        "announcers_call": post.vote_heading_text or "Playing now",
         "title": player.name,
-        "font_css_stack": post.font_css_stack,
-        "announcers_call_font_size": post.announcers_call_font_size,
         "title_size": post.title_size,
         "title_font_css_stack": post.title_font_css_stack,
     }
@@ -76,7 +73,6 @@ def playing(request, player):
     return render_tab(
         request, player, "playing",
         algorithm_enabled=algorithm_enabled(player),
-        hold_minutes=settings.OPERATOR_HOLD_DEFAULT_MINUTES,
         sounds=_picker(player, sounds),
         mixes=_mix_choices(request.user, sounds), max_layers=MAX_ALGORITHM_LAYERS,
         room_heading=_heading(player),

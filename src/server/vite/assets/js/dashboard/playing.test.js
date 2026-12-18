@@ -10,14 +10,8 @@ const initial = {
 const acknowledged = { revision: 'second', control_mode: 'operator', control_hold_until: null };
 
 function switchFixture() {
-    const spinner = {}, actions = {};
-    const mode = {
-        ownerDocument: { createElement: tag => ({ tag }) },
-        replaceChildren(start, time, end) {
-            this.time = time;
-            this.textContent = start + time.textContent + end;
-        },
-    };
+    const spinner = {}, mode = {}, time = {};
+    const actions = { querySelector: key => key === 'time' ? time : null };
     const button = Object.assign(new EventTarget(), {
         querySelector: () => spinner,
         setAttribute(key, value) { this[key] = value; },
@@ -26,38 +20,38 @@ function switchFixture() {
         '[data-action="algorithm"]': button, '[data-control-mode]': mode, '[data-hold-actions]': actions,
     };
     const update = algorithmSwitch({ querySelector: key => elements[key] });
-    return { update, button, mode, actions, spinner };
+    return { update, button, mode, actions, spinner, time };
 }
 
 test('the switch follows live control changes even if the mix revision never changes', () => {
-    const { update, button, mode, actions, spinner } = switchFixture();
-    const on = { ...initial.player, algorithm_enabled: true };
-    const off = { control_mode: 'operator', control_hold_until: null, algorithm_enabled: false };
-    update(on, false);
-    assert.equal(button['aria-checked'], 'true');
-    assert.equal(mode.textContent, 'Algorithm on · listeners steer the mix');
+    const { update, button, mode, actions, spinner, time } = switchFixture();
+    const automatic = { ...initial.player, algorithm_enabled: true };
+    const manual = { control_mode: 'operator', control_hold_until: null, algorithm_enabled: false };
+    update(automatic, false);
+    assert.equal(button['aria-checked'], 'false');
+    assert.equal(mode.textContent, 'Algorithmic control on');
     assert.equal(actions.hidden, true);
-    update(on, true);
+    update(automatic, true);
     assert.equal(button['aria-busy'], 'true');
     assert.equal(spinner.hidden, false);
-    assert.equal(button['aria-checked'], 'true');
-    update(off, false);
     assert.equal(button['aria-checked'], 'false');
+    update(manual, false);
+    assert.equal(button['aria-checked'], 'true');
     assert.equal(button['aria-busy'], 'false');
     assert.equal(spinner.hidden, true);
-    assert.equal(mode.textContent, 'Algorithm off · you control the mix');
+    assert.equal(mode.textContent, 'Manual control on');
     assert.equal(actions.hidden, true);
     for (const until of ['2026-12-17T23:59:00Z', '2026-12-18T01:59:00Z']) {
-        update({ ...off, algorithm_enabled: true, control_hold_until: until }, false);
+        update({ ...manual, algorithm_enabled: true, control_hold_until: until }, false);
         assert.equal(button['aria-checked'], 'true');
         assert.equal(actions.hidden, false);
-        assert.equal(mode.time.tag, 'time');
-        assert.equal(mode.time.dateTime, until);
+        assert.equal(time.dateTime, until);
         const local = new Date(until).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-        assert.equal(mode.textContent, `You're in control until ${local} · then the algorithm resumes`);
+        assert.equal(time.textContent, local);
+        assert.equal(mode.textContent, 'Manual control on');
     }
-    update(on, false);
-    assert.equal(mode.textContent, 'Algorithm on · listeners steer the mix');
+    update(automatic, false);
+    assert.equal(mode.textContent, 'Algorithmic control on');
     assert.equal(actions.hidden, true);
 });
 

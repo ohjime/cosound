@@ -109,7 +109,7 @@ class LibraryBrowserTests(StaticLiveServerTestCase):
             await dialog.get_by_label("Mix name").fill("Dawn")
             await dialog.get_by_role("button", name="Save mix").click()
             await expect(page.locator("[data-saved]")).to_contain_text("Dawn")
-            await expect(page.get_by_role("switch", name="Algorithm")).to_be_enabled()
+            await expect(page.get_by_role("switch", name="Manual control")).to_be_enabled()
             await page.get_by_role("button", name="Remove current layer").click()
             await expect(page.locator("[data-empty-mix]")).to_be_visible()
             await expect(page.get_by_role("button", name="Add a layer")).to_be_enabled()

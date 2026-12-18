@@ -10,11 +10,23 @@
          data-return-url="{% url 'dashboard:return-to-algorithm' player.pk %}"
          class="mx-auto w-full max-w-200 text-left text-base-content">
     {% csrf_token %}
-    <div class="px-6 sm:px-12">
-        <c-core-post-heading :post="room_heading" hideDate="true" data-player-name />
+    <div class="px-6 sm:px-12 [&>[data-player-name]]:pb-1">
+        <c-core-post-heading :post="room_heading" hideDate="true" hideAnnouncer="true" data-player-name />
+        <fieldset data-toolbar disabled class="mx-auto flex min-w-0 justify-center">
+            <button type="button" data-action="algorithm" role="switch" aria-label="Manual control" aria-describedby="control-mode"
+                    aria-checked="{% if player.control_mode == 'operator' %}true{% else %}false{% endif %}" aria-busy="false"
+                    class="group flex min-h-11 min-w-55 cursor-pointer items-center gap-2.5 rounded-full px-2 text-sm font-medium focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-wait">
+                <span aria-hidden="true" class="flex h-6 w-11 shrink-0 items-center rounded-full bg-slate-500 p-0.5 shadow-inner ring-1 ring-base-content/15 group-aria-checked:bg-emerald-700 motion-safe:transition-colors">
+                    <span class="grid size-5 place-items-center rounded-full bg-white shadow-sm group-aria-checked:translate-x-5 motion-safe:transition-transform">
+                        <span data-algorithm-spinner hidden class="size-3.5 rounded-full border-2 border-emerald-900 border-t-transparent motion-safe:animate-spin"></span>
+                    </span>
+                </span>
+                <span id="control-mode" data-control-mode class="whitespace-nowrap">{% if player.control_mode == "operator" %}Manual control on{% else %}Algorithmic control on{% endif %}</span>
+            </button>
+        </fieldset>
         <!-- Keep a server-rendered card in place until Alpine has actually
              drawn the deck. A non-empty snapshot alone cannot prove that. -->
-        <div data-room-card class="mb-10 mt-6 flex w-full flex-col items-center [&_#card-figure]:grid-cols-1 [&_#card-figure]:grid-rows-1">
+        <div data-room-card class="mb-10 mt-4 flex w-full flex-col items-center [&_#card-figure]:grid-cols-1 [&_#card-figure]:grid-rows-1">
             <template x-if="$store.soundLayers?.isRoom && !$store.soundLayers.isEmpty">
                 <div class="contents" data-live-mix x-init="$nextTick(() => htmx.process($el))">
                     <c-core-deck>
@@ -49,42 +61,12 @@
     </fieldset>
     <p data-muted-message role="status" {% if not player.muted %}hidden{% endif %} class="mt-2 text-center text-sm font-semibold">Room muted · Fader levels are preserved</p>
     <p data-command-status role="status" class="mx-auto mt-2 max-w-md text-pretty text-center text-sm font-medium empty:hidden"></p>
-    <fieldset data-toolbar disabled class="mx-auto mt-5 flex min-w-0 max-w-lg flex-col items-center gap-3">
-        <div class="flex w-full items-center justify-center gap-3">
-            <button type="button" role="switch" aria-label="Algorithm" aria-describedby="algorithm-mode"
-                    aria-checked="{{ algorithm_enabled|yesno:'true,false' }}" aria-busy="false"
-                    data-action="algorithm"
-                    class="group grid h-11 w-18 shrink-0 cursor-pointer place-items-center rounded-full focus-visible:ring-3 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-base-100 disabled:cursor-wait">
-                <span aria-hidden="true" class="relative flex h-9 w-full items-center rounded-full bg-slate-600 p-1 shadow-inner ring-1 ring-base-content/15 group-hover:brightness-110 group-aria-checked:bg-emerald-800 motion-safe:transition-colors motion-safe:duration-200">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                         class="absolute left-2 hidden size-6 text-emerald-100 group-aria-checked:block motion-safe:motion-preset-expand motion-duration-200 motion-reduce:animate-none">
-                        <path d="M2 10v4m4-8v12m4-15v18m4-13v8m4-11v14m4-9v4" />
-                    </svg>
-                    <span class="absolute right-3 h-0.5 w-4 rounded-full bg-slate-200 group-aria-checked:hidden motion-safe:motion-preset-expand motion-duration-200 motion-reduce:animate-none"></span>
-                    <span class="grid size-7 place-items-center rounded-full bg-amber-50 shadow-md group-aria-checked:translate-x-9 motion-safe:transition-transform motion-safe:duration-200">
-                        <span class="size-2 rounded-full bg-slate-600 ring-3 ring-slate-200 group-aria-checked:bg-emerald-800 group-aria-checked:ring-emerald-100 group-aria-busy:hidden"></span>
-                        <span data-algorithm-spinner hidden class="size-4 rounded-full border-2 border-emerald-900 border-t-transparent motion-safe:animate-spin"></span>
-                    </span>
-                </span>
-            </button>
-            <div>
-                <p id="algorithm-mode" data-control-mode role="status" class="text-pretty font-semibold leading-snug">
-                    {% if player.control_mode == "algorithm" %}
-                        Algorithm on · listeners steer the mix
-                    {% elif player.control_hold_until %}
-                        You're in control until <time>{{ player.control_hold_until|date:"c" }}</time> · then the algorithm resumes
-                    {% else %}
-                        Algorithm off · you control the mix
-                    {% endif %}
-                </p>
-                <p data-auto-hint class="mt-1 text-pretty text-sm text-base-content/75" {% if not algorithm_enabled %}hidden{% endif %}>
-                    Each edit gives you at least {{ hold_minutes }} minute{{ hold_minutes|pluralize }}. Switch off to keep control.
-                </p>
-
-            </div>
-        </div>
-        <div data-hold-actions class="flex shrink-0 gap-2" {% if not player.control_hold_until %}hidden{% endif %}>
+    <fieldset data-hold-actions disabled class="mx-auto mt-4 flex min-w-0 flex-col items-center gap-2 text-sm"
+              {% if not player.control_hold_until %}hidden{% endif %}>
+        <p>Algorithm returns <time>{{ player.control_hold_until|date:"c" }}</time></p>
+        <div class="flex flex-wrap justify-center gap-2">
             <button type="button" class="btn btn-sm btn-outline" data-action="extend">Extend</button>
+            <button type="button" class="btn btn-sm btn-outline" data-action="keep">Keep manual</button>
             <button type="button" class="btn btn-sm btn-primary" data-action="return">Return now</button>
         </div>
     </fieldset>

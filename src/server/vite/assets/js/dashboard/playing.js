@@ -120,11 +120,12 @@ export function playingCommands({ post, refresh, changed, report, saved, conflic
 
 const returned = 'The algorithm may change the mix on its next cycle.';
 
-export function algorithmSwitch(toolbar, options) {
-    const button = toolbar.querySelector('[data-action="algorithm"]');
+export function algorithmSwitch(root, options) {
+    const button = root.querySelector('[data-action="algorithm"]');
     const spinner = button.querySelector('[data-algorithm-spinner]');
-    const mode = toolbar.querySelector('[data-control-mode]');
-    const actions = toolbar.querySelector('[data-hold-actions]');
+    const mode = root.querySelector('[data-control-mode]');
+    const actions = root.querySelector('[data-hold-actions]');
+    const time = actions.querySelector('time');
     // A native button already maps Space and Enter to click. Holding a key
     // through a fast response must not flip the switch a second time.
     button.addEventListener('keydown', event => {
@@ -135,18 +136,18 @@ export function algorithmSwitch(toolbar, options) {
     return function update(player, busy) {
         button.setAttribute('aria-busy', String(busy));
         spinner.hidden = !busy;
-        const { algorithm_enabled: enabled, control_hold_until: until } = player;
-        if (previous?.algorithm_enabled === enabled && previous?.control_hold_until === until) return;
+        // The switch describes who controls the room now. A timed edit is
+        // manual even though automatic return is still enabled.
+        const { control_mode, control_hold_until: until } = player;
+        if (previous?.control_mode === control_mode && previous?.control_hold_until === until) return;
         previous = player;
-        button.setAttribute('aria-checked', String(enabled));
+        const manual = control_mode === 'operator';
+        button.setAttribute('aria-checked', String(manual));
+        mode.textContent = manual ? 'Manual control on' : 'Algorithmic control on';
         actions.hidden = !until;
         if (until) {
-            const time = mode.ownerDocument.createElement('time');
             time.dateTime = until;
             time.textContent = new Date(until).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-            mode.replaceChildren("You're in control until ", time, ' · then the algorithm resumes');
-        } else {
-            mode.textContent = enabled ? 'Algorithm on · listeners steer the mix' : 'Algorithm off · you control the mix';
         }
     };
 }
@@ -158,7 +159,7 @@ export function mountPlaying(panel, store) {
     const toolbar = root.querySelector('[data-toolbar]');
     const transport = root.querySelector('[data-transport]');
     const status = root.querySelector('[data-command-status]');
-    const hint = toolbar.querySelector('[data-auto-hint]');
+    const holdActions = root.querySelector('[data-hold-actions]');
     const saved = root.querySelector('[data-saved]');
     const picker = root.querySelector('[data-sound-picker]');
     const search = picker.querySelector('input');
@@ -169,7 +170,7 @@ export function mountPlaying(panel, store) {
     const action = name => root.querySelector(`[data-action="${name}"]`);
     const events = new AbortController();
     const options = { signal: events.signal };
-    const updateAlgorithm = algorithmSwitch(toolbar, options);
+    const updateAlgorithm = algorithmSwitch(root, options);
     let snapshot, stale, messageTimer, naming;
 
     const commands = playingCommands({
@@ -189,11 +190,9 @@ export function mountPlaying(panel, store) {
             status.textContent = message;
             status.classList.toggle('text-error', Boolean(error));
             if (saveDialog.open) saveError.textContent = error ? message : '';
-            hint.hidden = true;
             if (!error) {
                 messageTimer = setTimeout(() => {
                     status.textContent = '';
-                    hint.hidden = !snapshot.player.algorithm_enabled;
                 }, 4500);
             }
         },
@@ -255,10 +254,10 @@ export function mountPlaying(panel, store) {
         const { player } = snapshot;
         const locked = stale || commands.busy;
         toolbar.disabled = locked;
+        holdActions.disabled = locked;
         transport.disabled = locked;
         for (const name of ['pick', 'wake', 'resume']) action(name).disabled = locked;
         updateAlgorithm(player, commands.busy);
-        hint.hidden = !player.algorithm_enabled || Boolean(status.textContent);
         action('load').disabled = locked || !saved.value;
         saveDialog.querySelector('[type=submit]').disabled = locked;
         // Keep pointer capture and keyboard focus through debounced gain writes.
@@ -376,9 +375,9 @@ export function mountPlaying(panel, store) {
         if (command === 'pick') return openPicker();
         const data = {};
         let message = 'Scheduled mix change.';
-        if (command === 'algorithm') {
-            data.enabled = !snapshot.player.algorithm_enabled;
-            message = data.enabled ? returned : 'The algorithm will stay off until you switch it back on.';
+        if (command === 'algorithm' || command === 'keep') {
+            data.enabled = command !== 'keep' && snapshot.player.control_mode === 'operator';
+            message = data.enabled ? returned : 'Manual control will stay on.';
         }
         if (command === 'mute') {
             data.muted = !snapshot.player.muted;
@@ -392,9 +391,9 @@ export function mountPlaying(panel, store) {
         if (command === 'return') message = returned;
         if (command === 'extend') message = 'Hold extended.';
         if (command === 'load') data.mix_id = Number(saved.value);
-        await run(command, data, message);
+        await run(command === 'keep' ? 'algorithm' : command, data, message);
         if (!event.detail && document.activeElement === document.body && root.isConnected) {
-            (command === 'return' ? action('algorithm') : button).focus({ preventScroll: true });
+            (command === 'return' || command === 'keep' ? action('algorithm') : button).focus({ preventScroll: true });
         }
     }, options);
 

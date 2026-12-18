@@ -302,7 +302,7 @@ It uses a loopback-only HTTP server, generated audio and memory storage.
 See [release checks](../../../../docs/operator-dashboard/RELEASE.md) for the
 five-layer swap budget and cutover sequence.
 
-## S5b · PLAYING timer and Algorithm switch
+## S5b · PLAYING timer and Manual control switch
 
 This supersedes the S5 default for implicit takeovers. Set
 `OPERATOR_HOLD_DEFAULT_MINUTES` in the web environment (default 120, minimum
@@ -317,13 +317,14 @@ hold keeps its end time. The explicit S5 `take-control` API still accepts
 | Operator until the displayed local time | true | operator | ISO timestamp |
 | Algorithm off until switched on | false | operator | null |
 
-The switch stays checked during a timed hold because the algorithm will
-resume automatically. Switching off cancels the timer without changing the
-mix. Further edits leave it off. The predictor checks expiry on its next
-cycle. A stopped room waits for the next prediction or NFC activation.
+The switch below the room name is on whenever the operator controls the
+mix, including during timed holds. Switching it on starts indefinite manual
+control. **Keep manual** removes the deadline from a timed hold. The predictor
+checks expiry on its next cycle. A stopped room waits for the next prediction
+or NFC activation.
 
 Use the same CSRF header and `expected` as S5. POST
-`dashboard:algorithm` with a JSON boolean `enabled`. Switching on and
+`dashboard:algorithm` with a JSON boolean `enabled` for the algorithm. Switching manual control off and
 **Return now** (`dashboard:return-to-algorithm`) both clear the hold and
 stopped mix. POST `dashboard:extend` with just `expected` to renew a timed
 hold from now. This command returns 400 outside a timed hold. A stale

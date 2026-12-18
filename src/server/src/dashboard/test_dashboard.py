@@ -141,7 +141,13 @@ class DashboardTests(TestCase):
             if route in ("player", "playing", "discussion"):
                 self.assertContains(response, "Heard &lt;rain&gt;")
             if route in ("player", "playing"):
-                self.assertContains(response, "data-post-announcer")
+                self.assertNotContains(response, "data-post-announcer")
+                self.assertNotContains(response, "Playing now")
+                self.assertContains(response, 'aria-label="Manual control"')
+                self.assertContains(response, "Algorithmic control on")
+                markup = response.content.decode()
+                self.assertLess(markup.index("data-player-name"), markup.index("data-toolbar"))
+                self.assertLess(markup.index("data-toolbar"), markup.index("data-room-card"))
                 self.assertContains(response, "data-core-card")
                 self.assertContains(response, 'id="library-master"', count=1)
                 self.assertContains(response, "data-current-track-status")

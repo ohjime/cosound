@@ -71,7 +71,7 @@ class PlayingBrowserTests(TransactionTestCase):
             await action()
         response = await pending.value
         self.assertEqual(response.status, 200)
-        await expect(page.get_by_role("switch", name="Algorithm")).to_be_enabled()
+        await expect(page.get_by_role("switch", name="Manual control")).to_be_enabled()
         return (await response.json())["expected"]["control_hold_until"]
 
     @asynccontextmanager
@@ -211,9 +211,9 @@ class PlayingBrowserTests(TransactionTestCase):
             await expect(card).to_contain_text("Sleeping")
             await press("off", "Turn off")
             await expect(card).to_contain_text("Player off")
-            await expect(page.get_by_role("switch")).not_to_be_checked()
-            await press("wake", "Turn on")
             await expect(page.get_by_role("switch")).to_be_checked()
+            await press("wake", "Turn on")
+            await expect(page.get_by_role("switch")).not_to_be_checked()
             await expect(layer).to_be_visible()
             self.assertTrue(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
 
@@ -224,10 +224,19 @@ class PlayingBrowserTests(TransactionTestCase):
                 browser, self.sessions[1], timezone_id="Asia/Kathmandu", has_touch=True,
                 viewport={"width": 375, "height": 812}, reduced_motion="reduce",
             )
-            switch = desktop.get_by_role("switch", name="Algorithm")
-            remote = mobile.get_by_role("switch", name="Algorithm")
-            await expect(switch).to_be_checked()
-            await expect(remote).to_be_checked()
+            switch = desktop.get_by_role("switch", name="Manual control")
+            remote = mobile.get_by_role("switch", name="Manual control")
+            for page in (desktop, mobile):
+                await expect(page.locator("[data-playing] [data-post-announcer]")).to_have_count(0)
+                await expect(page.get_by_role("switch")).to_have_count(1)
+                await expect(page.get_by_role("switch", name="Manual control")).not_to_be_checked()
+                await expect(page.locator("[data-control-mode]")).to_have_text("Algorithmic control on")
+                self.assertTrue(await page.locator("[data-playing]").evaluate("""root => {
+                    const bounds = selector => root.querySelector(selector).getBoundingClientRect();
+                    const control = bounds('[role=switch]');
+                    return bounds('[data-player-name]').bottom <= control.top
+                        && control.bottom <= bounds('[data-room-card]').top;
+                }"""))
 
             # Hold the first POST so the pending state is observable even on loopback.
             resume = asyncio.Event()
@@ -243,8 +252,9 @@ class PlayingBrowserTests(TransactionTestCase):
                 await expect(switch.locator("[data-algorithm-spinner]")).to_be_visible()
             finally:
                 resume.set()
-            await expect(remote).not_to_be_checked()
-            await expect(mobile.locator("[data-control-mode]")).to_have_text("Algorithm off · you control the mix")
+            await expect(remote).to_be_checked()
+            await expect(mobile.locator("[data-control-mode]")).to_have_text("Manual control on")
+            await expect(mobile.locator("[data-hold-actions]")).to_be_hidden()
             self.assertEqual(await remote.evaluate("el => el.getAnimations({ subtree: true }).length"), 0)
             await expect(switch).to_be_enabled()
             await expect(switch).to_be_focused()
@@ -252,13 +262,13 @@ class PlayingBrowserTests(TransactionTestCase):
             await expect(desktop.locator("[data-command-status]")).to_contain_text(
                 "The algorithm may change the mix on its next cycle."
             )
-            await expect(remote).to_be_checked()
+            await expect(remote).not_to_be_checked()
 
             await expect(switch).to_be_enabled()
             gain = desktop.get_by_role("slider", name="Gain for Rain")
             await expect(gain).to_be_enabled()
             initial = await self.hold_after(desktop, "gain", lambda: gain.press("ArrowRight"))
-            await expect(mobile.locator("[data-control-mode] time")).to_have_attribute("datetime", initial)
+            await expect(mobile.locator("[data-hold-actions] time")).to_have_attribute("datetime", initial)
             edited = await self.hold_after(desktop, "gain", lambda: gain.press("ArrowRight"))
             self.assertGreater(datetime.fromisoformat(edited), datetime.fromisoformat(initial))
             remote_gain = mobile.get_by_role("slider", name="Gain for Rain")
@@ -268,21 +278,37 @@ class PlayingBrowserTests(TransactionTestCase):
             self.assertGreater(datetime.fromisoformat(until), datetime.fromisoformat(edited))
             for page in (desktop, mobile):
                 # Edits seconds apart can render the same minute. Check the exact instant too.
-                mode = page.locator("[data-control-mode]")
-                await expect(mode.locator("time")).to_have_attribute("datetime", until)
+                timer = page.locator("[data-hold-actions] time")
+                await expect(timer).to_have_attribute("datetime", until)
                 local = await page.evaluate(
                     "iso => new Date(iso).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'})", until,
                 )
-                await expect(mode).to_have_text(f"You're in control until {local} · then the algorithm resumes")
-                await expect(page.get_by_role("switch", name="Algorithm")).to_be_checked()
-            await mobile.get_by_role("button", name="Return now").tap()
-            await expect(desktop.locator("[data-control-mode]")).to_have_text("Algorithm on · listeners steer the mix")
-            await remote.tap()
+                await expect(timer).to_have_text(local)
+                await expect(page.locator("[data-control-mode]")).to_have_text("Manual control on")
+                await expect(page.get_by_role("switch", name="Manual control")).to_be_checked()
+            await self.hold_after(mobile, "return-to-algorithm", mobile.get_by_role("button", name="Return now").tap)
+            await expect(desktop.locator("[data-control-mode]")).to_have_text("Algorithmic control on")
             await expect(switch).not_to_be_checked()
-            await expect(remote).to_be_enabled()
-            await switch.click()
+
+            # A timed hold is already manual. Keep manual clears the deadline,
+            # while pressing the switch returns control to the algorithm.
+            await self.hold_after(desktop, "gain", lambda: gain.press("ArrowRight"))
+            keep = mobile.get_by_role("button", name="Keep manual")
+            await expect(keep).to_be_visible()
+            self.assertIsNone(await self.hold_after(mobile, "algorithm", keep.tap))
+            await expect(desktop.locator("[data-hold-actions]")).to_be_hidden()
+            await expect(switch).to_be_checked()
             await expect(remote).to_be_checked()
+            await self.hold_after(desktop, "algorithm", switch.click)
+            await expect(remote).not_to_be_checked()
             await expect(mobile.locator("[data-command-status]")).to_be_empty(timeout=1500)
+
+            await self.hold_after(desktop, "gain", lambda: gain.press("ArrowRight"))
+            await expect(keep).to_be_visible()
+            await self.hold_after(mobile, "algorithm", remote.tap)
+            await expect(switch).not_to_be_checked()
+            await expect(desktop.locator("[data-hold-actions]")).to_be_hidden()
+            await expect(desktop.locator("[data-control-mode]")).to_have_text("Algorithmic control on")
 
     async def test_conflicting_fader_drag_does_not_overwrite_the_other_session(self):
         async with self.browser() as browser:

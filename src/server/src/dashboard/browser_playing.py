@@ -205,7 +205,7 @@ class PlayingBrowserTests(DashboardBrowserCase):
 
     async def check_resting_copy(self, card):
         await expect(card.locator("[data-room-title]")).to_be_visible()
-        await expect(card.locator("[data-room-title]")).to_have_text("Sleeping")
+        await expect(card.locator("[data-room-title]")).to_have_text("Sleeping Player")
         await expect(card.locator("[data-sleep-artist]")).to_have_text("Mr. Sleepy Head")
         await expect(card.locator("[data-sleep-status]")).to_have_text("[ Rest ]")
         await expect(card.locator("[data-room-note]")).to_have_text(
@@ -217,10 +217,10 @@ class PlayingBrowserTests(DashboardBrowserCase):
         await expect(marks).to_have_text(["?"] * self.player.program.algorithm_min_layers)
         await expect(card.locator("[data-sleep-pointer]")).to_have_count(0)
         await self.check_resting_copy(card)
-        for selector, size in (("[data-room-title]", "20px"), ("[data-sleep-artist]", "16px")):
+        for selector, size, weight in (("[data-room-title]", "24px", "100"), ("[data-sleep-artist]", "16px", "300")):
             await expect(card.locator(selector)).to_be_visible()
             await expect(card.locator(selector)).to_have_css("font-size", size)
-            await expect(card.locator(selector)).to_have_css("font-weight", "700")
+            await expect(card.locator(selector)).to_have_css("font-weight", weight)
         dots = card.locator("[data-sleep-dot]")
         await expect(dots).to_have_count(2)
         self.assertEqual(await dots.evaluate_all("""dots => dots.map(dot => [
@@ -453,9 +453,24 @@ class PlayingBrowserTests(DashboardBrowserCase):
                 await press("mute", "Unmute")
             await expect(system.locator("[data-muted-message]")).to_be_hidden()
             await self.hold_after(page, "stop", page.get_by_role("button", name="Pause this Cosound").click)
-            await self.check_resting_copy(card)
-            await expect(system.locator("[data-no-tracks]")).to_be_visible()
-            await self.hold_after(page, "resume", lambda: self.click_wake(wake, overlay))
+            await expect(card).to_be_hidden()
+            await expect(layer).to_have_attribute("aria-valuenow", level)
+            await expect(system.locator("[data-room-tracks] button")).to_have_count(1)
+            await page.reload()
+            await expect(page.locator("[data-connection]")).to_have_text("Dashboard connected")
+            await expect(card).to_be_hidden()
+            resume = page.get_by_role("button", name="Resume this Cosound")
+            await expect(resume).to_have_attribute("aria-pressed", "true")
+            vote = await page.context.new_page()
+            await vote.goto(self.origin + self.vote_path)
+            paused = vote.locator("[data-wake-disabled]")
+            await expect(paused).to_be_disabled()
+            await expect(paused).to_have_text("Paused")
+            await expect(vote.locator("[data-room-note]")).to_contain_text("Only the manager can resume")
+            await expect(vote.locator("[data-vote-reaction]")).to_have_count(0)
+            await self.hold_after(page, "resume", resume.click)
+            await expect(vote.locator("[data-vote-reaction]")).to_have_count(2, timeout=10000)
+            await vote.close()
             await expect(layer).to_have_attribute("aria-valuenow", level)
             await expect(system.locator("[data-room-tracks] button")).to_have_count(1)
             await press("sleep", "Sleep")
@@ -464,7 +479,7 @@ class PlayingBrowserTests(DashboardBrowserCase):
             await expect(page.get_by_role("switch")).to_be_checked()
             await self.check_resting_copy(card)
             await self.click_wake(wake, overlay)
-            blank = page.get_by_role("button", name="Empty Layer Choose a sound")
+            blank = page.get_by_role("button", name="Choose sound from library")
             await expect(blank).to_be_visible()
             await expect(page.get_by_role("switch")).to_be_checked()
             await expect(page.locator("[data-live-mix] .empty-layer-galaxy")).to_be_visible()
@@ -503,6 +518,7 @@ class PlayingBrowserTests(DashboardBrowserCase):
                 await expect(page.get_by_role("switch")).to_have_count(1)
                 await expect(page.get_by_role("switch", name="Manual control")).not_to_be_checked()
                 await expect(page.locator("[data-control-mode]")).to_have_text("Algorithmic control on")
+                await expect(page.locator("[data-mode-track]")).to_have_css("background-color", "rgb(134, 81, 220)")
                 self.assertTrue(await page.locator("[data-playing]").evaluate("""root => {
                     const bounds = selector => root.querySelector(selector).getBoundingClientRect();
                     const control = bounds('[role=switch]');
@@ -510,6 +526,17 @@ class PlayingBrowserTests(DashboardBrowserCase):
                         && control.bottom <= bounds('[data-room-card]').top;
                 }"""))
 
+            # Observe the transition at the state change, independent of how
+            # long the second session takes to receive its own snapshot.
+            await switch.evaluate("""button => {
+                const label = button.querySelector('[data-control-mode]');
+                window.modeChanges = [];
+                new MutationObserver(() => {
+                    const [animation] = label.getAnimations();
+                    const frames = animation?.effect.getKeyframes();
+                    window.modeChanges.push(frames?.map(f => [f.opacity, f.transform]));
+                }).observe(label, {childList:true});
+            }""")
             # Hold the first POST so the pending state is observable even on loopback.
             resume = asyncio.Event()
 
@@ -522,10 +549,12 @@ class PlayingBrowserTests(DashboardBrowserCase):
             try:
                 await expect(switch).to_be_disabled()
                 await expect(switch.locator("[data-algorithm-spinner]")).to_be_visible()
+                self.assertEqual(await desktop.evaluate("window.modeChanges"), [])
             finally:
                 resume.set()
             await expect(remote).to_be_checked()
             await expect(mobile.locator("[data-control-mode]")).to_have_text("Manual control on")
+            await expect(remote.locator("[data-mode-track]")).to_have_css("background-color", "rgb(223, 101, 20)")
             await expect(mobile.locator("[data-hold-actions]")).to_have_count(0)
             self.assertEqual(await remote.evaluate("el => el.getAnimations({ subtree: true }).length"), 0)
             await expect(switch).to_be_enabled()
@@ -535,6 +564,12 @@ class PlayingBrowserTests(DashboardBrowserCase):
                 "The algorithm may change the mix on its next cycle."
             )
             await expect(remote).not_to_be_checked()
+            await expect(switch.locator("[data-mode-track]")).to_have_css("background-color", "rgb(134, 81, 220)")
+            changes = await desktop.evaluate("window.modeChanges")
+            self.assertEqual(len(changes), 2)
+            for frames, offset in zip(changes, ("12px", "-12px")):
+                self.assertEqual([float(frame[0]) for frame in frames], [0, 1])
+                self.assertIn(offset, frames[0][1])
 
             await expect(switch).to_be_enabled()
             gain = desktop.get_by_role("slider", name="Gain for Rain")
@@ -662,6 +697,8 @@ class PlayingBrowserTests(DashboardBrowserCase):
             await page.get_by_role("button", name="Add to favourite sounds").click()
             await expect(page.get_by_role("button", name="Remove from favourite sounds")).to_be_visible()
             await page.get_by_role("button", name="Add a layer").click()
+            await expect(page.locator("[data-sound-picker]")).to_be_hidden()
+            await page.get_by_role("button", name="Choose sound from library").click()
             picker = page.locator("[data-sound-picker]")
             search = picker.get_by_role("searchbox")
             choice = picker.locator(f'[data-add-sound="{private.pk}"]')
@@ -700,9 +737,9 @@ class PlayingBrowserTests(DashboardBrowserCase):
             await press("gains", "Raise all Sounds")
             await expect(page.get_by_role("slider", name="Gain for Forest")).to_have_attribute("aria-valuenow", "100")
             await press("stop", "Pause this Cosound")
-            await expect(page.get_by_role("slider")).to_have_count(0)
-            await expect(page.locator("[data-empty-mix] [data-sleep-transport] button")).to_have_count(1)
-            await press("resume", "Wake up")
+            await expect(page.get_by_role("slider", name="Gain for Forest")).to_be_visible()
+            await expect(page.locator("[data-empty-mix]")).to_be_hidden()
+            await press("resume", "Resume this Cosound")
             await expect(page.locator("[data-wake-overlay]")).to_be_hidden()
             await expect(second).to_be_visible()
             await self.player.arefresh_from_db()
@@ -742,6 +779,7 @@ class PlayingBrowserTests(DashboardBrowserCase):
             await check(5, True)
             for count, sound in enumerate(sounds[4:], start=6):
                 await page.get_by_role("button", name="Add a layer").click()
+                await page.get_by_role("button", name="Choose sound from library").click()
                 choice = page.locator(f'[data-add-sound="{sound.pk}"]')
                 await self.hold_after(page, "add", choice.click)
                 await check(count, True)
@@ -773,7 +811,7 @@ class PlayingBrowserTests(DashboardBrowserCase):
             disabled = display.locator("[data-wake-disabled]")
             await expect(disabled).to_be_disabled()
             await expect(disabled).to_have_text("Paused")
-            await expect(display.locator("[data-room-title]")).to_have_text("Sleeping")
+            await expect(display.locator("[data-room-title]")).to_have_text("Sleeping Player")
             await expect(display.locator("[data-room-note]")).to_contain_text("Only the manager")
             await expect(display.locator("[data-nfc-vote]")).to_have_count(0)
             await self.player.arefresh_from_db()

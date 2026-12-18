@@ -1,22 +1,9 @@
-import { playingCommands } from './playing.js';
-
-// Post the exact loop check heard in the local soundscape engine. The saved
-// player layer has no browser-only tempo or second copy.
-export function loopFields(layer) {
-    const fields = {};
-    for (const key of ['trim_start', 'trim_end', 'loop_crossfade', 'loudness_target', 'loudness']) {
-        if (Number.isFinite(layer[key])) fields[key] = String(layer[key]);
-    }
-    return fields;
-}
+import { playingCommands, postCommand } from './playing.js';
+import { mountSoundEditor } from './sound-editor.js';
 
 export function mountLibrary(panel, store) {
     const root = panel.querySelector('[data-library]');
-    const form = root.querySelector('[data-create]');
-    const fieldset = form.querySelector('fieldset');
     const maker = root.querySelector('[data-maker]');
-    const submit = form.querySelector('[value=add]');
-    const save = form.querySelector('[value=save]');
     const search = root.querySelector('[data-search]');
     const scope = root.querySelector('[data-scope]');
     const list = root.querySelector('[data-sounds]');
@@ -27,9 +14,7 @@ export function mountLibrary(panel, store) {
     const mixes = root.querySelector('[data-mix-list]');
     let naming;
     const status = root.querySelector('[data-library-status]');
-    const uploadStatus = root.querySelector('[data-upload-status]');
-    const layers = () => window.Alpine.store('soundLayers');
-    let snapshot, stale, decoding = false, creating = false, disposed = false;
+    let snapshot, stale, disposed = false;
 
     function filter() {
         const term = search.value.trim().toLowerCase();
@@ -46,16 +31,12 @@ export function mountLibrary(panel, store) {
     filter();
 
     function controls() {
-        const busy = commands.busy || decoding;
-        fieldset.disabled = busy;
+        const busy = commands.busy;
         saveCurrent.disabled = busy || stale || !snapshot.mix.length;
         saveDialog.querySelector('[type=submit]').disabled = busy || stale;
         const ids = new Set(snapshot.mix.map(layer => layer.sound_id));
         const full = ids.size >= Number(root.dataset.maxLayers);
-        submit.disabled = busy || stale || full;
-        save.disabled = busy || stale;
-        if (full) submit.textContent = 'Mix full';
-        else if (submit.textContent === 'Mix full') submit.textContent = 'Create & add to mix';
+        editor.update({ busy, stale, full });
         for (const button of root.querySelectorAll('[data-load]')) {
             button.disabled = busy || stale;
         }
@@ -68,24 +49,15 @@ export function mountLibrary(panel, store) {
 
     function report(message, error = false) {
         if (saveDialog.open) saveError.textContent = error ? message : '';
-        const label = creating ? uploadStatus : status;
-        label.classList.toggle('text-error', error);
-        label.textContent = message;
+        if (editor.report(message, error)) return;
+        status.classList.toggle('text-error', error);
+        status.textContent = message;
     }
 
-    async function created(cardUrl) {
+    async function created({ card_url: cardUrl, added }) {
         // The write has committed. A failed card refresh must not prompt a
         // duplicate upload. Fetch only the new authorized card.
-        form.reset();
-        submit.textContent = 'Create & add to mix';
-        save.textContent = 'Create only';
-        const preview = window.CosoundSoundscape.mountStore(form.querySelector('#soundLayers'), {
-            allowCreate: true, artistName: layers().artistName,
-        });
-        preview.createSound(0);
-        maker.open = false;
-        creating = false;
-        uploadStatus.textContent = '';
+        report(added ? 'Private sound created. Addition scheduled.' : 'Private sound created.');
         try {
             const response = await fetch(cardUrl, {
                 mode: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(12000),
@@ -95,6 +67,7 @@ export function mountLibrary(panel, store) {
             if (disposed) return;
             list.insertAdjacentHTML('afterbegin', html);
             search.value = scope.value = '';
+            controls();
             filter();
         } catch {
             root.querySelector('[data-no-results]').hidden = false;
@@ -132,21 +105,20 @@ export function mountLibrary(panel, store) {
             load.previousElementSibling.textContent = `${mix.title || 'Untitled'} · #${mix.id}`;
             saveDialog.close();
         },
-        async post(url, { upload, ...data }) {
-            const headers = { 'X-CSRFToken': form.elements.csrfmiddlewaretoken.value };
-            if (upload) upload.set('expected', JSON.stringify(data.expected));
-            else headers['Content-Type'] = 'application/json';
-            const response = await fetch(url, {
-                method: 'POST', mode: 'same-origin', redirect: 'error', headers,
-                body: upload || JSON.stringify(data),
-                signal: AbortSignal.timeout(upload ? 180000 : 12000),
-            });
-            if (upload && response.ok && !disposed) {
-                const { card_url } = await response.clone().json();
-                if (!disposed) await created(card_url);
-            }
-            return response;
-        },
+        post: (url, data) => postCommand(root, url, data),
+    });
+    const editor = mountSoundEditor(root, {
+        submit: (...args) => commands.run(snapshot, ...args),
+        created,
+        closed() { maker.open = false; },
+    });
+    maker.addEventListener('toggle', () => {
+        if (maker.open) editor.open();
+        else editor.pause();
+    });
+    root.querySelector('nav').addEventListener('click', () => {
+        editor.pause();
+        for (const audio of list.querySelectorAll('audio')) audio.pause();
     });
     const unsubscribe = store.subscribe((state, metadata) => {
         snapshot = state;
@@ -165,74 +137,20 @@ export function mountLibrary(panel, store) {
     });
     saveDialog.querySelector('form').addEventListener('submit', event => {
         event.preventDefault();
-        creating = false;
         if (!stale) commands.run(naming, root.dataset.saveUrl, { title: title.value }, 'Mix saved to your library.');
     });
 
     root.addEventListener('click', event => {
         const button = event.target.closest('[data-add], [data-load]');
         if (!button || button.disabled || stale) return;
-        creating = false;
         const { add, load, url } = button.dataset;
         const data = add ? { sound_id: Number(add) } : { mix_id: Number(load) };
         commands.run(snapshot, url, data, add ? 'Addition scheduled.' : 'Saved mix scheduled.');
     });
 
-    form.elements.file.addEventListener('change', async event => {
-        const input = event.target;
-        const file = input.files[0];
-        if (!file) return;
-        decoding = true;
-        controls();
-        uploadStatus.textContent = 'Preparing preview…';
-        try {
-            if (file.size > 50 * 1024 ** 2) throw new Error();
-            const next = await layers().uploadSound(0, file);
-            if (!next || disposed) return;
-            layers().updateLayer(0, { settingsOpen: true });
-            uploadStatus.textContent = '';
-        } catch {
-            input.value = '';
-            uploadStatus.textContent = 'Choose a playable audio file up to 50 MiB and retry.';
-        } finally {
-            decoding = false;
-            if (!disposed) controls();
-        }
-    });
-    form.elements.art.addEventListener('change', event => {
-        const file = event.target.files[0];
-        if (file) layers().setArtwork(0, file);
-    });
-    function pausePreview() {
-        if (layers()?.started && !layers().paused) layers().pause();
-    }
-    maker.addEventListener('toggle', () => { if (!maker.open) pausePreview(); });
-    root.querySelector('nav').addEventListener('click', () => {
-        pausePreview();
-        for (const audio of list.querySelectorAll('audio')) audio.pause();
-    });
-    form.addEventListener('submit', async event => {
-        event.preventDefault();
-        if (stale || commands.busy || decoding) return;
-        const layer = layers().currentLayer;
-        if (!layer || layer.isDraft || !form.elements.file.files.length) return;
-        creating = true;
-        status.textContent = '';
-        const upload = new FormData(form);
-        const action = event.submitter?.value || 'add';
-        upload.set('action', action);
-        for (const [name, value] of Object.entries(loopFields(layer))) upload.set(name, value);
-        await commands.run(snapshot, form.action, { upload },
-            action === 'add' ? 'Private sound created. Addition scheduled.' : 'Private sound created.');
-        if (creating && !disposed) {
-            if (action === 'save') save.textContent = 'Retry create only';
-            else if (!submit.disabled) submit.textContent = 'Retry create & add';
-            creating = false;
-        }
-    });
-
     return () => {
         disposed = true;
+        editor.destroy();
         unsubscribe();
         commands.dispose();
         saveDialog.close();

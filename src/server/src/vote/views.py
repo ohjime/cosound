@@ -25,6 +25,7 @@ from vote.utils import (
     record_listener_presence,
     resolve_vote_attribution,
     serialize_player_for_carousel,
+    waiting_for_mix,
     wake_disabled,
 )
 
@@ -64,9 +65,10 @@ def vote_layers(request):
     player = vote_player(players, request.GET.get("player"))
     if player is None:
         raise Http404
+    waiting = waiting_for_mix(player)
     state = {
-        "sleeping": player.sleeping,
-        "layers": [] if player.sleeping else serialize_player_for_carousel(player, request.user),
+        "sleeping": waiting,
+        "layers": [] if waiting else serialize_player_for_carousel(player, request.user),
     }
     if wake_disabled(player):
         state["wake_disabled"] = True
@@ -173,7 +175,9 @@ def _activation_unavailable(message, *, disabled=False):
     return response
 
 
-def _wake_disabled_response():
+def _wake_disabled_response(player):
+    if player.playing.paused:
+        return _activation_unavailable("Voting is paused until playback resumes.", disabled=True)
     return _activation_unavailable(
         "Manual control is on. Only the manager can wake this room.", disabled=True,
     )
@@ -213,7 +217,7 @@ def submit_vote(request):
         # A stale Wake up button or vote can arrive after a manager paused
         # playback. Recheck the room before creating a guest or asking for login.
         if wake_disabled(player):
-            return _wake_disabled_response()
+            return _wake_disabled_response(player)
 
         if not request.user.is_authenticated:
             if anonymous_requested:
@@ -313,8 +317,8 @@ def submit_vote(request):
         prediction = Algorithm.awaken(player, listener=awaken_listener)
         # The manager can also take control before the predictor locks and
         # refreshes this player. In that case keep the same disabled state.
-        if prediction is None and wake_disabled(player):
-            return _wake_disabled_response()
+        if wake_disabled(player):
+            return _wake_disabled_response(player)
         # The algorithm refreshes the player after choosing or retaining a
         # mix. A held mix may have no public layer at all.
         rendered_layers = (

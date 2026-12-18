@@ -245,6 +245,7 @@ class DashboardTests(TestCase):
             "id": self.player.pk, "name": "Hall", "control_mode": "algorithm",
             "control_hold_until": None, "algorithm_enabled": True,
             "can_resume": False, "muted": False, "mix_transition_seconds": 8.0,
+            "editing_empty": False, "incoming_track_seconds": 12.0,
         })
         self.assertEqual(snapshot["playback_sync"], {
             k: self.player.playback_sync[k] for k in ("revision", "fade_seconds", "effective_at")

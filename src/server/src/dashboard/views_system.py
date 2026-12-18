@@ -144,6 +144,8 @@ class RoomTest(OutputTest):
 def test_output(request, player):
     edit = RoomTest.model_validate_json(request.body)
     player = _lock_player(request, player)
+    if player.playing.paused:
+        raise LayoutConflict("Resume playback before testing a speaker.")
     if player.muted:
         raise LayoutConflict("Unmute the player in PLAYING before testing a speaker.")
     _check_revision(player, edit.revision)

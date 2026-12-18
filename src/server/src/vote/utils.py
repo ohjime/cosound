@@ -64,8 +64,14 @@ def resolve_vote_attribution(player):
     return exposure, Vote.PLAYER_ACKNOWLEDGED
 
 
+def waiting_for_mix(player):
+    # Pause retains the manager's mix but presents the resting card to listeners.
+    return player.sleeping or player.playing.editing_empty or player.playing.paused
+
+
 def wake_disabled(player):
-    return bool(player and player.sleeping and operator_control_active(player))
+    # A pause survives a change in control mode until playback actually resumes.
+    return bool(player and waiting_for_mix(player) and (player.playing.paused or operator_control_active(player)))
 
 
 def build_vote_context(request):
@@ -77,17 +83,18 @@ def build_vote_context(request):
 
     player = vote_player(Player.objects.select_related("manager", "program__post"), token)
 
-    layers = serialize_player_for_carousel(player, request.user, choice) if player else []
+    waiting = bool(player and waiting_for_mix(player))
+    layers = serialize_player_for_carousel(player, request.user, choice) if player and not waiting else []
 
     throttle_seconds_left = 0
-    if player and not player.sleeping and player.playing and request.user.is_authenticated:
+    if player and not waiting and player.playing and request.user.is_authenticated:
         listener = Listener.objects.filter(user=request.user).first()
         if listener:
             throttle_seconds_left = get_throttle_seconds_left(listener)
 
     return {
         "player": player,
-        "sleeping": bool(player and player.sleeping),
+        "sleeping": waiting,
         "wake_disabled": wake_disabled(player),
         "choice": choice,
         "section": section,

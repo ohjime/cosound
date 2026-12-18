@@ -173,7 +173,7 @@ file is the wiring and the caption.
              spaces breaks anywhere and is shown whole. -->
         <div class="absolute bottom-3 left-3 flex flex-col-reverse items-start gap-2"
             x-show="!$store.{{ name }}.currentLayer?.settingsOpen">
-            <div class="tooltip tooltip-right" x-show="$store.{{ name }}.allowAdd" x-cloak>
+            <div class="tooltip tooltip-right" x-show="$store.{{ name }}.allowAdd && !$store.{{ name }}.editingEmpty" x-cloak>
                 <div class="tooltip-content whitespace-nowrap font-sans text-xs font-normal not-italic text-shadow-none">Remove current layer</div>
                 <button type="button"
                     class="pointer-events-auto grid size-8 place-items-center rounded-full bg-black/25 text-white/80 shadow-md backdrop-blur-sm transition hover:scale-105 hover:bg-error/70 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"

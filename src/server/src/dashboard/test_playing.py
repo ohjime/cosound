@@ -82,6 +82,7 @@ class PlayingTests(TestCase):
         return {
             "revision": state["playback_sync"]["revision"],
             **({"can_resume": True} if state["player"]["can_resume"] else {}),
+            **({"editing_empty": True} if state["player"]["editing_empty"] else {}),
             "control_mode": state["player"]["control_mode"],
             "control_hold_until": state["player"]["control_hold_until"],
         }
@@ -239,10 +240,11 @@ class PlayingTests(TestCase):
             with self.subTest(action=action):
                 self.post(action, **data)
                 self.assertIsNone(self.player.control_hold_until)
-        self.assertTrue(self.player.stopped_mix)
+        self.assertTrue(self.player.playing.paused)
         stopped = self.player.playback_sync
         self.post("algorithm", enabled=True)
         self.assertEqual(self.player.playback_sync, stopped)
+        self.assertTrue(self.player.playing.paused)
         self.assertFalse(self.player.stopped_mix)
         self.assertIsNone(self.player.control_hold_until)
         self.assertTrue(self.state()["player"]["algorithm_enabled"])
@@ -420,8 +422,26 @@ class PlayingTests(TestCase):
         self.post("remove", sound_id=self.first.pk)
         self.assertTrue(eligible_sounds(self.player).filter(pk=self.first.pk).exists())
         self.assertTrue(saved.cosound.layers.filter(pk=self.first.pk).exists())
-        self.assertTrue(self.player.sleeping)
+        self.assertFalse(self.player.sleeping)
+        self.assertEqual(player_mix(self.player)["layers"], [])
+        self.assertTrue(self.state()["player"]["editing_empty"])
         self.post("resume", 400)
+        self.post("add", sound_id=self.first.pk)
+        self.assertFalse(self.player.sleeping)
+        self.assertFalse(self.state()["player"]["editing_empty"])
+
+    def test_empty_editor_releases_to_standby_or_explicit_off(self):
+        self.post("remove", sound_id=self.first.pk)
+        self.post("return-to-algorithm")
+        self.assertTrue(self.player.sleeping)
+        self.assertFalse(self.state()["player"]["editing_empty"])
+        self.post("add", sound_id=self.first.pk)
+        self.post("remove", sound_id=self.first.pk)
+        old = self.expected
+        self.post("off")
+        self.assertTrue(self.player.sleeping)
+        self.assertFalse(self.state()["player"]["editing_empty"])
+        self.post("add", 409, sound_id=self.first.pk, expected=old)
 
     def test_manual_wake_sleep_and_turn_off_have_distinct_wake_rules(self):
         Sound.objects.filter(pk=self.first.pk).update(file="sounds/rain.wav")
@@ -497,34 +517,86 @@ class PlayingTests(TestCase):
         self.assertEqual(list(get_cosound(request).values()), [.31, 0])
         self.assertFalse(self.state()["player"]["muted"])
 
-    def test_stop_and_resume_preserve_exact_gains_and_loop_epoch(self):
+    def test_pause_masks_only_receiver_gains_and_preserves_mix_and_loop_epoch(self):
         self.post("add", sound_id=self.second.pk)
         mix = self.player.playing
         before = self.player.playback_sync
         self.post("stop")
-        self.assertTrue(self.player.sleeping)
-        self.assertFalse(self.player.playing)
+        self.assertFalse(self.player.sleeping)
+        self.assertEqual(self.player.playing.layers, mix.layers)
+        self.assertEqual([layer["gain"] for layer in self.state()["mix"]], [.63, 1])
+        request = RequestFactory().get("/")
+        request.auth = self.player
+        self.assertEqual(list(get_cosound(request).values()), [0, 0])
+        self.assertEqual(get_player(request)["chime"]["volume"], 0)
+        for payload in (get_player(request), player_mix(self.player)):
+            self.assertFalse(payload["sleeping"])
+            self.assertEqual([layer["gain"] for layer in payload["layers"]], [0, 0])
         self.assertTrue(self.state()["player"]["can_resume"])
-        self.assertEqual(self.player.playback_sync["fade_seconds"], 2)
+        self.assertEqual(self.player.playback_sync["fade_seconds"], 3)
         self.assertNotEqual(before["revision"], self.player.playback_sync["revision"])
         self.post("stop", 400)
         self.post("resume")
         self.assertEqual(self.player.playing, mix)
+        self.assertEqual(self.player.playback_sync["fade_seconds"], 2)
+        self.assertEqual(list(get_cosound(request).values()), [.63, 1])
         self.assertEqual(self.player.playback_sync["epoch"], before["epoch"])
         self.assertFalse(self.player.stopped_mix)
         self.assertFalse(self.player.sleeping)
 
-    def test_stopped_mix_cannot_revive_ineligible_layers_or_replace_a_new_mix(self):
+    def test_paused_edits_preserve_silence_deadline_and_resume_from_actual_gain(self):
+        start = timezone.now() + timedelta(seconds=20)
+        with patch("django.utils.timezone.now", return_value=start):
+            self.post("stop")
+        with patch("django.utils.timezone.now", return_value=start + timedelta(seconds=1)):
+            self.post("gain", sound_id=self.first.pk, gain=.81)
+            self.assertAlmostEqual(self.player.playback_sync["previous_layers"][0]["gain"], .42)
+            self.assertEqual(self.player.playback_sync["fade_seconds"], 2)
+            self.assertEqual(player_mix(self.player)["layers"][0]["gain"], 0)
+        with patch("django.utils.timezone.now", return_value=start + timedelta(seconds=2)):
+            self.post("resume")
+            self.assertAlmostEqual(self.player.playback_sync["previous_layers"][0]["gain"], .21)
+            self.assertEqual(player_mix(self.player)["layers"][0]["gain"], .81)
+
+    def test_pause_is_independent_of_room_mute_and_clears_with_final_layer(self):
+        self.post("mute", muted=True)
+        self.post("stop")
+        self.post("resume")
+        self.assertEqual(player_mix(self.player)["layers"][0]["gain"], 0)
+        self.post("stop")
+        self.post("mute", muted=False)
+        self.assertEqual(player_mix(self.player)["layers"][0]["gain"], 0)
+        self.post("remove", sound_id=self.first.pk)
+        self.assertFalse(self.player.can_resume)
+        self.assertTrue(self.player.playing.editing_empty)
+        self.post("add", sound_id=self.second.pk)
+        self.assertEqual(player_mix(self.player)["layers"][0]["gain"], 1)
+
+    def test_paused_mix_cannot_revive_ineligible_layers(self):
         self.post("stop")
         self.player.program.collection.remove(self.first)
         self.post("resume", 400)
+        self.assertTrue(self.player.playing.paused)
+        self.assertFalse(self.player.sleeping)
+        self.post("add", sound_id=self.second.pk)
+        self.assertEqual([item["gain"] for item in player_mix(self.player)["layers"]], [0, 0])
+        self.post("remove", sound_id=self.first.pk)
+        self.post("resume")
+        self.assertEqual(player_mix(self.player)["layers"][0]["gain"], 1)
+
+    def test_legacy_stopped_mix_can_resume_but_cannot_replace_a_new_mix(self):
+        self.player.stopped_mix = self.player.playing.model_dump()["layers"]
+        self.player.playing = Prediction.new()
+        self.player.save(update_fields=["playing", "stopped_mix"])
+        self.expected = self.precondition(self.state())
         self.assertTrue(self.player.sleeping)
+        self.assertTrue(self.player.can_resume)
+        self.post("resume")
+        self.assertEqual(self.player.playing.layers[0].sound_gain, .63)
+        self.post("sleep")
         self.post("add", sound_id=self.second.pk)
         self.assertFalse(self.player.stopped_mix)
         self.post("resume", 400)
-        self.post("stop")
-        self.post("return-to-algorithm")
-        self.assertFalse(self.player.stopped_mix)
 
     def test_resume_restores_an_existing_legacy_mix_larger_than_the_add_limit(self):
         legacy = Prediction.new()
@@ -555,7 +627,9 @@ class PlayingTests(TestCase):
         self.post("load-mix", mix_id=saved.pk)
         self.assertEqual(self.player.playing.layers[0].sound_gain, .65)
         self.post("stop")
-        self.post("save-mix", 400, title="Silence")
+        self.post("save-mix", 400, title="Duplicate")
+        self.post("gain", sound_id=self.first.pk, gain=.4)
+        self.post("save-mix", title="Paused mix")
 
     def test_card_and_picker_keep_private_sounds_local_to_the_player(self):
         private = Sound.objects.create(

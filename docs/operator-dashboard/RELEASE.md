@@ -7,6 +7,26 @@ approvals and times. Keep credentials and signed media URLs out of this record.
 
 ## 1. Review the release and compatibility
 
+### Layer editor, pause and media search
+
+- [ ] For an upgrade from `a5c0ef5`, back up the database and apply
+  `media_search.0001_initial` even if both searches stay off. The library
+  reads attribution from this table. Reversing it deletes the connection
+  and import history. Keep the tables on a code rollback.
+- [ ] Update web and prediction workers together. Verify that Pause stays
+  awake, fades to zero over 3 seconds after the shared start and survives
+  a scheduler tick. Verify a new track fades over 12 seconds at the default
+  8-second room setting. The existing v1 receiver needs no update.
+- [ ] Before reverting to older workers, explicitly sleep or turn off any
+  paused rooms under operator supervision. Older code ignores the pause flag
+  and could make the preserved layers audible.
+- [ ] Leave `FREESOUND_ENABLED` and `OPENVERSE_ENABLED` off until configured.
+  Follow [provider setup and licence controls](../../src/server/src/dashboard/README.md#s9--media-search).
+  Confirm that provider outages still allow uploads. Check that the database,
+  backups and admin callback logs protect credentials and grants.
+
+### Base dashboard
+
 - [ ] Run the [plan's suites and lexer check](PLAN.md#ground-rules-for-agents)
   on the combined candidate. Review receiver playback and before/after
   `make sync-stress` results. Use isolated services and synthetic media.

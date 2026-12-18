@@ -59,7 +59,7 @@ class DashboardTabBrowserTests(DashboardBrowserCase):
             await page.locator("[data-post-edit]").click()
             size = page.locator("[data-post-editor] [name=article_font_size]")
             await size.fill("27")
-            await expect(page.locator("[data-post-status]")).to_have_text("Unsaved changes")
+            await expect(page.locator("[data-post-tools] header h2")).to_have_text("Unsaved Changes")
             await page.route(self.url("system"), lambda route: route.fulfill(status=503), times=1)
             page.on("dialog", lambda dialog: dialog.accept())
             await page.get_by_role("radio", name="SYSTEM").click()

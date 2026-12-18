@@ -34,6 +34,6 @@ would still be inside the width it measures.
                 title="Add a layer"
                 :class="$store.soundLayers.swappingLayer ? '!bg-neutral-content !text-neutral/40 pointer-events-none transition-none' : ''"
                 :style="$store.soundLayers.swappingLayer ? '' : 'opacity: 0.75;'"
-                @click="$store.soundLayers.addBlankLayer().then(layer => layer && $dispatch('carousel-goto', $store.soundLayers.currentIndex))"><span data-layer-label>+</span></button>
+                @click="$store.soundLayers.addBlankLayer().then(layer => layer && window.dispatchEvent(new CustomEvent('carousel-goto', { detail: $store.soundLayers.currentIndex })))"><span data-layer-label>+</span></button>
     </template>
 </div>

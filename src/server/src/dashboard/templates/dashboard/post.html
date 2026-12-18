@@ -1,17 +1,24 @@
 <div data-post-editor data-url="{% url 'dashboard:post' player.pk %}" data-player="{{ player.name }}"
      class="mx-auto max-w-160 pb-16 text-sm">
     <div class="flex items-center justify-center gap-3">
-        <span data-post-status role="status" class="text-xs font-medium empty:hidden">Loading…</span>
+        <span data-post-feedback role="status" class="text-xs font-medium empty:hidden">Loading…</span>
         <button data-post-retry type="button" hidden class="btn btn-sm">Retry</button>
     </div>
     <p data-post-error role="alert" class="mb-3 text-error empty:hidden"></p>
     <p data-post-notice class="mb-4 text-sm empty:hidden"></p>
-    <form data-post-form data-post-fields hidden novalidate autocomplete="off" class="min-w-0">
-        <div data-post-tools inert id="post-tools">
+    <form data-post-form data-post-fields hidden novalidate autocomplete="off" class="grid min-w-0">
+        <button type="button" data-post-edit hidden aria-controls="post-tools" aria-expanded="false"
+                class="btn btn-sm btn-soft col-start-1 row-start-1 mb-6 justify-self-center rounded-full px-4">
+            <svg viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m15 5 4 4M4 16l-1 5 5-1L21 7a2.83 2.83 0 0 0-4-4Z"/>
+            </svg>
+            Edit Description
+        </button>
+        <div data-post-tools inert id="post-tools" class="col-start-1 row-start-1 min-w-0 self-start">
             <div class="min-h-0 overflow-hidden">
                 <div class="mb-6 rounded-2xl border border-base-content/15 bg-base-200/50 p-3">
-                    <header class="mb-3 flex items-center gap-2">
-                        <h2 class="mr-auto text-base font-semibold tracking-tight sm:text-lg">Mix description</h2>
+                    <header class="mb-3 flex items-center gap-1 sm:gap-2">
+                        <h2 data-post-status aria-live="polite" class="mr-auto text-sm font-semibold leading-tight tracking-tight max-[360px]:text-xs sm:text-lg">Editing Description</h2>
                         <button data-post-close type="button" aria-label="Close editor" title="Close editor" class="btn btn-sm btn-ghost">Close</button>
                         <button data-post-save type="submit" disabled class="btn btn-sm btn-primary">Save</button>
                     </header>
@@ -49,7 +56,6 @@
                     <details data-post-settings class="mt-2">
                         <summary class="cursor-pointer px-2 py-1 text-sm font-medium">Post settings</summary>
                         <div class="post-controls">
-                            <label>Greeting<input name="greeting_style" maxlength="100" required /></label>
                             <label>Greeting position<select name="greeting_alignment">
                                 <option value="left">Left, date right</option><option value="right">Right, date left</option>
                             </select></label>
@@ -94,13 +100,17 @@
                 </div>
             </div>
         </div>
-        <div class="mx-auto max-w-150">
+        <div class="mx-auto w-full min-w-0 max-w-150">
             <p data-post-announcer class="explore-font mb-4 text-center italic text-base-content/60 wrap-anywhere"></p>
             <c-core-post-body :post="post" editor="true" />
             <div data-post-credits class="mt-6 flex flex-col gap-2 text-right font-sans text-sm not-italic empty:hidden"></div>
             <div class="flex justify-end">
-                <button type="button" data-post-author-add aria-haspopup="dialog" class="btn btn-sm btn-ghost mt-2">Add new contributor / author</button>
-                <button type="button" data-post-edit hidden aria-controls="post-tools" class="btn btn-sm btn-ghost mt-2 text-base-content/70">Edit mix description</button>
+                <button type="button" data-post-author-add aria-haspopup="dialog" class="btn btn-sm btn-soft mt-3 rounded-full border-base-content/25 px-4">
+                    <svg viewBox="0 0 20 20" class="size-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                        <path d="M10 3v14M3 10h14"/>
+                    </svg>
+                    Add new contributor / author
+                </button>
             </div>
         </div>
     </form>

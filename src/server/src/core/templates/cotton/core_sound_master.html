@@ -36,8 +36,8 @@ surface does identically — a list of sound ids, gains and timing.
     <!-- Play / Pause toggle -->
     {% if room %}
     <div class="tooltip tooltip-top" :data-tip="$store.soundLayers?.transportLabel">
-        <button type="button" class="btn btn-sm py-2 join-item btn-soft" :class="{ 'btn-success': $store.soundLayers?.isEmpty }"
-            :aria-label="$store.soundLayers?.transportLabel" @click="$store.soundLayers?.togglePlayback()">
+        <button type="button" class="btn btn-sm py-2 join-item btn-soft" :class="{ 'btn-success': $store.soundLayers?.isEmpty || $store.soundLayers?.paused }"
+            :aria-pressed="String($store.soundLayers?.paused)" :aria-label="$store.soundLayers?.transportLabel" @click="$store.soundLayers?.togglePlayback()">
     {% else %}
     <div class="tooltip tooltip-top"
         :data-tip="$store.soundLayers?.paused ? 'Resume this Cosound' : 'Pause this Cosound'">
@@ -47,7 +47,11 @@ surface does identically — a list of sound ids, gains and timing.
             @click="$store.soundLayers?.paused ? $store.soundLayers.resume() : $store.soundLayers?.pause()">
     {% endif %}
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor" class="size-[3em]">
+                {% if room %}
+                <path :d="$store.soundLayers?.paused ? 'M340-240v-480l360 240-360 240Z' : 'M200-312v-336l240 168-240 168Zm320-8v-320h80v320h-80Zm160 0v-320h80v320h-80Z'" />
+                {% else %}
                 <path d="M200-312v-336l240 168-240 168Zm320-8v-320h80v320h-80Zm160 0v-320h80v320h-80Z" />
+                {% endif %}
             </svg>
         </button>
     </div>

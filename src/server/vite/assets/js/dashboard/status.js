@@ -117,7 +117,8 @@ export function mountStatus(root, store) {
         const titles = new Map(mix.map(layer => [layer.sound_id, layer.title]));
         const confirmations = new Map();
         for (const id of titles.keys()) {
-            confirmations.set(id, stale ? 'Scheduled · Status stale' : trackStatus(id, receivers, playback_sync.revision));
+            const status = snapshot.player?.can_resume ? 'Pause requested' : trackStatus(id, receivers, playback_sync.revision);
+            confirmations.set(id, stale ? 'Scheduled · Status stale' : status);
         }
         // LIBRARY still has one status slot per sound.
         for (const card of root.querySelectorAll('[data-sound-id]')) {

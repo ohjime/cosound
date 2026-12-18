@@ -8,17 +8,19 @@ export function mountPost(root) {
     const form = find('[data-post-form]');
     const fields = postFields(panel, changed, signal);
     const edit = find('[data-post-edit]');
+    const greeting = find('[data-post-greeting]');
     const tools = find('[data-post-tools]');
     const content = find('[data-post-content]');
     const save = find('[data-post-save]');
     const retry = find('[data-post-retry]');
     const error = find('[data-post-error]');
     const status = find('[data-post-status]');
+    const feedback = find('[data-post-feedback]');
     const source = find('[data-post-source]');
     const textarea = find('[name=article]');
     const previewError = find('[data-preview-error]');
     let saved, baseline, editor, version, rich, dirty = false, saving = false;
-    let pending, debounce, generation = 0;
+    let pending, debounce, savedTimer, generation = 0;
 
     async function request(action, post, cancel = signal) {
         const response = await fetch(panel.dataset.url, {
@@ -40,10 +42,10 @@ export function mountPost(root) {
         if (!response.ok) throw Object.assign(Error(result.error || 'Please try again.'), { errors: result.errors });
         return result;
     }
-    function syncStatus(message) {
+    function syncStatus() {
         save.disabled = !dirty || saving;
-        status.toggleAttribute('data-dirty', dirty);
-        status.textContent = saving ? 'Saving…' : dirty ? 'Unsaved changes' : message || '';
+        const label = saving ? 'Saving…' : dirty ? 'Unsaved Changes' : 'Editing Description';
+        if (status.textContent !== label) status.textContent = label;
     }
     function changed() {
         if (tools.inert || saving) return;
@@ -111,29 +113,43 @@ export function mountPost(root) {
         panel.removeAttribute('data-editing');
         panel.toggleAttribute('data-editable', data.can_edit);
         edit.hidden = !data.can_edit;
-        edit.textContent = data.post.article.trim() ? 'Edit mix description' : 'Add a mix description';
+        greeting.disabled = !data.can_edit;
+        edit.setAttribute('aria-expanded', 'false');
         find('[data-post-notice]').textContent = data.reason || '';
         content.innerHTML = data.html;
         form.hidden = false;
     }
 
-    function startEditing(point) {
+    function startEditing(point, focusGreeting = false) {
         if (!saved?.can_edit || !tools.inert || saving) return;
+        feedback.textContent = '';
         for (const details of tools.querySelectorAll('details')) details.open = false;
         for (const control of form.querySelectorAll('[aria-invalid]')) control.removeAttribute('aria-invalid');
         syncStatus();
         // Do not move the post until the rich editor has resolved the hit.
         showArticle(saved.html);
-        rich?.focus(point);
+        if (!focusGreeting) rich?.focus(point);
         tools.inert = false;
+        edit.setAttribute('aria-expanded', 'true');
         panel.setAttribute('data-editing', '');
         if (saved.shared_count > 1) {
             find('[data-post-notice]').textContent = 'Shared post. Saving updates all ' + saved.shared_count + ' players.';
         }
-        if (!rich) textarea.focus();
+        if (focusGreeting) {
+            const input = form.elements.greeting_style;
+            input.focus({ preventScroll: true });
+            input.select();
+        } else if (!rich) textarea.focus();
     }
 
     edit.addEventListener('click', () => startEditing(), { signal });
+    greeting.addEventListener('click', () => startEditing(null, true), { signal });
+    form.elements.greeting_style.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' || event.isComposing) return;
+        event.preventDefault();
+        if (rich) rich.focus();
+        else textarea.focus();
+    }, { signal });
     content.addEventListener('click', event => {
         // Reading links and selecting text must still work without entering edit mode.
         if (!tools.inert || event.target.closest('a, button, input, video, audio') || !window.getSelection().isCollapsed) return;
@@ -152,17 +168,18 @@ export function mountPost(root) {
 
     async function load() {
         retry.hidden = true;
-        status.textContent = 'Loading…';
+        feedback.textContent = 'Loading…';
         error.textContent = '';
         try {
             const [data, module] = await Promise.all([request(), import('./post-rich.js').catch(() => null)]);
             if (signal.aborted) return;
             editor = module;
+            feedback.textContent = '';
             populate(data);
             syncStatus();
         } catch (e) {
             retry.hidden = false;
-            status.textContent = '';
+            feedback.textContent = '';
             error.textContent = 'Could not load the mix description. ' + e.message;
         }
     }
@@ -238,8 +255,13 @@ export function mountPost(root) {
             } else error.textContent = 'Could not save. ' + e.message;
         } finally {
             saving = form.inert = false;
-            syncStatus('Saved');
-            if (!dirty) edit.focus({ preventScroll: true });
+            syncStatus();
+            if (!dirty) {
+                feedback.textContent = 'Saved';
+                clearTimeout(savedTimer);
+                savedTimer = setTimeout(() => { feedback.textContent = ''; }, 1800);
+                edit.focus({ preventScroll: true });
+            }
         }
     }, { signal });
 
@@ -269,6 +291,7 @@ export function mountPost(root) {
     load();
     return () => {
         lifecycle.abort();
+        clearTimeout(savedTimer);
         cancelPreview();
         rich?.destroy();
     };

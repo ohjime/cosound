@@ -1,3 +1,4 @@
+<c-vars name="soundLayers" />
 <!--
 The face of a new sound — a blank layer the artist pressed Create on (see
 c-core-sound-empty-layer). Create arrives the way a library pick does: the card
@@ -33,5 +34,5 @@ artist fields read on the dark field without them.
         </div>
     </template>
     <p class="absolute inset-x-6 bottom-16 z-10 mx-auto w-fit max-w-56 rounded-full bg-black/60 px-3 py-1 text-center text-xs text-error"
-        x-show="$store.soundLayers.loadError" x-text="$store.soundLayers.loadError"></p>
+        x-show="$store.{{ name }}.loadError" x-text="$store.{{ name }}.loadError"></p>
 </div>

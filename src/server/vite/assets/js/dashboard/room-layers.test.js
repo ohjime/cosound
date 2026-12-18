@@ -140,13 +140,15 @@ test('stop and resume follow the room snapshot and preserve the selected layer a
     store.toggleMute(store.currentLayer);
     store.pause();
     assert.equal(store.paused, false);
-    for (let i = 0; i < 2; i++) store.sync([], { paused: true });
-    assert.equal(store.isEmpty, true);
-    assert.equal(store.canSave, false);
+    const mix = [rain, { ...sea, gain: 0 }, wind];
+    const selected = store.currentLayer;
+    for (let i = 0; i < 2; i++) store.sync(mix, { paused: true });
+    assert.equal(store.isEmpty, false);
+    assert.equal(store.currentLayer, selected);
     assert.equal(store.paused, true);
     store.pause();
     store.resume();
-    assert.equal(store.sync([rain, { ...sea, gain: 0 }, wind]), 1);
+    assert.equal(store.sync(mix), null);
     assert.equal(store.paused, false);
     store.toggleMute(store.currentLayer);
     assert.deepEqual(calls.map(call => call.slice(0, 2)), [
@@ -154,7 +156,7 @@ test('stop and resume follow the room snapshot and preserve the selected layer a
     ]);
 });
 
-test('the indicator awaits the picker and the bin removes by id only after a snapshot', async () => {
+test('plus opens one local slot which survives sync and never contributes a synthetic gain', async () => {
     const { store, calls } = fixture();
     assert.equal(store.isFull, true);
     await store.addBlankLayer();
@@ -162,9 +164,23 @@ test('the indicator awaits the picker and the bin removes by id only after a sna
     assert.equal(store.layers.length, 3);
     store.sync([rain, wind]);
     assert.equal(store.canAddLayer, true);
-    assert.equal(await store.addBlankLayer().then(value => value), undefined);
-    assert.deepEqual(calls, [['remove', 2], ['add']]);
-    assert.equal(store.layers.length, 2);
+    const draft = await store.addBlankLayer();
+    assert.equal(store.currentLayer, draft);
+    assert.equal(store.currentIsDraft, true);
+    assert.equal(store.canAddLayer, false);
+    assert.equal(store.isFull, false);
+    assert.equal(await store.addBlankLayer(), undefined);
+    assert.equal(store.sync([rain, wind]), null);
+    assert.equal(store.currentLayer, draft);
+    assert.deepEqual(calls, [['remove', 2]]);
+    store.chooseSound();
+    assert.deepEqual(calls.at(-1), ['add']);
+    store.toggleIsolate(store.layers[0]);
+    assert.deepEqual(calls.at(-1)[1], { 1: .6, 3: 0 });
+    store.sync([rain, wind, sea]);
+    assert.equal(store.currentLayer.sound_id, 2);
+    assert.equal(store.layers.length, 3);
+    assert.equal(store.isFull, true);
 });
 
 test('status refreshes preserve carousel identity while applying new gains', () => {
@@ -183,7 +199,7 @@ test('the card transport pauses an active room, resumes a paused mix, and wakes 
     const { store, calls } = fixture();
     assert.equal(store.transportLabel, 'Pause this Cosound');
     store.togglePlayback();
-    store.sync([], { paused: true });
+    store.sync([rain, sea, wind], { paused: true });
     assert.equal(store.transportLabel, 'Resume this Cosound');
     store.togglePlayback();
     store.sync([]);

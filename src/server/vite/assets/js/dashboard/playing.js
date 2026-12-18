@@ -1,3 +1,4 @@
+import { mountSoundEditor } from './sound-editor.js';
 import { mountPost } from './post.js';
 import { createRoomLayersStore, displayRoom } from './room-layers.js';
 import { showWakeOverlay } from '../wake-overlay.js';
@@ -14,6 +15,7 @@ export function playingCommands({ post, refresh, changed, report, saved, conflic
         expected ??= {
             revision: playback_sync.revision,
             ...(player.can_resume ? { can_resume: true } : {}),
+            ...(player.editing_empty ? { editing_empty: true } : {}),
             control_mode: player.control_mode,
             control_hold_until: player.control_hold_until,
         };
@@ -37,7 +39,7 @@ export function playingCommands({ post, refresh, changed, report, saved, conflic
                 expected = body.expected;
                 if (body.saved_mix) saved(body.saved_mix);
                 report(command.message);
-                return;
+                return body;
             }
             rejected = true;
         } catch {
@@ -126,6 +128,7 @@ export function algorithmSwitch(root, options) {
     const button = root.querySelector('[data-action="algorithm"]');
     const spinner = button.querySelector('[data-algorithm-spinner]');
     const mode = root.querySelector('[data-control-mode]');
+    const outgoing = root.querySelector('[data-mode-outgoing]');
     // A native button already maps Space and Enter to click. Holding a key
     // through a fast response must not flip the switch a second time.
     button.addEventListener('keydown', event => {
@@ -139,22 +142,39 @@ export function algorithmSwitch(root, options) {
         // The switch describes who controls the room now. A timed edit is
         // manual even though automatic return is still enabled.
         if (previous === player.control_mode) return;
-        previous = player.control_mode;
         const manual = player.control_mode === 'operator';
+        // Keep the accessible label current throughout. Animate only confirmed
+        // changes, never the initial snapshot, a busy spinner or a heartbeat.
+        if (previous !== undefined && outgoing && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            for (const label of [mode, outgoing]) {
+                for (const animation of label.getAnimations()) animation.cancel();
+            }
+            outgoing.textContent = mode.textContent;
+            outgoing.style.color = getComputedStyle(mode).color;
+            const offset = manual ? 12 : -12;
+            outgoing.animate([
+                { opacity: 1, transform: 'translateY(0)' },
+                { opacity: 0, transform: `translateY(${-offset}px)` },
+            ], { duration: 150, easing: 'ease-in' });
+            mode.animate([
+                { opacity: 0, transform: `translateY(${offset}px)` },
+                { opacity: 1, transform: 'translateY(0)' },
+            ], { delay: 110, duration: 240, easing: 'cubic-bezier(.22,.75,.25,1)', fill: 'backwards' });
+        }
+        previous = player.control_mode;
         button.setAttribute('aria-checked', String(manual));
         mode.textContent = manual ? 'Manual control on' : 'Algorithmic control on';
     };
 }
 
-export function postCommand(root, url, data) {
+export function postCommand(root, url, { upload, ...data }) {
+    const headers = { 'X-CSRFToken': root.querySelector('[name=csrfmiddlewaretoken]').value };
+    if (upload) upload.set('expected', JSON.stringify(data.expected));
+    else headers['Content-Type'] = 'application/json';
     return fetch(url, {
-        method: 'POST', mode: 'same-origin', redirect: 'error',
-        headers: {
-            'Content-Type': 'application/json',
-            'X-CSRFToken': root.querySelector('[name="csrfmiddlewaretoken"]').value,
-        },
-        body: JSON.stringify(data),
-        signal: AbortSignal.timeout(12000),
+        method: 'POST', mode: 'same-origin', redirect: 'error', headers,
+        body: upload || JSON.stringify(data),
+        signal: AbortSignal.timeout(upload ? 180000 : 12000),
     });
 }
 
@@ -181,7 +201,7 @@ export function mountPlaying(panel, store) {
     const status = root.querySelector('[data-command-status]');
     const picker = root.querySelector('[data-sound-picker]');
     const search = picker.querySelector('input');
-    const choices = picker.querySelectorAll('[data-add-sound]');
+    const choices = () => picker.querySelectorAll('[data-add-sound]');
     const action = name => root.querySelector(`[data-action="${name}"]`);
     const events = new AbortController();
     const options = { signal: events.signal };
@@ -194,6 +214,7 @@ export function mountPlaying(panel, store) {
         refresh: () => store.refresh(),
         changed: controls,
         report(message, error) {
+            if (editor.report(message, error)) return;
             // Announce successful requests without adding a row beneath the
             // card. Receiver confirmations and timing live in SYSTEM.
             status.classList.toggle('sr-only', !error);
@@ -205,7 +226,7 @@ export function mountPlaying(panel, store) {
     function filter() {
         const term = search.value.trim().toLowerCase();
         let matches = 0;
-        for (const choice of choices) {
+        for (const choice of choices()) {
             choice.hidden = !choice.querySelector('[data-words]').textContent.toLowerCase().includes(term);
             if (!choice.hidden) matches++;
         }
@@ -231,6 +252,30 @@ export function mountPlaying(panel, store) {
         Alpine.store('soundLayers', createRoomLayersStore({}, { maxLayers: Number(urls.maxLayers) }));
     }
     const room = Alpine.store('soundLayers');
+    const editor = mountSoundEditor(root, {
+        submit: (...args) => commands.run(snapshot, ...args),
+        closed() {
+            card.style.removeProperty('display');
+            controls();
+            window.dispatchEvent(new CustomEvent('carousel-goto', { detail: room.currentIndex }));
+        },
+        created({ sound, added }) {
+            if (!sound) return;
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.dataset.addSound = sound.id;
+            row.className = 'flex w-full items-center justify-between gap-3 rounded-xl p-2 text-left hover:bg-base-200 disabled:opacity-50';
+            const words = document.createElement('span');
+            words.dataset.words = '';
+            words.className = 'wrap-anywhere';
+            words.textContent = [sound.title, sound.artist, sound.tags].filter(Boolean).join(' · ');
+            const badge = document.createElement('span');
+            badge.dataset.membership = '';
+            row.append(words, badge);
+            picker.querySelector('[data-no-results]').parentElement.prepend(row);
+            if (!added) openPicker();
+        },
+    });
     room.connect({
         gain(id, value) {
             // The shared fader writes its local display first. During a
@@ -239,10 +284,16 @@ export function mountPlaying(panel, store) {
         },
         gains: (gains, message) => run('gains', { gains }, message),
         remove: sound_id => run('remove', { sound_id }),
-        stop: () => run('stop', {}, 'Sleep scheduled.'),
-        resume: () => run('resume', {}, 'Wake scheduled.'),
+        stop: () => run('stop', {}, 'Pause scheduled · 3 s fade.'),
+        resume: () => run('resume', {}, 'Resume scheduled.'),
         wake: startMix,
         add: openPicker,
+        create() {
+            if (stale || commands.busy) return;
+            card.style.display = 'none';
+            editor.open();
+            controls();
+        },
         cancelDraft() {
             delete store.blankRevision;
             render(snapshot);
@@ -282,7 +333,8 @@ export function mountPlaying(panel, store) {
         const { player } = snapshot;
         const waking = !overlay.hidden;
         const locked = stale || commands.busy || waking;
-        toolbar.disabled = locked;
+        toolbar.disabled = locked || editor.active;
+        editor.update({ stale, busy: commands.busy, full: snapshot.mix.length >= room.maxLayers });
         activate.disabled = locked;
         updateAlgorithm(player, commands.busy);
         // Keep the status accessible while the new deck mounts behind it.
@@ -291,7 +343,7 @@ export function mountPlaying(panel, store) {
         const live = card.querySelector('[data-live-mix]');
         if (live) live.inert = waking;
         if (!picker.open) return;
-        for (const choice of choices) {
+        for (const choice of choices()) {
             const added = snapshot.mix.some(layer => layer.sound_id === Number(choice.dataset.addSound));
             choice.disabled = locked || added || room.isFull;
             choice.querySelector('[data-membership]').textContent = added ? 'In mix' : room.isFull ? 'Mix full' : '+';
@@ -301,7 +353,7 @@ export function mountPlaying(panel, store) {
     function render(state) {
         const { mix, player } = state;
         snapshot = state;
-        if (player.control_mode !== 'operator' || player.can_resume || mix.length) delete store.blankRevision;
+        if (player.control_mode !== 'operator' || player.can_resume || mix.length || player.editing_empty) delete store.blankRevision;
         syncCard();
         controls();
     }
@@ -313,6 +365,7 @@ export function mountPlaying(panel, store) {
         if (covering) return;
         const index = room.sync(snapshot.mix, {
             blank: Object.hasOwn(store, 'blankRevision') && store.blankRevision === snapshot.playback_sync.revision,
+            editingEmpty: snapshot.player.editing_empty,
             paused: snapshot.player.can_resume, draft: id => commands.draft(id),
         });
         displayRoom(card, room, Alpine, !firstCard);
@@ -359,6 +412,7 @@ export function mountPlaying(panel, store) {
 
     return () => {
         events.abort();
+        editor.destroy();
         disposePost();
         unsubscribe();
         commands.dispose();

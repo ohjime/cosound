@@ -40,9 +40,10 @@ class NewSoundForm(forms.Form):
         max_value=HOUSE_LOUDNESS_LUFS + LOUDNESS_NUDGE_LU,
     )
 
-    def __init__(self, *args, artwork_required=True, **kwargs):
+    def __init__(self, *args, artwork_required=True, source_limit_seconds=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["art"].required = artwork_required
+        self.source_limit_seconds = source_limit_seconds
 
     def clean_art(self):
         art = self.cleaned_data["art"]
@@ -89,6 +90,10 @@ class NewSoundForm(forms.Form):
         if "file" in data:
             try:
                 frames, rate, channels = validate_sound(data["file"])
+                if self.source_limit_seconds is not None and frames > self.source_limit_seconds * rate:
+                    raise forms.ValidationError(
+                        f"Select an original sound no longer than {self.source_limit_seconds} s."
+                    )
                 checked_crop(frames, rate, channels, start, end)
             except (forms.ValidationError, ValueError) as error:
                 self.add_error("file", error)

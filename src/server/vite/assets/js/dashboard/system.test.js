@@ -62,23 +62,25 @@ test('drift uses the receiver group key, including after its leader unlinks', ()
 test('SYSTEM keeps the mute, sleep and hold controls in sync with the latest room snapshot', () => {
     const time = {}, hold = { querySelector: () => time };
     const actions = {}, mute = { setAttribute(key, value) { this[key] = value; } };
-    const sleep = {}, off = {}, muted = {}, transition = {};
+    const sleep = {}, off = {}, muted = {}, transition = {}, incoming = {};
     const fields = {
         '[data-room-actions]': actions, '[data-hold-actions]': hold, '[data-command-status]': {},
         '[data-action="mute"]': mute, '[data-action="sleep"]': sleep, '[data-action="off"]': off,
         '[data-muted-message]': muted, '[data-transition]': transition,
+        '[data-incoming-transition]': incoming,
     };
     const transport = { querySelector: key => fields[key] };
     let publish;
     const dispose = mountTransport({ querySelector: () => transport }, {
         subscribe(callback) { publish = callback; return () => { publish = null; }; },
     });
-    const automatic = { algorithm_enabled: true, control_mode: 'algorithm', muted: false, mix_transition_seconds: 4 };
+    const automatic = { algorithm_enabled: true, control_mode: 'algorithm', muted: false, mix_transition_seconds: 4, incoming_track_seconds: 6 };
     publish({ player: automatic, sleeping: true }, { stale: false });
     assert.equal(hold.hidden, true);
     assert.equal(sleep.disabled, true);
     assert.equal(off.disabled, false);
     assert.equal(transition.textContent, 4);
+    assert.equal(incoming.textContent, 6);
     assert.equal(mute.textContent, 'Mute');
     const until = '2026-12-18T01:59:00Z';
     const manual = { ...automatic, control_mode: 'operator', muted: true, control_hold_until: until };

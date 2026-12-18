@@ -1,4 +1,5 @@
 import '../../css/dashboard-post.css';
+import '../../css/dashboard-media.css';
 import { createDashboardStore } from './store.js';
 import { mountPlaying } from './playing.js';
 import { mountSystem } from './system.js';

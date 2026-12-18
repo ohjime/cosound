@@ -232,6 +232,7 @@ export function mountTransport(root, store) {
         action('mute').textContent = player.muted ? 'Unmute' : 'Mute';
         field(controls, 'muted-message').hidden = !player.muted;
         field(controls, 'transition').textContent = player.mix_transition_seconds;
+        field(controls, 'incoming-transition').textContent = player.incoming_track_seconds;
         const until = player.control_hold_until;
         hold.hidden = !until;
         if (until && time.dateTime !== until) {

@@ -176,15 +176,16 @@ It uses a loopback-only Django test server and command-driven state refreshes.
 
 Apply migrations through `core.0033_player_muted` before starting the updated
 web and prediction workers. The player snapshot adds `control_mode` (`algorithm` or `operator`),
-`control_hold_until` (ISO timestamp or null), `muted`, `can_resume` and
-`mix_transition_seconds` under `player`. The transition is the duration for
-the **next** mix change. The current timeline can have a different fade.
+`control_hold_until` (ISO timestamp or null), `muted`, `can_resume`,
+`editing_empty`, `mix_transition_seconds` and `incoming_track_seconds` under
+`player`. The current timeline can have a different fade.
 
 Reverse each route as `dashboard:<name>` with `player_id`. POST JSON with
 `X-CSRFToken` and an `expected` object copied from the snapshot at the start
 of the edit. Use `playback_sync.revision` as `revision` and copy both player
 control fields verbatim, including nulls. Include `can_resume: true` only while
-a paused mix is available. The server checks these under the player lock. A
+a paused mix is available and `editing_empty: true` only after the last layer
+was removed. The server checks these under the player lock. A
 control change alone can leave the playback revision intact.
 
 | Route name | Extra JSON fields |
@@ -208,13 +209,22 @@ review before trying again. HTTP 400 includes an `error` and leaves the player
 unchanged. The JS coalesces gain inputs over 250 ms and flushes on release.
 
 Editing or saving under algorithm control starts a timed operator hold (S5b).
-A timed hold hands back on the next prediction, including NFC activation.
-The scheduler skips sleeping players, so a stopped room can wait until a tap.
-Returning control clears the stopped mix. Stop remembers exact layer gains,
-then schedules silence through Player.save. Resume rechecks eligibility and
-restores the layers on the shared epoch, even for a legacy prediction above
-the add limit. Adding or loading a replacement clears the stopped mix.
-Playback stays Scheduled until confirmed by receivers.
+A timed hold normally hands back on the next prediction, including NFC
+activation. Pause keeps the player awake and stores `paused` in the current
+prediction. All receiver target gains go to zero. Layers, fader values and
+the shared loop epoch stay intact. Edits, room unmute, algorithm switches,
+listener taps and hold expiry cannot restart playback. Resume checks the
+current sounds and rejoins the loops at their current position. It also
+accepts a legacy pause stored in `stopped_mix`. Sleep and Turn off clear
+the mix and pause state. Playback stays Scheduled until receivers confirm it.
+
+In **Admin → Players → Player Program → Mix transition duration**, set the
+gain and resume fade (default 8 seconds). Saving affects the next transition
+without restarting the receiver. Any revision introducing a sound ID uses
+1.5 times this setting (default 12 seconds, maximum 60). A simultaneous
+replacement shares this crossfade. Zero keeps edits instant. Pause always
+uses 3 seconds from the scheduled start, after the usual 2-second lead.
+Fader changes during this ramp keep its original end time.
 
 Sleep releases operator control. Turn off clears the mix and holds silence
 indefinitely. It leaves the receiver computer running. Turn on and Wake
@@ -266,15 +276,16 @@ loudness controls. New audio must be mono or stereo at 8–96 kHz, up to
 50 MiB. Trim longer recordings to `SOUND_MAX_SECONDS` (default 180) before
 saving. The duration check uses decoded frame boundaries before folding the
 seam. Optional artwork can be up to 10 MiB. Artist uploads still require
-artwork. The operator card copies the current manager's **display name** as
-a text credit at save time. It creates no Artist and accepts no artist ID.
+artwork. The operator can edit the title, artist credit, comma-separated
+tags and story on the card. The credit defaults to the manager's display
+name or selected sound creator. It creates no Artist and accepts no artist ID.
 
 - POST multipart to `dashboard:library-create` with the NewSoundForm fields
   and `expected` as the same JSON object used by S5, encoded as a string.
   The default action `add` takes operator control through PLAYING. Use
   `action=save` to create only. Both recheck ownership and the revision
   under lock after the files are prepared. HTTP 201 returns `sound_id`,
-  `added`, `card_url` and `expected`. On a 409 review current state first.
+  `added`, `card_url`, `sound` and `expected`. On a 409 review current state first.
   On an uncertain network result reopen LIBRARY before retrying.
 - Newly stored audio and artwork have independent UUID keys. The shared bake
   streams FLAC into a temporary file. Provide disk space for uploads and
@@ -305,6 +316,36 @@ It uses a loopback-only HTTP server, generated audio and memory storage.
 See [release checks](../../../../docs/operator-dashboard/RELEASE.md) for the
 five-layer swap budget and cutover sequence.
 
+## S9 · Media search
+
+Apply `media_search.0001_initial` before serving either tab. In PLAYING or
+LIBRARY, the sound and artwork buttons open **Upload file** or **Search
+database**. Uploads work independently. Both search flags default off.
+Set these variables on the server only and recreate the web processes.
+
+- For sound search set `FREESOUND_ENABLED=1`, `FREESOUND_CLIENT_ID` and
+  `FREESOUND_CLIENT_SECRET`. As a superuser open **Admin → Media search →
+  Freesound connection**, register the displayed HTTPS callback in Freesound
+  and connect the installation's account for original downloads.
+  The database stores rotating OAuth tokens without application-level
+  encryption. Protect backups and restrict access. Disconnect deletes the
+  local grant. Revoke the account's authorization in Freesound as well.
+- For artwork set `OPENVERSE_ENABLED=1`. Anonymous requests work with
+  both Openverse credentials unset. To authenticate, set both
+  `OPENVERSE_CLIENT_ID` and `OPENVERSE_CLIENT_SECRET`.
+- The default allowlist accepts CC0 and CC BY plus Openverse public domain
+  marks. `FREESOUND_ALLOW_NONCOMMERCIAL=1` permits NC material from either
+  provider. `OPENVERSE_ALLOW_SHAREALIKE=1` permits SA artwork. Both default
+  off. Before commercial use, review Freesound's API terms and filter
+  **Admin → Media search → Media imports** by licence and provider.
+
+The picker uses `dashboard:media-search`. POST to `dashboard:media-import`
+with the S8 form and `freesound_id` or `openverse_id` in place of the
+corresponding file. The server rechecks source metadata and licences,
+validates the originals and writes source credits alongside the private
+sound. Freesound previews can differ from the original. Trim and loop
+editing require local audio. Search and import tests use mock providers.
+
 ## S5b · PLAYING timer and Manual control switch
 
 This supersedes the S5 default for implicit takeovers. Set
@@ -323,13 +364,12 @@ hold keeps its end time. The explicit S5 `take-control` API still accepts
 The switch below the room name is on whenever the operator controls the
 mix, including during timed holds. Switching it on starts indefinite manual
 control. **Keep manual** removes the deadline from a timed hold. The predictor
-checks expiry on its next cycle. A stopped room waits for the next prediction
-or NFC activation.
+checks expiry on its next cycle unless playback is paused.
 
 Use the same CSRF header and `expected` as S5. POST
 `dashboard:algorithm` with a JSON boolean `enabled` for the algorithm. Switching manual control off and
-**Return now** (`dashboard:return-to-algorithm`) both clear the hold and
-stopped mix. POST `dashboard:extend` with just `expected` to renew a timed
+**Return now** (`dashboard:return-to-algorithm`) both clear the hold.
+POST `dashboard:extend` with just `expected` to renew a timed
 hold from now. This command returns 400 outside a timed hold. A stale
 deadline alone causes a 409 even when the playback revision is unchanged.
 
@@ -341,11 +381,17 @@ and the voting links. LIBRARY holds saved mixes. The manual switch remains
 under the player name, including when the room is asleep.
 
 The first response supplies the active card's layers before the controls
-load. A sleeping or paused room uses the same card as Vote. **Wake up**
-resumes a paused mix, starts automatic selection in algorithmic mode, or
+load. A sleeping room uses the same card as Vote. **Wake up**
+starts automatic selection in algorithmic mode or
 opens a local empty layer in manual mode. A manual draft survives a tab
 change while the playback revision matches. Choosing its first sound
 wakes the room. Discarding it leaves the receiver untouched.
+
+The plus button opens one local empty slot. Choose **Choose sound from
+library** or **Create new sound**. Removing the last scheduled layer saves
+an empty editor on the player for all managers until a new sound, Sleep,
+Turn off or return to the algorithm. The receiver gets an empty layer list.
+The blank slot has no sound ID and never enters the receiver schedule.
 
 The sleeping card shows one question mark per minimum program layer.
 An explicit wake on Vote or PLAYING starts the request immediately. The
@@ -357,8 +403,11 @@ that fade. The fader pops in at center and slides to the current gain
 without writing a level. Reduced motion keeps the status still and skips
 the animations. Passive updates never trigger the status overlay.
 
-Pause keeps the mix for the manager to resume, but the card always reads
-**Sleeping**. On Vote, a successful wake opens the current public layers
+Pause keeps the selected card visible and changes its transport to Resume.
+Vote shows the sleeping card with a disabled **Paused** button until playback
+resumes. Pausing never clears the active player layers.
+The sleep caption reads **Sleeping Player** and **Mr. Sleepy Head**.
+On Vote, a successful wake opens the current public layers
 directly. The numbered buttons pop in individually and the dock grows
 when more slots are needed. Seven numbers plus the add button still sit
 on the left. Only the eighth layer centers the row. A wake does not
@@ -392,7 +441,10 @@ rooms updates all of them. Composer, post identity, discussion and playback
 are preserved. A publication date makes a post visible immediately, even
 if set in the future. Removing it saves a draft.
 
-Clicking the article or the edit button opens the inline toolbar. Each
+Clicking the greeting, the article or **Edit Description** opens the
+inline toolbar. Its heading changes from **Editing Description** to
+**Unsaved Changes** until the changes are saved or undone. The inline
+greeting uses the Post's existing 100-character field. Each
 contributor has a pencil in edit mode. Apply changes the draft and Save
 writes it with the rest of the post. ProseMirror loads separately from
 the transport. The Markdown editor keeps tables, embeds and other

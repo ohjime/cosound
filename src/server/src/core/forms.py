@@ -56,6 +56,10 @@ class PlayerForm(ModelForm):
         fields = "__all__"
         widgets = {"bio": EasyMDEWidget({"data-player-bio": "true"})}
         help_texts = {
+            "mix_transition_seconds": (
+                "Gain changes and resume use this duration. Adding a new track takes 1.5 times as long, "
+                "up to 60 seconds. Set 0 for instant changes. Pause always takes 3 seconds."
+            ),
             "bio": "Shown in the voting page’s About tab. Use the editor buttons to add an image by HTTPS URL, a YouTube video, or a direct MP4/WebM link.",
         }
 

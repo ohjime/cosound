@@ -11,8 +11,8 @@
         <div {% if not room %}data-player-activation-layer{% endif %} class="relative isolate h-full w-full">
             <c-sleepy-background :room="room" />
             <div data-sleep-caption class="pointer-events-none absolute inset-0 flex flex-col justify-between font-serif font-bold italic text-white">
-                <span data-room-title class="text-left text-xl leading-tight">Sleeping</span>
-                <span data-sleep-artist class="text-right text-base leading-tight opacity-90">Mr. Sleepy Head</span>
+                <span data-room-title class="text-left text-2xl leading-tight font-thin">Sleeping Player</span>
+                <span data-sleep-artist class="text-right text-base leading-tight opacity-90 font-light">Mr. Sleepy Head</span>
             </div>
         </div>
     </c-slot>
@@ -33,7 +33,9 @@
     <c-slot name="story">
         <div class="font-serif text-[8pt] font-extralight font-stretch-95% italic" aria-live="polite">
             <p data-sleep-status class="py-1 font-serif text-xs font-bold not-italic font-stretch-95%">[ Rest ]</p>
-            {% if wake_disabled and not room %}
+            {% if not room and player.playing.paused %}
+                <span data-room-note>Playback is paused. Only the manager can resume this room.</span>
+            {% elif wake_disabled and not room %}
                 <span data-room-note>Manual control is on. Only the manager can wake this room.</span>
             {% else %}
                 <span data-room-note {% if not room %}x-show="!activationError"{% endif %}>This room is resting. Wake it up to start a soundscape from its collection.</span>

@@ -40,7 +40,7 @@ class PlaybackSyncTests(TestCase):
         self.assertEqual(timeline["version"], 1)
         self.assertEqual(timeline["epoch"], 1002)
         self.assertEqual(timeline["effective_at"], 1002)
-        self.assertEqual(timeline["fade_seconds"], 8)
+        self.assertEqual(timeline["fade_seconds"], 12)
         self.assertEqual(timeline["previous_layers"], [])
         auth = PlayerTokenAuth()
         snapshots = []
@@ -74,6 +74,17 @@ class PlaybackSyncTests(TestCase):
         self.assertEqual(self.player.playback_sync["fade_seconds"], 60)
         self.assertEqual(self.player.playback_sync["previous_layers"], [{"sound_id": 12, "gain": 0.75}])
 
+    def test_only_new_tracks_use_longer_room_fade_with_committed_settings(self):
+        stale = Player.objects.get(pk=self.player.pk)
+        self.player.mix_transition_seconds = 10
+        self.player.save(update_fields=["mix_transition_seconds"])
+        stale.update(prediction((11, 1), (12, .75)))
+        self.assertEqual(stale.playback_sync["fade_seconds"], 15)
+        stale.update(prediction((11, 1), (12, .35)))
+        self.assertEqual(stale.playback_sync["fade_seconds"], 10)
+        stale.update(prediction((12, .35)))
+        self.assertEqual(stale.playback_sync["fade_seconds"], 10)
+
     def test_metadata_same_mix_and_layer_reordering_keep_timeline(self):
         self.player.update(prediction((11, 0.5), (12, 0.8)))
         original = deepcopy(self.player.playback_sync)
@@ -86,15 +97,15 @@ class PlaybackSyncTests(TestCase):
 
     def test_interrupted_fades_include_still_audible_removed_layers(self):
         first = self.player.playback_sync["revision"]
-        with patch("core.models.timezone.now", return_value=instant(1004)):
+        with patch("core.models.timezone.now", return_value=instant(1006)):
             self.player.update(prediction((12, 0.8)))
         self.assertNotEqual(self.player.playback_sync["revision"], first)
         self.assertEqual(self.player.playback_sync["epoch"], 1002)
-        self.assertEqual(self.player.playback_sync["effective_at"], 1006)
+        self.assertEqual(self.player.playback_sync["effective_at"], 1008)
         self.assertEqual(self.player.playback_sync["previous_layers"], [
             {"sound_id": 11, "gain": 0.5},
         ])
-        with patch("core.models.timezone.now", return_value=instant(1008)):
+        with patch("core.models.timezone.now", return_value=instant(1012)):
             self.player.update(prediction())
         self.player.refresh_from_db()
         self.assertTrue(self.player.sleeping)
@@ -119,9 +130,9 @@ class PlaybackSyncTests(TestCase):
 
     def test_next_update_reads_committed_timeline_not_stale_instance(self):
         stale = Player.objects.get(pk=self.player.pk)
-        with patch("core.models.timezone.now", return_value=instant(1004)):
+        with patch("core.models.timezone.now", return_value=instant(1006)):
             self.player.update(prediction((12, 0.8)))
-        with patch("core.models.timezone.now", return_value=instant(1008)):
+        with patch("core.models.timezone.now", return_value=instant(1012)):
             stale.update(prediction())
         self.assertEqual(stale.playback_sync["previous_layers"], [
             {"sound_id": 11, "gain": 0.25}, {"sound_id": 12, "gain": 0.4},

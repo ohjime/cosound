@@ -76,6 +76,18 @@ class OperatorPredictionTests(TestCase):
         self.assertIsNone(player.control_hold_until)
         self.assertEqual(player.stopped_mix, [])
 
+    def test_pause_survives_hold_expiry_and_listener_activation(self):
+        for policy in POLICIES:
+            with self.subTest(policy=policy.name):
+                player = self.held_player()
+                player.playing.paused = True
+                player.save(update_fields=["playing"])
+                self.expire(player)
+                self.assertEqual(policy.call(player_id=player.pk), 0)
+                self.assertIsNone(self.tap(player))
+                self.assert_held(player)
+                self.assertFalse(player.sleeping)
+
     def test_active_listener_changes_mix_only_after_expiry(self):
         for policy in POLICIES:
             with self.subTest(policy=policy.name):

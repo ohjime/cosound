@@ -2,6 +2,7 @@
 
 import json
 
+from django import forms
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -16,11 +17,12 @@ from core.models import Player
 from core.renderer import render_markdown
 from library.forms import NewSoundForm
 from library.uploads import UploadUnavailable, prepared_sound
-from library.utils import get_empty_layer
+from media_search.imports import save_credits, source_files
+from media_search.views import media_search_context
 
 from .events import notify_dashboard
 from .permissions import can_operate
-from .state import build_player_state
+from .state import build_player_state, sound_card_info, sound_credits
 from .views import dashboard_required, render_tab
 from .views_playing import MAX_MANUAL_LAYERS, _apply, _discussion, _expected, _mix_choices
 
@@ -31,11 +33,11 @@ def library(request, player):
     sounds = eligible_sounds(player)
     return render_tab(
         request, player, "library",
-        sounds=sounds.select_related("artist").order_by("-created_at", "-pk"),
+        sounds=sounds.select_related("artist").prefetch_related("media_imports").order_by("-created_at", "-pk"),
         mixes=_mix_choices(request.user, sounds),
         body_html=render_markdown(player.program.post.article),
-        draft=[get_empty_layer()], max_seconds=settings.SOUND_MAX_SECONDS, max_layers=MAX_MANUAL_LAYERS,
-        **_discussion(request, player),
+        max_seconds=settings.SOUND_MAX_SECONDS, max_layers=MAX_MANUAL_LAYERS,
+        **_discussion(request, player), **media_search_context(),
     )
 
 
@@ -69,9 +71,18 @@ class MixConflict(Exception):
     pass
 
 
+class PrivateSoundForm(NewSoundForm):
+    artist = forms.CharField(max_length=255, required=False)
+    tags = forms.CharField(max_length=350, required=False)
+
+
 @dashboard_required
 @require_POST
 def create(request, player):
+    return create_private_sound(request, player, sources={})
+
+
+def create_private_sound(request, player, *, sources):
     try:
         expected = json.loads(request.POST.get("expected", ""))
     except (ValueError, RecursionError):
@@ -85,29 +96,17 @@ def create(request, player):
     if expected != _expected(player):
         return JsonResponse({"state": build_player_state(player)}, status=409)
 
-    form = NewSoundForm(request.POST, request.FILES, artwork_required=False)
-    if not form.is_valid():
-        errors = next(iter(form.errors.values()))
-        return JsonResponse({"error": errors[0]}, status=400)
-
     try:
-        with prepared_sound(form.cleaned_data, private_player=player) as sound, transaction.atomic():
-            locked = get_object_or_404(
-                Player.objects.select_related("manager", "program").select_for_update(),
-                pk=player.pk,
+        with source_files(request.FILES, sources) as (files, credits):
+            form = PrivateSoundForm(
+                request.POST, files, artwork_required=False,
+                source_limit_seconds=settings.SOUND_MAX_SECONDS if "file" in sources else None,
             )
-            if not can_operate(request.user, locked):
-                raise Http404
-            if expected != _expected(locked):
-                raise MixConflict
-            # Credit the current manager's display name without creating an
-            # Artist or granting access through the public artist library.
-            sound.artist_legacy = locked.manager.name
-            sound.save()
-            if add:
-                _apply(locked, request.user, "add", {"sound_id": sound.pk})
-            else:
-                notify_dashboard(locked.pk, "library")
+            if not form.is_valid():
+                field, errors = next(iter(form.errors.items()))
+                label = "" if field == "__all__" else f"{field.capitalize()}: "
+                return JsonResponse({"error": f"{label}{errors[0]}"}, status=400)
+            sound, locked = _store_sound(request.user, player, expected, add, form.cleaned_data, credits)
     except MixConflict:
         return JsonResponse({"state": build_player_state(player)}, status=409)
     except ValidationError as error:
@@ -117,4 +116,34 @@ def create(request, player):
     return JsonResponse({
         "sound_id": sound.pk, "added": add, "expected": _expected(locked),
         "card_url": reverse("dashboard:library-sound", args=[player.pk, sound.pk]),
+        "sound": {
+            "id": sound.pk, **sound_card_info(locked, sound),
+            "flavor": sound.flavor or "", "credits": sound_credits(sound),
+        },
     }, status=201)
+
+
+def _store_sound(user, player, expected, add, data, credits):
+    # Network, decoding and uploads finish before we lock the player. Any
+    # concurrent edit discards the new files, tags and provider records.
+    with prepared_sound(data, private_player=player) as sound, transaction.atomic():
+        locked = get_object_or_404(
+            Player.objects.select_related("manager", "program").select_for_update(),
+            pk=player.pk,
+        )
+        if not can_operate(user, locked):
+            raise Http404
+        if expected != _expected(locked):
+            raise MixConflict
+        # The editable display credit never changes the source attribution.
+        creator = next((row["creator"] for row in credits if row["provider"] == "freesound"), "")
+        sound.artist_legacy = data["artist"] or creator[:255] or locked.manager.name
+        sound.save()
+        if data["tags"]:
+            sound.tags.set(data["tags"])
+        save_credits(sound, credits)
+        if add:
+            _apply(locked, user, "add", {"sound_id": sound.pk})
+        else:
+            notify_dashboard(locked.pk, "library")
+        return sound, locked

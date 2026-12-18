@@ -1,4 +1,4 @@
-<c-vars loop_only="" />
+<c-vars loop_only="" name="soundLayers" />
 <!--
 One layer's settings, laid over its own artwork — what the gear beside the trash
 opens (c-core-sound-carousel). It sits inside the layer's carousel item and
@@ -45,8 +45,8 @@ a line comment would swallow the rest of the object with it.
 <!-- djlint:off -->
 <div class="motion-preset-fade motion-duration-150 absolute inset-0 z-10 bg-black/65 text-white backdrop-blur-[3px]"
      x-data="{
-         retime(patch) { $store.soundLayers.setTiming(index, patch) },
-         loud(target) { $store.soundLayers.setLoudness(index, target) },
+         retime(patch) { $store.{{ name }}.setTiming(index, patch) },
+         loud(target) { $store.{{ name }}.setLoudness(index, target) },
          get span() { return Number(layer.duration) || 0 },
          get cropStart() { return Math.min(Number(layer.trim_start) || 0, this.span) },
          get cropEnd() { return layer.trim_end == null ? this.span : Math.min(Number(layer.trim_end), this.span) },
@@ -57,8 +57,8 @@ a line comment would swallow the rest of the object with it.
          get turns() { return Boolean(layer.second_copy && layer.take_turns) },
          get rateB() { return layer.playback_rate_b == null ? null : Number(layer.playback_rate_b) },
          get pass() { return (this.cropEnd - this.cropStart) / (Number(layer.playback_rate) || 1) },
-         get house() { return $store.soundLayers.loudnessDefault },
-         get nudge() { return $store.soundLayers.loudnessNudge },
+         get house() { return $store.{{ name }}.loudnessDefault },
+         get nudge() { return $store.{{ name }}.loudnessNudge },
          get target() { return layer.loudness_target == null ? this.house : Number(layer.loudness_target) },
          secs(value) { const v = Math.abs(Number(value) || 0); return (v < 10 ? v.toFixed(2) : v.toFixed(1)) + ' s' },
          clock(seconds) { const r = Math.round(Math.max(0, Number(seconds) || 0) * 10) / 10; return Math.floor(r / 60) + ':' + (r % 60).toFixed(1).padStart(4, '0') },
@@ -123,7 +123,7 @@ a line comment would swallow the rest of the object with it.
                          x-data="trimTrack()"
                          x-effect="load({ src: layer.sound_file, duration: span, start: cropStart, end: cropEnd, index, gainDb: layer.loudness_gain_db })"
                          @trim-commit="retime($event.detail)"
-                         @trim-seek="$store.soundLayers.seek(index, $event.detail.position)"></div>
+                         @trim-seek="$store.{{ name }}.seek(index, $event.detail.position)"></div>
                     <p class="opacity-60">
                         Keeping <span x-text="clock(cropEnd - cropStart)"></span> of <span x-text="clock(span)"></span>.
                     </p>
@@ -149,7 +149,7 @@ a line comment would swallow the rest of the object with it.
                     <p class="opacity-60" x-text="fade > 0 ? 'The end fades into the start over ' + secs(fade) + '.' : 'The end cuts straight back to the start.'"></p>
                     <button type="button"
                             class="btn btn-xs btn-outline btn-warning self-start rounded-full font-mono text-[7pt] uppercase tracking-widest"
-                            @click="$store.soundLayers.hearSeam(index)">
+                            @click="$store.{{ name }}.hearSeam(index)">
                         Hear the seam
                     </button>
                 </section>

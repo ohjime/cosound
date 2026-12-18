@@ -1,0 +1,18 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+  <h1 class="text-xl font-semibold mb-4">Freesound connection</h1>
+  <p>Search and previews use the API key. Importing original files uses CoSound’s shared account.</p>
+  <p class="my-4">Register this exact redirect URL for the Freesound application.</p>
+  <code>{{ callback }}</code>
+  <p class="my-4">Account {% if connected %}connected{% else %}disconnected{% endif %}</p>
+  <form action="{% url 'admin:media_search_freesound_connect' %}" method="post">
+    {% csrf_token %}
+    <button type="submit" class="bg-primary-600 text-white rounded-default px-4 py-2">{% if connected %}Reconnect{% else %}Connect{% endif %} CoSound’s Freesound account</button>
+  </form>
+  {% if connected %}
+    <form action="{% url 'admin:media_search_freesound_disconnect' %}" method="post" class="mt-4">
+      {% csrf_token %}
+      <button type="submit" class="text-red-600 underline">Disconnect and remove stored credentials</button>
+    </form>
+  {% endif %}
+{% endblock %}

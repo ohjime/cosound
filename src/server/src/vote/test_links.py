@@ -1,15 +1,18 @@
 import json
 import secrets
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib import admin
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from core.models import Listener, ListenerPresence, Manager, Player, Prediction, Sound, User
 from vote.admin import PlayerAdmin
 from vote.links import vote_key, vote_url
 from vote.models import Vote
+from vote.utils import build_vote_context
 
 
 class VoteLinkTests(TestCase):
@@ -144,6 +147,112 @@ class VoteLinkTests(TestCase):
         self.player.refresh_from_db()
         self.assertTrue(self.player.sleeping)
         self.assertFalse(ListenerPresence.objects.exists())
+
+    def pause(self):
+        self.player.control_mode = "operator"
+        self.player.playing.paused = True
+        self.player.save(update_fields=["control_mode", "playing"])
+
+    def test_paused_mix_shows_the_disabled_sleep_card_until_playback_resumes(self):
+        query = {"player": vote_key(self.player)}
+        self.pause()
+        self.player.refresh_from_db()
+        self.assertFalse(self.player.sleeping)
+        self.assertEqual(len(self.player.playing.layers), 2)
+        for route in ("vote", "card"):
+            if route == "card":
+                self.client.force_login(self.owner)
+            response = self.client.get(reverse("vote:" + route), query)
+            self.assertContains(response, 'data-player-sleeping="true"')
+            self.assertContains(response, "data-wake-disabled disabled")
+            self.assertContains(response, "data-sleep-card")
+            self.assertContains(response, "Only the manager")
+            self.assertNotContains(response, "data-nfc-vote")
+            self.assertNotContains(response, "data-vote-reactions")
+            self.assertNotContains(response, "data-wake-overlay")
+            self.assertEqual(response.context["layers"], [])
+            self.assertNotContains(response, self.private.title)
+        state = self.client.get(reverse("vote:layers"), query).json()
+        self.assertEqual(state, {"sleeping": True, "wake_disabled": True, "layers": []})
+        self.assertFalse(ListenerPresence.objects.exists())
+
+        self.player.playing.paused = False
+        self.player.save(update_fields=["playing"])
+        state = self.client.get(reverse("vote:layers"), query).json()
+        self.assertNotIn("wake_disabled", state)
+        self.assertFalse(state["sleeping"])
+        self.assertEqual([layer["sound_id"] for layer in state["layers"]], [self.sound.pk])
+        card = self.client.get(reverse("vote:card"), query)
+        self.assertContains(card, "data-submit-vote")
+        self.assertNotContains(card, "data-sleep-card")
+        self.assertNotContains(card, self.private.title)
+
+    def test_pause_is_not_a_hold_and_survives_expiry_or_algorithm_control(self):
+        query = {"player": vote_key(self.player)}
+        self.pause()
+        now = timezone.now()
+        for mode, until in (("operator", now + timedelta(minutes=1)), ("operator", now - timedelta(minutes=1)), ("algorithm", None)):
+            with self.subTest(mode=mode, until=until):
+                Player.objects.filter(pk=self.player.pk).update(control_mode=mode, control_hold_until=until)
+                state = self.client.get(reverse("vote:layers"), query).json()
+                self.assertEqual(state, {"sleeping": True, "wake_disabled": True, "layers": []})
+                response = self.client.post(
+                    reverse("vote:submit_vote", query=query), {"activation": "1"}, HTTP_HX_REQUEST="true",
+                )
+                self.assertTrue(json.loads(response["HX-Trigger"])["player-activation-unavailable"]["disabled"])
+
+    def test_only_default_heading_can_be_hidden_when_the_paused_card_is_swapped_in(self):
+        self.pause()
+        url = self.player.program.get_absolute_url()
+        self.assertContains(self.client.get(url), "data-vote-default-heading")
+        post = self.player.program.post
+        post.vote_heading_text = "Welcome to the garden"
+        post.save(update_fields=["vote_heading_text"])
+        response = self.client.get(url)
+        self.assertContains(response, "Welcome to the garden")
+        self.assertNotContains(response, "data-vote-default-heading")
+
+    def test_stale_vote_and_wake_cannot_bypass_a_pause_or_create_a_guest(self):
+        url = reverse("vote:submit_vote", query={"player": vote_key(self.player)})
+
+        def pause_before_lock(request):
+            context = build_vote_context(request)
+            self.assertFalse(context["sleeping"])
+            self.pause()
+            return context
+
+        with patch("vote.views.Algorithm.awaken") as awaken, patch("vote.views._authenticate_anonymously") as guest:
+            with patch("vote.views.build_vote_context", side_effect=pause_before_lock):
+                wake = self.client.post(url, {"activation": "1", "anonymous": "1"}, HTTP_HX_REQUEST="true")
+            signed_out = self.client.post(url, {"pleasant": "1"}, HTTP_HX_REQUEST="true")
+            self.client.force_login(self.owner)
+            vote = self.client.post(url, {"pleasant": "0"}, HTTP_HX_REQUEST="true")
+            for response in (wake, signed_out, vote):
+                detail = json.loads(response["HX-Trigger"])["player-activation-unavailable"]
+                self.assertTrue(detail["disabled"])
+                self.assertIn("paused", detail["message"])
+                self.assertNotIn(self.private.title, response["HX-Trigger"])
+                self.assertEqual(response.content, b"")
+            guest.assert_not_called()
+            awaken.assert_not_called()
+        self.assertFalse(ListenerPresence.objects.exists())
+        self.assertFalse(Vote.objects.exists())
+
+    def test_pause_during_activation_handoff_does_not_return_an_active_card(self):
+        self.client.force_login(self.owner)
+        url = reverse("vote:submit_vote", query={"player": vote_key(self.player)})
+
+        def pause_during_prediction(**kwargs):
+            self.pause()
+            return 1
+
+        with patch("vote.views.Algorithm.configured_predictor") as predictor:
+            predictor.return_value.call.side_effect = pause_during_prediction
+            response = self.client.post(url, {"activation": "1"}, HTTP_HX_REQUEST="true")
+        self.assertTrue(json.loads(response["HX-Trigger"])["player-activation-unavailable"]["disabled"])
+        self.assertNotIn("HX-Retarget", response)
+        self.assertFalse(ListenerPresence.objects.exists())
+        self.assertFalse(Vote.objects.exists())
 
     def test_explicit_activation_cannot_reveal_a_held_private_mix(self):
         self.client.force_login(self.owner)

@@ -11,5 +11,11 @@
            x-text="'[ ' + ($store.soundLayers.currentLayer.tags || 'untagged') + ' ]'"></p>
         <span x-text="$store.soundLayers.currentLayer.flavor"></span>
         <span x-show="!$store.soundLayers.currentLayer.flavor" class="opacity-40">No flavor text yet.</span>
+        <template x-for="credit in $store.soundLayers.currentLayer.credits || []" :key="credit.provider">
+            <p class="mt-1 text-[10px] leading-snug wrap-anywhere not-italic">
+                <a class="underline" :href="credit.source_url" target="_blank" rel="noopener noreferrer" x-text="credit.attribution"></a>
+                <a class="underline" :href="credit.license_url" target="_blank" rel="noopener noreferrer" x-text="credit.license"></a>
+            </p>
+        </template>
     </div>
 </template>

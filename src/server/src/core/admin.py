@@ -586,6 +586,8 @@ class PlayerAdmin(ReceiverAdminMixin, ModelAdmin):
             output_id = OutputTest.model_validate_json(request.body).id
         except ValueError:
             return JsonResponse({"error": "Invalid speaker. Reload the map and try again."}, status=400)
+        if player.playing.paused:
+            return JsonResponse({"error": "Resume playback before testing a speaker."}, status=409)
         if player.muted:
             return JsonResponse({"error": "Unmute the player in PLAYING before testing a speaker."}, status=409)
         found = online_channels(player.pk, output_id)

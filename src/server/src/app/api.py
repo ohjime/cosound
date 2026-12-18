@@ -122,7 +122,7 @@ def get_cosound(request, response: HttpResponse = None) -> dict[str, float]:
         player, [layer.sound_id for layer in player.playing.layers], include_private=_private_access(request),
     )
     return {
-        str(layer.sound_id): 0.0 if player.muted else layer.sound_gain
+        str(layer.sound_id): 0.0 if player.output_silenced else layer.sound_gain
         for layer in player.playing.layers if layer.sound_id not in blocked
     }
 
@@ -178,7 +178,7 @@ def get_player(request, response: HttpResponse = None) -> dict:
             "version": player.program.chime_version,
             # Sent for the built-in tone as well as an upload: the player
             # applies it to whichever one-shot it ends up sounding.
-            "volume": 0 if player.muted else player.program.chime_volume,
+            "volume": 0 if player.output_silenced else player.program.chime_volume,
         },
         **player_mix(player, include_private=_private_access(request)),
     }

@@ -539,3 +539,21 @@ def _operator_hold_minutes():
 
 
 OPERATOR_HOLD_DEFAULT_MINUTES = _operator_hold_minutes()
+
+
+# Provider credentials belong only to the server. Local uploads are independent.
+INSTALLED_APPS.append("media_search")
+
+
+def _media_flag(name):
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+FREESOUND_ENABLED = _media_flag("FREESOUND_ENABLED")
+OPENVERSE_ENABLED = _media_flag("OPENVERSE_ENABLED")
+FREESOUND_ALLOW_NONCOMMERCIAL = _media_flag("FREESOUND_ALLOW_NONCOMMERCIAL")
+OPENVERSE_ALLOW_SHAREALIKE = _media_flag("OPENVERSE_ALLOW_SHAREALIKE")
+FREESOUND_CLIENT_ID = os.environ.get("FREESOUND_CLIENT_ID", "").strip()
+FREESOUND_CLIENT_SECRET = os.environ.get("FREESOUND_CLIENT_SECRET", "").strip()
+OPENVERSE_CLIENT_ID = os.environ.get("OPENVERSE_CLIENT_ID", "").strip()
+OPENVERSE_CLIENT_SECRET = os.environ.get("OPENVERSE_CLIENT_SECRET", "").strip()

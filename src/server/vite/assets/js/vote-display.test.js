@@ -174,6 +174,51 @@ test("an unavailable wake on an already-rendered active card reloads into activa
     assert.equal(display.playerSleeping, false);
 });
 
+test("a stale vote or post-vote check replaces the live card on pause", () => {
+    const display = voteDisplay(layers);
+    let reloads = 0;
+    display.reloadForActivation = () => { reloads++; return true; };
+    display.handleActivationUnavailable({ disabled: true, message: "Voting is paused." });
+    assert.equal(reloads, 1);
+    assert.equal(display.applyMix({ sleeping: true, wake_disabled: true, layers: [] }), true);
+    assert.equal(reloads, 2);
+});
+
+test("a paused room waits on the disabled sleep card and reloads once on resume", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    globalThis.document = new EventTarget();
+    t.after(() => { delete globalThis.document; });
+    const display = voteDisplay(layers);
+    display.$el = {
+        dataset: { layersUrl: "/layers", playerSleeping: "true" },
+        querySelector: selector => selector === "[data-wake-disabled]" ? {} : null,
+    };
+    let reads = 0, reloads = 0;
+    t.mock.method(globalThis, "fetch", async () => {
+        reads++;
+        return Response.json(reads === 1
+            ? { sleeping: true, wake_disabled: true, layers: [] }
+            : { sleeping: false, layers });
+    });
+    display.reloadForActivation = () => { reloads++; return true; };
+    display.init();
+    t.after(() => display.destroy());
+    display.setVoteChoice(1);
+    assert.equal(display.pleasant, null);
+    assert.equal(display.requestVote(), false);
+    assert.equal(display.currentLayer, null);
+    assert.equal(reads, 0);
+    t.mock.timers.tick(5000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(display.currentLayer, null);
+    assert.equal(reloads, 0);
+    t.mock.timers.tick(5000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reloads, 1);
+    t.mock.timers.tick(30000);
+    assert.equal(reads, 2);
+});
+
 test("unavailable activation stays actionable and shows a calm message", () => {
     const display = voteDisplay([], true);
     display.handleActivationUnavailable({ message: "Add sounds to this room first." });

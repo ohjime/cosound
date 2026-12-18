@@ -1,48 +1,4 @@
 <details data-maker class="mx-auto max-w-2xl rounded-box bg-base-200 px-4 py-3">
     <summary class="cursor-pointer text-center font-semibold">New sound</summary>
-    <p class="mx-auto my-3 max-w-lg text-center text-sm">Only {{ player.name }} can use this sound. Its receivers need individual credentials. Removing it from the mix keeps it here.</p>
-    <form action="{% url 'dashboard:library-create' player.pk %}" method="post" enctype="multipart/form-data" data-create>
-        {% csrf_token %}
-        <c-core-sound-player :sounds="draft" artist_name="{{ player.manager.name }}" allow_create="true" />
-        <fieldset disabled class="grid min-w-0 items-center gap-5 py-3 sm:grid-cols-2" x-data x-init="$store.soundLayers.createSound(0)">
-            <div class="min-w-0 space-y-3">
-                <label class="block text-sm">Sound title
-                    <input type="text" name="title" required maxlength="255" class="input mt-1 w-full" placeholder="New sound" @input="$store.soundLayers.updateLayer(0, { sound_title: $event.target.value })" />
-                </label>
-                <p class="text-xs text-base-content/75">Credited to {{ player.manager.name }}</p>
-                <label class="block text-sm">Audio · up to 50 MiB
-                    <input type="file" class="file-input file-input-sm mt-1 w-full" name="file" required accept=".wav,.flac,.ogg,.mp3,.aif,.aiff" />
-                </label>
-                <label class="block text-sm">Artwork · optional, up to 10 MiB
-                    <input type="file" class="file-input file-input-sm mt-1 w-full" name="art" accept="image/*" />
-                </label>
-                <p class="text-sm">Trim to {{ max_seconds }} seconds or less. Drag the waveform handles to choose the part to keep.</p>
-            </div>
-            <div class="mx-auto w-full max-w-80 min-w-0">
-                <c-core-deck depth_transition_ms="0">
-                    <c-core-card showExit="false" bgColor="bg-[#1f3f23]" ringColor="ring-[#2d2d2d]">
-                        <figure class="relative m-3 aspect-square overflow-hidden rounded-lg">
-                            <template x-for="(layer, index) in $store.soundLayers.layers" :key="layer.sound_id">
-                                <div class="absolute inset-0">
-                                    <c-core-sound-new-layer />
-                                    <template x-if="!layer.isDraft && layer.settingsOpen">
-                                        <c-core-sound-layer-settings loop_only="true" />
-                                    </template>
-                                </div>
-                            </template>
-                        </figure>
-                        <div class="flex justify-center gap-2 px-2 pb-2">
-                            <button type="button" class="btn btn-xs" :disabled="$store.soundLayers.currentIsDraft || $store.soundLayers.tracksLoading" @click="$store.soundLayers.toggleSettings(0)" x-text="$store.soundLayers.currentLayer?.settingsOpen ? 'Show artwork' : 'Loop check'"></button>
-                            <button type="button" class="btn btn-xs" :disabled="$store.soundLayers.currentIsDraft || $store.soundLayers.tracksLoading" @click="$store.soundLayers.started && !$store.soundLayers.paused ? $store.soundLayers.pause() : $store.soundLayers.playAll()" x-text="$store.soundLayers.started && !$store.soundLayers.paused ? 'Pause preview' : 'Preview'"></button>
-                        </div>
-                    </c-core-card>
-                </c-core-deck>
-            </div>
-        </fieldset>
-        <p role="status" data-upload-status class="my-2 text-center text-sm"></p>
-        <div class="flex flex-wrap justify-center gap-2">
-            <button type="submit" disabled class="btn btn-primary" value="add">Create &amp; add to mix</button>
-            <button type="submit" disabled class="btn" value="save">Create only</button>
-        </div>
-    </form>
+    {% include "dashboard/sound_editor.html" %}
 </details>

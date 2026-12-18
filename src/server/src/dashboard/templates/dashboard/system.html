@@ -73,7 +73,7 @@
         <p data-muted-message role="status" {% if not player.muted %}hidden{% endif %} class="mt-2 text-sm font-semibold">Room muted · Fader levels are preserved</p>
         <p data-command-status role="status" class="mt-2 text-sm font-medium empty:hidden"></p>
         <p class="mx-auto mt-3 max-w-lg text-pretty text-sm text-base-content/75">Sleep lets listeners wake the player. Turn off blocks automatic wake-ups. Both clear the mix. Pause keeps it for later.</p>
-        <p class="mx-auto mt-1 max-w-lg text-pretty text-sm text-base-content/75">Gain changes fade over <span data-transition>{{ player.mix_transition_seconds|floatformat:"-2" }}</span> s. Resume rejoins the loops at their current position.</p>
+        <p class="mx-auto mt-1 max-w-lg text-pretty text-sm text-base-content/75">Pause fades to silence in 3 s. New tracks fade in over <span data-incoming-transition>{{ player.incoming_track_seconds|floatformat:"-2" }}</span> s. Gain changes and resume take <span data-transition>{{ player.mix_transition_seconds|floatformat:"-2" }}</span> s.</p>
         <fieldset data-hold-actions disabled class="mx-auto mt-4 flex min-w-0 flex-col items-center gap-2 text-sm"
                   {% if not player.control_hold_until %}hidden{% endif %}>
             <p>Algorithm returns <time>{{ player.control_hold_until|date:"c" }}</time></p>

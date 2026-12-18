@@ -28,6 +28,8 @@ def room_calibration(request, player):
         if not isinstance(data, dict):
             raise ValueError
         action = data.get("action")
+        if action in ("play", "walk_play") and player.playing.paused:
+            return JsonResponse({"error": "Resume playback before calibrating speakers."}, status=409)
         if action in ("walk_start", "walk_play", "walk_finish", "walk_save"):
             return walk_calibration(data, player, request.user, {s["id"] for s in online})
         if action == "play":

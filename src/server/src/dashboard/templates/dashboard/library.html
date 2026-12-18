@@ -1,4 +1,5 @@
 <section data-library data-save-url="{% url 'dashboard:save-mix' player.pk %}" data-load-url="{% url 'dashboard:load-mix' player.pk %}" data-max-layers="{{ max_layers }}" class="mx-auto max-w-4xl space-y-4" x-data="{ section: 'Sounds' }">
+    {% csrf_token %}
     <nav aria-label="Library sections" class="flex justify-center">
         <div class="join">
             <button type="button" class="join-item btn btn-sm" :class="section === 'Sounds' && 'btn-primary'" :aria-pressed="section === 'Sounds'" @click="section = 'Sounds'">Sounds</button>

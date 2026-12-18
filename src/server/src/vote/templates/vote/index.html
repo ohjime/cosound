@@ -51,7 +51,9 @@
             <div class="px-6 sm:px-12 pb-20">
                 {% if program %}
                     {% if not program.post.vote_hide_playing %}
-                    <p data-vote-playing-label style="font-family: {{ program.post.vote_heading_font_css_stack }}; font-size: {{ program.post.vote_heading_display_size }}px; font-style: {{ program.post.vote_heading_style }}; margin-bottom: {{ program.post.vote_presenter_gap }}px" class="explore-font text-center text-base-content/60 wrap-anywhere">{{ program.post.vote_heading_text|default:"Playing now" }}</p>
+                    {% with heading=program.post.vote_heading_text|default:"Playing now" %}
+                    <p data-vote-playing-label {% if heading == "Playing now" %}data-vote-default-heading{% endif %} style="font-family: {{ program.post.vote_heading_font_css_stack }}; font-size: {{ program.post.vote_heading_display_size }}px; font-style: {{ program.post.vote_heading_style }}; margin-bottom: {{ program.post.vote_presenter_gap }}px" class="explore-font text-center text-base-content/60 wrap-anywhere">{{ heading }}</p>
+                    {% endwith %}
                     {% endif %}
                     <h1 data-vote-post-title class="post-display-title text-center font-semibold leading-[110%] tracking-[-0.02em] wrap-anywhere" style="--post-title-size: {{ program.post.title_size }}px; font-family: {{ program.post.title_font_css_stack }}">{{ program.post.title }}</h1>
                     {% if not program.post.vote_hide_room_name %}

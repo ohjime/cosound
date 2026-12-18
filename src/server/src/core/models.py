@@ -41,6 +41,7 @@ MIN_PLAYER_STATE_REFRESH_SECONDS = 5
 MAX_ALGORITHM_LAYERS = 5
 PLAYBACK_SYNC_LEAD_SECONDS = 2.0
 DEFAULT_MIX_TRANSITION_SECONDS = 8.0
+PAUSE_FADE_SECONDS = 3.0
 
 
 def chime_upload_path(instance, filename):
@@ -431,12 +432,18 @@ class PredictionLayer(BaseModel):
 
 class Prediction(BaseModel):
     layers: List[PredictionLayer] = Field(default_factory=list)
+    # An operator can clear the mix without putting the player to sleep.
+    # Keep that intent with this prediction, never as a fake audio layer.
+    editing_empty: bool = Field(default=False, exclude_if=lambda value: not value)
+    # Preserve the real layers and their fader settings while output is silent.
+    paused: bool = Field(default=False, exclude_if=lambda value: not value)
 
     @classmethod
     def new(cls) -> "Prediction":
         return cls()
 
     def add_layer(self, sound_id: int, gain: float = 1.0) -> None:
+        self.editing_empty = False
         self.layers.append(PredictionLayer(sound_id=sound_id, sound_gain=gain))
 
     def __bool__(self) -> bool:
@@ -629,6 +636,20 @@ class Player(DjangoDB.Model):
     def __str__(self):
         return self.name
 
+    @property
+    def can_resume(self):
+        # Older dashboard versions moved the layers into stopped_mix.
+        return self.playing.paused or bool(self.stopped_mix and not self.playing)
+
+    @property
+    def output_silenced(self):
+        return self.muted or self.playing.paused
+
+    @property
+    def incoming_track_seconds(self):
+        # The v1 receiver uses one envelope for the whole transition, up to 60s.
+        return min(60.0, self.mix_transition_seconds * 1.5)
+
     def save(self, *args, **kwargs):
         using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
         kwargs["using"] = using
@@ -671,7 +692,9 @@ class Player(DjangoDB.Model):
         after = gains(self.playing) if writes_playing or previous is None else before
         was_muted = previous is not None and previous.muted
         muted = self.muted if update_fields is None or "muted" in update_fields else was_muted
-        if prior.get("version") == 1 and before == after and muted == was_muted and (
+        was_paused = previous is not None and previous.playing.paused
+        paused = self.playing.paused if writes_playing else was_paused
+        if prior.get("version") == 1 and before == after and muted == was_muted and paused == was_paused and (
             not writes_program or previous.program_id == self.program_id
         ):
             # A full metadata save may use a stale model instance. Preserve
@@ -693,20 +716,29 @@ class Player(DjangoDB.Model):
                 start = starts.get(sound_id, 0.0)
                 # Evaluate the outgoing envelope at its actual output level.
                 # The manager's faders remain intact throughout a room mute.
-                target = 0.0 if was_muted else before.get(sound_id, 0.0)
+                target = 0.0 if was_muted or was_paused else before.get(sound_id, 0.0)
                 gain = start + (target - start) * fraction
                 if gain > 0.0:
                     previous_layers.append({"sound_id": sound_id, "gain": gain})
+        room = (
+            previous
+            if previous is not None and update_fields is not None and "mix_transition_seconds" not in update_fields
+            else self
+        )
+        fade_seconds = room.mix_transition_seconds
+        if paused and not was_paused:
+            fade_seconds = PAUSE_FADE_SECONDS
+        elif was_paused and (paused or not after) and prior.get("version") == 1:
+            # Fader edits during a pause must not push back the silence deadline.
+            fade_seconds = max(0.0, prior["effective_at"] + prior["fade_seconds"] - effective_at)
+        elif after.keys() - before.keys():
+            fade_seconds = room.incoming_track_seconds
         self.playback_sync = {
             "version": 1,
             "revision": str(uuid.uuid4()),
             "epoch": prior.get("epoch", effective_at),
             "effective_at": effective_at,
-            "fade_seconds": (
-                previous.mix_transition_seconds
-                if previous is not None and update_fields is not None and "mix_transition_seconds" not in update_fields
-                else self.mix_transition_seconds
-            ),
+            "fade_seconds": fade_seconds,
             "previous_layers": previous_layers,
         }
         return True
@@ -717,7 +749,12 @@ class Player(DjangoDB.Model):
             update_fields = set(update_fields)
             if not update_fields:
                 return
-        sleeping = not bool(self.playing)
+        if self.playing.editing_empty and self.control_mode != "operator":
+            # Explicit return and timed expiry both release an empty draft.
+            self.playing.editing_empty = False
+            if update_fields is not None:
+                update_fields.add("playing")
+        sleeping = not self.playing and not self.playing.editing_empty
         if self.sleeping != sleeping:
             self.sleeping = sleeping
             if update_fields is not None:

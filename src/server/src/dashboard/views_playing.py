@@ -17,6 +17,7 @@ from core.eligibility import eligible_sounds
 from core.models import MAX_ALGORITHM_LAYERS, Cosound, Player, Prediction
 from core.predict import Algorithm, _end_current_exposure
 from library.models import SoundMix
+from media_search.views import media_search_context
 
 from .permissions import can_operate
 from .state import algorithm_enabled, build_player_state, sound_card_info
@@ -74,7 +75,8 @@ def playing(request, player):
     return render_tab(
         request, player, "playing",
         sounds=_picker(player, sounds),
-        max_layers=MAX_MANUAL_LAYERS,
+        max_layers=MAX_MANUAL_LAYERS, max_seconds=settings.SOUND_MAX_SECONDS,
+        **media_search_context(),
         sleep_layers=range(player.program.algorithm_min_layers),
         room_heading=_heading(player),
         **_discussion(request, player),
@@ -92,9 +94,8 @@ def _expected(player):
     until = player.control_hold_until
     return {
         "revision": player.playback_sync.get("revision"),
-        # An indefinite pause can become Off without changing the silent
-        # playback timeline or the hold. A stale Resume must still conflict.
-        **({"can_resume": True} if player.stopped_mix and not player.playing else {}),
+        **({"can_resume": True} if player.can_resume else {}),
+        **({"editing_empty": True} if player.playing.editing_empty else {}),
         "control_mode": player.control_mode,
         "control_hold_until": DjangoJSONEncoder().default(until) if until else None,
     }
@@ -194,19 +195,23 @@ def _edit_mix(player, user, action, data):
             raise ValidationError("This sound is no longer in the mix.")
         elif action == "remove":
             layers.remove(layer)
+            if not layers:
+                player.playing.editing_empty = True
+                player.playing.paused = False
         else:
             gain = _gain(data.get("gain"))
             _check_sounds(player, [sound_id])
             layer.sound_gain = gain
     elif action == "stop":
-        if not layers:
-            raise ValidationError("No mix is scheduled.")
-        player.stopped_mix = player.playing.model_dump()["layers"]
-        player.playing = Prediction.new()
+        if not layers or player.playing.paused:
+            raise ValidationError("There is no active mix to pause.")
+        player.playing.paused = True
     elif action == "resume":
-        if layers or not player.stopped_mix:
-            raise ValidationError("There is no stopped mix to resume.")
-        player.playing = Prediction(layers=player.stopped_mix)
+        if not player.can_resume:
+            raise ValidationError("There is no paused mix to resume.")
+        if not layers:
+            player.playing = Prediction(layers=player.stopped_mix)
+        player.playing.paused = False
         # The rollback predictor can have scheduled more than today's add
         # limit. Restore that exact mix if its sounds are still eligible.
         _check_sounds(player, [layer.sound_id for layer in player.playing.layers])
@@ -216,7 +221,7 @@ def _edit_mix(player, user, action, data):
         ).first()
         if saved is None:
             raise ValidationError("Mix unavailable.")
-        player.playing = Prediction.new()
+        player.playing = Prediction(paused=player.playing.paused)
         for layer in saved.cosound.soundlayer_set.order_by("pk")[:MAX_MANUAL_LAYERS + 1]:
             if not 0 <= layer.gain <= 1:
                 raise ValidationError("This mix contains an invalid gain.")
@@ -224,8 +229,7 @@ def _edit_mix(player, user, action, data):
         _check_mix(player, [layer.sound_id for layer in player.playing.layers], for_playback=True)
     else:
         raise Http404
-    if action != "stop":
-        player.stopped_mix = []
+    player.stopped_mix = []
 
 
 def _hold_end(now, seconds):
@@ -306,7 +310,7 @@ def _apply(player, user, action, data):
         if action == "save-mix":
             saved = _save_mix(user, player, data.get("title", ""))
         else:
-            if action == "stop" or player.stopped_mix:
+            if player.stopped_mix:
                 fields.add("stopped_mix")
             _edit_mix(player, user, action, data)
             _end_current_exposure(player, now)

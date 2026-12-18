@@ -52,6 +52,7 @@ export function postFields(panel, changed, signal) {
         const greeting = find('[data-post-greeting]');
         greeting.textContent = post.greeting_style;
         greeting.style.textAlign = post.greeting_alignment;
+        controls.greeting_style.style.textAlign = post.greeting_alignment;
         find('[data-post-letterhead]').classList.toggle('flex-row-reverse', post.greeting_alignment === 'right');
         const date = find('[data-post-date]');
         date.hidden = !post.publication_date;

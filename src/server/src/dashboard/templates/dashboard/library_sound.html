@@ -13,6 +13,14 @@
             <p class="text-xs">{% if sound.private_player_id %}Player only{% else %}Program{% endif %}{% if sound.duration %} · {{ sound.duration|floatformat:"-2" }} s{% endif %}</p>
         </div>
     </div>
+    {% for credit in sound.media_imports.all %}
+        <p data-media-credit class="mt-3 text-xs leading-relaxed wrap-anywhere">
+            <a class="link font-semibold" href="{{ credit.source_url }}" target="_blank" rel="noopener noreferrer">{% if credit.provider == "freesound" %}Freesound audio{% else %}Openverse artwork{% endif %}</a>
+            {% if credit.creator not in credit.attribution %} · {{ credit.creator }}{% endif %}
+            · <a class="link uppercase" href="{{ credit.license_url }}" target="_blank" rel="noopener noreferrer">{% if credit.license|slice:":2" == "by" %}CC {% endif %}{{ credit.license }}</a>
+            <span class="block text-base-content/80">{{ credit.attribution }}</span>
+        </p>
+    {% endfor %}
     {% if sound.file %}
         <audio controls preload="none" class="mt-3 h-10 w-full" aria-label="Preview {{ sound.title }}" src="{% url 'dashboard:library-media' player.pk sound.pk 'audio' %}"></audio>
     {% endif %}

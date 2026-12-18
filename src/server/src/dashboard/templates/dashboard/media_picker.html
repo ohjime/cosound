@@ -1,0 +1,85 @@
+<dialog data-media-picker class="modal" aria-labelledby="media-picker-title"
+        data-search-url="{% url 'dashboard:media-search' player.pk %}"
+        data-freesound="{{ freesound_enabled|yesno:'on,off' }}" data-openverse="{{ openverse_enabled|yesno:'on,off' }}">
+    <div class="modal-box flex flex-col gap-4 text-left text-base-content">
+        <header class="flex items-center gap-2">
+            <button type="button" data-media-back class="btn btn-ghost btn-circle btn-sm" hidden aria-label="Back to sources">
+                <svg aria-hidden="true" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6" /></svg>
+            </button>
+            <h3 id="media-picker-title" class="flex-1 text-xl font-bold"></h3>
+            <button type="button" data-media-close class="btn btn-ghost btn-circle btn-sm" aria-label="Close media picker">✕</button>
+        </header>
+
+        <div data-media-sources class="grid gap-3">
+            <button type="button" data-media-upload class="media-source" aria-label="Upload file" aria-describedby="media-limit" autofocus>
+                <span aria-hidden="true">
+                    <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M12 16V3m-6 6 6-6 6 6M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" /></svg>
+                </span>
+                <span><strong>Upload file</strong><small id="media-limit"></small></span>
+            </button>
+            <button type="button" data-media-search class="media-source" aria-label="Search database" aria-describedby="media-provider">
+                <span aria-hidden="true">
+                    <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" /></svg>
+                </span>
+                <span><strong>Search database</strong><small id="media-provider"></small></span>
+            </button>
+        </div>
+
+        <div data-media-browse hidden class="min-h-0 overflow-y-auto overscroll-contain px-1 py-1">
+            <form data-media-form role="search" class="space-y-3" autocomplete="off">
+                <div class="flex items-center gap-2">
+                    <input type="search" class="input min-w-0 flex-1 text-base" name="q" aria-label="Search terms" required maxlength="120" />
+                    <button type="submit" class="btn btn-primary">Search</button>
+                </div>
+                <details>
+                    <summary class="cursor-pointer py-1 text-sm font-semibold">Search filters</summary>
+                    <div class="media-filters mt-2 grid gap-2 text-sm">
+                        <label>Licence
+                            <select class="select mt-1 w-full" name="license">
+                                <option value="">All allowed</option>
+                                {% for license in freesound_licenses %}<option data-provider="freesound" value="{{ license }}">{{ license }}</option>{% endfor %}
+                                {% for license in openverse_licenses %}<option data-provider="openverse" value="{{ license }}">{{ license }}</option>{% endfor %}
+                            </select>
+                        </label>
+                        <label>Min seconds
+                            <input class="input mt-1 w-full" type="number" name="min_duration" min="0" max="{{ max_seconds }}" placeholder="0" step="any" />
+                        </label>
+                        <label>Max seconds
+                            <input class="input mt-1 w-full" type="number" name="max_duration" min="0" max="{{ max_seconds }}" placeholder="{{ max_seconds }}" step="any" />
+                        </label>
+                    </div>
+                </details>
+            </form>
+            <p role="status" data-media-status class="my-3 text-sm text-pretty text-base-content/80 empty:my-0"></p>
+            <ul data-media-results aria-label="Search results" class="grid gap-3"></ul>
+        </div>
+        <div data-media-footer hidden class="flex justify-end border-t border-base-content/15 pt-3">
+            <button type="button" data-media-upload class="btn btn-soft btn-sm">Upload file</button>
+        </div>
+    </div>
+    <button type="button" data-media-close class="modal-backdrop" tabindex="-1" aria-label="Dismiss"></button>
+
+    <template data-media-item>
+        <li class="flex min-w-0 flex-col gap-2 rounded-xl bg-base-200 p-3 wrap-anywhere">
+            <div data-media-image hidden class="aspect-square overflow-hidden rounded-lg bg-base-300">
+                <img alt="" loading="lazy" referrerpolicy="no-referrer" class="size-full object-contain" />
+            </div>
+            <div class="flex-1">
+                <a data-media-title class="font-semibold underline decoration-current/30 underline-offset-2 hover:decoration-current" target="_blank" rel="noopener noreferrer"></a>
+                <p class="text-sm text-base-content/80">
+                    <span data-media-creator></span> · <a data-media-license class="underline underline-offset-2" target="_blank" rel="noopener noreferrer"></a>
+                    <span data-media-duration></span>
+                </p>
+                <details class="mt-1 text-xs text-base-content/80">
+                    <summary class="cursor-pointer py-1 font-semibold">Attribution</summary>
+                    <p data-media-attribution></p>
+                </details>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <audio controls preload="none" class="h-10 min-w-0 flex-1 basis-52"></audio>
+                <button type="button" class="btn btn-primary btn-sm ml-auto min-h-10" data-media-select></button>
+            </div>
+            <small hidden data-media-preview-error role="status">Preview unavailable.</small>
+        </li>
+    </template>
+</dialog>

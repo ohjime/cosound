@@ -2,6 +2,11 @@
     --tw-ring-color: #28190f;
 }
 
+/* Keep the post title in place when the paused card is swapped on or off. */
+.vote-page:has([data-wake-disabled]) [data-vote-default-heading] {
+    visibility: hidden;
+}
+
 [data-sleep-card] figure > :has(> [data-sleep-header]) {
     max-width: calc(100% - 2rem);
 }

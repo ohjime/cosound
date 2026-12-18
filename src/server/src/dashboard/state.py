@@ -30,11 +30,22 @@ def sound_card_info(player, sound, *, empty_tags=""):
     }
 
 
+def sound_credits(sound):
+    """Only return public attribution fields, never original download links."""
+    return [
+        {
+            "provider": row.provider, "creator": row.creator, "source_url": row.source_url,
+            "license": row.license, "license_url": row.license_url, "attribution": row.attribution,
+        }
+        for row in sound.media_imports.all()
+    ]
+
+
 def _operator_mix(player):
     layers = player.playing.layers
     saved = Listener.objects.filter(user_id=player.manager.user_id, collection=OuterRef("pk"))
     sounds = (
-        Sound.objects.for_player(player).select_related("artist").prefetch_related("tags")
+        Sound.objects.for_player(player).select_related("artist").prefetch_related("tags", "media_imports")
         .annotate(saved=Exists(saved)).in_bulk([layer.sound_id for layer in layers])
     )
     mix = []
@@ -43,12 +54,14 @@ def _operator_mix(player):
         if not sound:
             continue
         public = sound.published and sound.private_player_id is None
+        credits = sound_credits(sound)
         mix.append({
             "sound_id": layer.sound_id,
             "gain": layer.sound_gain,
             # What the shared card shows under the artwork (Cosound.as_layers).
             **sound_card_info(player, sound, empty_tags="Unknown"),
             "flavor": sound.flavor or "",
+            **({"credits": credits} if credits else {}),
             "published": public,
             "saved": public and sound.saved,
         })
@@ -123,8 +136,10 @@ def _receiver_status(player):
 def _playing_controls(player):
     return {
         "muted": player.muted,
-        "can_resume": bool(player.stopped_mix and not player.playing),
+        "can_resume": player.can_resume,
+        "editing_empty": player.playing.editing_empty,
         "mix_transition_seconds": player.mix_transition_seconds,
+        "incoming_track_seconds": player.incoming_track_seconds,
     }
 
 

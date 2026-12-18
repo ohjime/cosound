@@ -1,4 +1,4 @@
-import { MAX_LAYERS, normalizeUiLayer } from '../soundscape-store.js';
+import { MAX_LAYERS, makeDraftLayer, normalizeUiLayer } from '../soundscape-store.js';
 
 // The PLAYING tab draws the room with the very card Explore uses: the shared
 // `c-core-sound-*` components bound to `Alpine.store('soundLayers')`. Here that
@@ -17,6 +17,7 @@ export function toCardLayer(layer) {
         artwork_url: layer.artwork_url || '',
         sound_gain: layer.gain,
         flavor: layer.flavor || '',
+        credits: layer.credits || [],
         tags: layer.tags || '',
         published: layer.published ?? true,
         seamless: true,
@@ -35,9 +36,6 @@ const clamp = value => Math.max(0, Math.min(100, Math.round(Number(value) || 0))
  * add(); remove(id); stop(); resume(); wake().
  */
 export function createRoomLayersStore(actions, { maxLayers = MAX_LAYERS } = {}) {
-    // Stop empties the scheduled mix. Keep the selected sound and muted
-    // fader levels only while that exact mix can still be resumed.
-    let stopped;
     return {
         isRoom: true,
         connect(handlers) { actions = handlers; },
@@ -56,6 +54,7 @@ export function createRoomLayersStore(actions, { maxLayers = MAX_LAYERS } = {}) 
         allowAdd: true,
         allowCreate: false,
         canTune: false,
+        editingEmpty: false,
 
         get currentLayer() {
             return this.layers[this.currentIndex];
@@ -70,16 +69,16 @@ export function createRoomLayersStore(actions, { maxLayers = MAX_LAYERS } = {}) 
             return this.layers.length === 0;
         },
         get isFull() {
-            return this.layers.length >= this.maxLayers;
+            return this.savableLayers.length >= this.maxLayers;
         },
         get canAddLayer() {
-            return this.allowAdd && !this.isFull;
+            return this.allowAdd && !this.isFull && !this.layers.some(layer => layer.isDraft);
         },
         get currentIsDraft() {
             return Boolean(this.currentLayer?.isDraft);
         },
         get savableLayers() {
-            return this.layers;
+            return this.layers.filter(layer => !layer.isDraft);
         },
         get hasLocalLayers() {
             return false;
@@ -154,6 +153,7 @@ export function createRoomLayersStore(actions, { maxLayers = MAX_LAYERS } = {}) 
                 return;
             }
             for (const other of this.layers) {
+                if (other.isDraft) continue;
                 other.isolated = other.sound_id === layer.sound_id;
                 if (other.isolated) {
                     other.mutedBySolo = false;
@@ -195,24 +195,33 @@ export function createRoomLayersStore(actions, { maxLayers = MAX_LAYERS } = {}) 
             return this.pause();
         },
         pause() {
-            if (!this.isEmpty && !this.currentIsDraft) return actions.stop();
+            if (!this.paused && !this.isEmpty && !this.currentIsDraft) return actions.stop();
         },
         resume() {
             if (this.paused) return actions.resume();
         },
         playAll() {},
         initialize() {},
-        // The indicator awaits a promise. The picker opens now and only a
-        // later snapshot adds the sound, so there is no blank to select.
+        chooseSound() { actions.add(); },
+        createSound() { actions.create(); },
+        // One local slot follows the real mix. Never schedule it or send
+        // its id in a batch of fader changes.
         async addBlankLayer() {
-            // The shared carousel asks for a replacement after removing
-            // the last draft. A room returns to Wake up in that case.
-            if (!this.isEmpty && this.canAddLayer) await actions.add();
+            if (this.isEmpty || !this.canAddLayer) return;
+            this.layers.push(normalizeUiLayer({
+                ...makeDraftLayer(), flavor: 'Choose a sound or create one for this layer.',
+            }));
+            this.currentIndex = this.layers.length - 1;
+            return this.currentLayer;
         },
         removeLayer(index) {
             const layer = this.layers[index];
-            if (layer?.isDraft) actions.cancelDraft();
-            else if (layer) actions.remove(layer.sound_id);
+            if (layer?.isDraft && this.layers.length > 1) {
+                this.layers.splice(index, 1);
+                this.currentIndex = Math.min(index, this.layers.length - 1);
+            } else if (layer?.isDraft) {
+                if (!this.editingEmpty) actions.cancelDraft();
+            } else if (layer) actions.remove(layer.sound_id);
         },
         updateLayer() {},
         toggleSettings() {},
@@ -226,27 +235,25 @@ export function createRoomLayersStore(actions, { maxLayers = MAX_LAYERS } = {}) 
          * operator is still moving, and mutes/isolation this page made, as long
          * as the room still agrees with them.
          */
-        sync(mix, { paused = false, draft = () => undefined, blank = false } = {}) {
+        sync(mix, { paused = false, draft = () => undefined, blank = false, editingEmpty = false } = {}) {
+            this.editingEmpty = editingEmpty;
             // An empty manual mix belongs to this editor. Never send a
             // synthetic sound id or a placeholder gain to the receiver.
-            if (blank && !mix.length && !paused) {
-                if (!this.currentIsDraft) {
+            if ((blank || editingEmpty) && !mix.length && !paused) {
+                if (this.layers.length !== 1 || !this.currentIsDraft) {
                     this.currentIndex = 0;
                     this.layers = [normalizeUiLayer({
-                        sound_id: 'draft-1', sound_title: '', sound_artist: '', gain: 50,
-                        is_draft: true, is_local: true, tags: 'Void',
+                        ...makeDraftLayer(),
                         flavor: 'Choose your first sound to start the mix.',
                     })];
                     this.loadedCount = this.loadingTotal = 1;
                 }
-                stopped = null;
                 this.paused = false;
                 return null;
             }
             const previous = this.currentIndex;
-            const visible = stopped?.visible ?? this.currentLayer?.sound_id;
-            const existing = stopped?.layers ?? this.layers;
-            stopped = paused ? { visible, layers: existing } : null;
+            const visible = this.currentLayer?.sound_id;
+            const existing = this.layers;
             const next = mix.map(item => {
                 const fresh = normalizeUiLayer(toCardLayer(item));
                 const layer = existing.find(candidate => candidate.sound_id === item.sound_id);
@@ -269,13 +276,18 @@ export function createRoomLayersStore(actions, { maxLayers = MAX_LAYERS } = {}) 
                 fresh.isolated = layer.isolated;
                 return Object.assign(layer, fresh);
             });
+            // Preserve an unfilled slot across heartbeats and fader updates.
+            // A real addition, a loaded mix or sleep supersedes the draft.
+            const pending = existing.at(-1);
+            if (next.length && pending?.isDraft && existing.length === next.length + 1
+                && next.every((item, index) => item === existing[index])) next.push(pending);
             // Presence and socket updates can deliver the same mix multiple
             // times. Keep the carousel and its selection stationary in that case.
             if (next.length !== this.layers.length || next.some((layer, i) => layer !== this.layers[i])) {
                 this.layers = next;
             }
             // Isolation only survives while every other layer is still held at zero.
-            if (!this.anyIsolated() || next.some(layer => !layer.isolated && !layer.mute)) {
+            if (!this.anyIsolated() || next.some(layer => !layer.isDraft && !layer.isolated && !layer.mute)) {
                 this.clearIsolation();
             }
             const index = next.findIndex(layer => layer.sound_id === visible);
@@ -301,7 +313,7 @@ export function primeRoom(dashboard, Alpine) {
     const snapshot = JSON.parse(dashboard.querySelector('#dashboard-state').textContent);
     Alpine.store('soundLayers', createRoomLayersStore({}, { maxLayers: Number(root.dataset.maxLayers) }));
     const room = Alpine.store('soundLayers');
-    room.sync(snapshot.mix, { paused: snapshot.player.can_resume });
+    room.sync(snapshot.mix, { paused: snapshot.player.can_resume, editingEmpty: snapshot.player.editing_empty });
     displayRoom(root.querySelector('[data-room-card]'), room);
 }
 
@@ -313,7 +325,7 @@ export function displayRoom(card, room, Alpine, animateWake = false) {
     const live = card.querySelector('[data-live-mix]');
     if (room.isEmpty) {
         if (live) {
-            // A second pause can interrupt a wake before the fade finishes.
+            // Sleep can interrupt a wake before the fade finishes.
             for (const animation of empty.getAnimations()) animation.cancel();
             empty.inert = false;
             Alpine.mutateDom(() => {

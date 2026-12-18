@@ -41,6 +41,10 @@ def _operator_gate(player: Player, *, awakening: bool) -> int | None:
     An NFC tap may acknowledge a held mix, but cannot repair it or undo Stop.
     Return None to let the configured policy run, including on expiry.
     """
+    # Pause is an explicit transport command. Neither an expired edit hold
+    # nor a listener tap may restart the audio or replace the paused layers.
+    if player.playing.paused:
+        return 0
     if operator_control_active(player):
         return int(awakening and not player.sleeping and bool(player.playing))
     if player.control_mode != "operator":
@@ -287,6 +291,8 @@ class Algorithm:
         """
         if cls.awaken(player, manual=True) is not None:
             return None
+        if player.playing.paused:
+            return "Playback is paused. Resume the mix in PLAYING."
         if player.control_mode == "operator":
             if player.stopped_mix:
                 return "The operator stopped playback. Resume the mix in PLAYING or return control to the algorithm."

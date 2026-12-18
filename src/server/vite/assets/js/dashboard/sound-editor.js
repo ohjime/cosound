@@ -27,9 +27,7 @@ export function sourceFields(upload, selected, layer) {
 
 // A separate one-layer instance of the Mixer engine keeps preview audio,
 // draft files and trims out of the live room's Alpine store.
-// The form is a keyed deck card. `place` draws it onto a page's own deck;
-// without one it goes onto the editor's empty deck (LIBRARY).
-export function mountSoundEditor(root, { submit, created, closed, place }) {
+export function mountSoundEditor(root, { submit, created, closed }) {
     const { Alpine } = window;
     const host = root.querySelector('[data-sound-editor]');
     const template = root.querySelector('[data-editor-template]');
@@ -204,12 +202,11 @@ export function mountSoundEditor(root, { submit, created, closed, place }) {
         audio.preload = 'none';
         audio.onplay = () => { current.previewing = true; };
         audio.onpause = () => { current.previewing = false; };
+        host.hidden = false;
         Alpine.mutateDom(() => {
-            if (place) place(form);
-            else host.firstElementChild.append(form);
+            host.append(form);
             Alpine.initTree(form);
         });
-        if (!place) host.hidden = false;
         for (const button of form.querySelectorAll('[data-choose-media]')) {
             button.addEventListener('click', () => {
                 pause();
@@ -235,37 +232,25 @@ export function mountSoundEditor(root, { submit, created, closed, place }) {
         controls();
     }
 
-    // A card leaving a shared deck slides out first, marked as exiting so the
-    // deck neither counts it as a duplicate nor tells it to exit again.
-    function depart(card) {
-        const remove = () => Alpine.mutateDom(() => card.remove());
-        card.dataset.cardExiting = 'true';
-        card.inert = true;
-        if (!place || !card.isConnected || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return remove();
-        card.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(20px)' }], {
-            duration: 150, easing: 'ease-in', fill: 'forwards',
-        }).finished.then(remove, remove);
-    }
-
     function close() {
         if (!form) return;
         picker.close();
         pause();
         audio.removeAttribute('src');
         audio.load();
-        const card = form;
-        Alpine.mutateDom(() => Alpine.destroyTree(card));
+        Alpine.mutateDom(() => {
+            Alpine.destroyTree(form);
+            form.remove();
+        });
         draft.destroy();
         Alpine.store('soundDraft', {});
         draft = form = audio = selected = null;
-        depart(card);
-        if (!place) host.hidden = true;
+        host.hidden = true;
         closed();
     }
     return {
         open, pause,
         get active() { return Boolean(form); },
-        get element() { return form; },
         report(message, error) {
             if (form && sending) report(message, error);
             return Boolean(form && sending);

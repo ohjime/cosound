@@ -496,10 +496,8 @@
 
 }
 
-/* Animate the whole tab once, without a second zoom on the room card.
-   While the card maker is stacked on the room's deck, PLAYING sets
-   data-stacking so both cards move like any other deck. */
-[data-room-card]:not([data-stacking]) [data-core-card] {
+/* Animate the whole tab once, without a second zoom on the room card. */
+[data-room-card] [data-core-card] {
     opacity: 1 !important;
     transform: none !important;
     transition: none !important;

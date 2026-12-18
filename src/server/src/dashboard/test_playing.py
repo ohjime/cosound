@@ -17,7 +17,7 @@ from library.models import SoundMix
 
 
 ACTIONS = (
-    "algorithm", "extend", "take-control", "return-to-algorithm", "gain", "add", "remove",
+    "algorithm", "extend", "take-control", "return-to-algorithm", "gain", "gains", "add", "remove",
     "stop", "resume", "save-mix", "load-mix",
 )
 
@@ -50,7 +50,7 @@ class PlayingTests(TestCase):
             for i in range(MAX_ALGORITHM_LAYERS + 1)
         ]
         cls.outside = Sound.objects.create(title="Outside", embeddings=[0] * 5, published=True)
-        cls.draft = Sound.objects.create(title="Unpublished", embeddings=[0] * 5)
+        cls.draft = Sound.objects.create(title="Unpublished loop", embeddings=[0] * 5)
         cls.first, cls.second = cls.sounds[:2]
         prediction = Prediction.new()
         prediction.add_layer(cls.first.pk, .63)
@@ -280,6 +280,42 @@ class PlayingTests(TestCase):
             publish.assert_called_once_with(self.player.pk, "default", False)
         self.assertEqual(self.player.playing.layers[0].sound_gain, 1)
 
+    def test_batch_gains_schedule_one_transition_and_conflict_as_one_edit(self):
+        self.post("add", sound_id=self.second.pk)
+        self.post("add", sound_id=self.sounds[2].pk)
+        before = self.expected
+        epoch = self.player.playback_sync["epoch"]
+        with patch("core.player_signals.publish_current_mix") as publish:
+            with self.captureOnCommitCallbacks(execute=True):
+                self.post("gains", gains={self.first.pk: 0, self.second.pk: .35})
+                publish.assert_not_called()
+            publish.assert_called_once()
+        self.assertNotEqual(self.expected["revision"], before["revision"])
+        self.assertEqual(self.player.playback_sync["epoch"], epoch)
+        self.assertEqual(self.player.playback_sync["fade_seconds"], 2)
+        stale = self.post("gains", 409, expected=before, gains={self.first.pk: 1, self.second.pk: 0})
+        self.assertEqual(self.precondition(stale["state"]), self.expected)
+        self.assertEqual([layer["gain"] for layer in stale["state"]["mix"]], [0, .35, 1])
+
+    def test_batch_gains_validate_the_entire_edit_before_taking_control(self):
+        self.player.playing.add_layer(self.second.pk)
+        self.player.save(update_fields=["playing"])
+        before = self.state()
+        self.expected = self.precondition(before)
+        first, second = self.first.pk, self.second.pk
+        self.post("gains", 400)
+        for gains in (
+            None, [], {}, [1, 0], {"bad": .5}, {"9" * 5000: 0}, {first: 1, f"0{first}": .3},
+            {first: 0, self.sounds[2].pk: 1}, {first: 1, second: .5, self.outside.pk: 0},
+        ):
+            self.post("gains", 400, gains=gains)
+        for gain in (-.01, 1.01, None, "1", True, float("nan"), float("inf")):
+            self.post("gains", 400, gains={first: 0, second: gain})
+        self.player.program.collection.remove(self.second)
+        self.post("gains", 400, gains={first: 0, second: .25})
+        self.assertEqual(self.precondition(self.state()), self.expected)
+        self.assertEqual(self.state()["mix"], before["mix"])
+
     def test_malformed_commands_do_not_take_control(self):
         for body in ("[1]", "null", "{", "{}"):
             response = self.client.post(self.urls["stop"], body, content_type="application/json")
@@ -352,6 +388,8 @@ class PlayingTests(TestCase):
         self.post("stop")
         self.post("resume")
         self.assertEqual(self.player.playing, legacy)
+        self.post("gains", gains={sound.pk: .33 for sound in self.sounds})
+        self.assertTrue(all(layer.sound_gain == .33 for layer in self.player.playing.layers))
 
     def test_save_round_trip_uses_library_normalization_without_overwriting(self):
         before = self.player.playback_sync
@@ -371,6 +409,27 @@ class PlayingTests(TestCase):
         self.post("stop")
         self.post("save-mix", 400, title="Silence")
 
+    def test_card_and_picker_keep_private_sounds_local_to_the_player(self):
+        private = Sound.objects.create(
+            title="Local", embeddings=[0] * 5, private_player=self.player, art="art/private.png",
+        )
+        self.post("add", sound_id=private.pk)
+        self.post("gains", gains={self.first.pk: 0, private.pk: .75})
+        saved = self.post("save-mix", title="Mixed")["saved_mix"]
+        self.post("remove", sound_id=private.pk)
+        self.post("load-mix", mix_id=saved["id"])
+        public, local = self.state()["mix"]
+        self.assertEqual((public["sound_id"], public["gain"]), (self.first.pk, 0))
+        self.assertEqual((local["sound_id"], local["gain"]), (private.pk, .75))
+        self.assertFalse(local["published"])
+        self.assertFalse(local["saved"])
+        art = reverse("dashboard:library-media", args=[self.player.pk, private.pk, "art"])
+        self.assertEqual(local["artwork_url"], art)
+        response = self.client.get(self.urls["playing"], HTTP_HX_REQUEST="true")
+        self.assertContains(response, art)
+        self.assertNotContains(response, private.art.name)
+        self.assertContains(response, saved["title"])
+
     def test_load_and_picker_are_owner_only_and_all_or_nothing(self):
         valid = self.mix("Available mix", [self.second])
         invalid = [
@@ -383,8 +442,12 @@ class PlayingTests(TestCase):
         ]
         response = self.client.get(self.urls["playing"], HTTP_HX_REQUEST="true")
         self.assertContains(response, valid.title)
-        self.assertContains(response, "data-track-status")
-        self.assertContains(response, "Scheduled until receivers confirm")
+        self.assertContains(response, f'data-gains-url="{self.urls["gains"]}"')
+        self.assertContains(response, f'data-save-url="{self.urls["save-mix"]}"')
+        self.assertContains(response, f'data-load-url="{self.urls["load-mix"]}"')
+        self.assertContains(response, "data-sound-picker")
+        self.assertContains(response, f'data-add-sound="{self.second.pk}"')
+        self.assertContains(response, "data-saved")
         self.assertContains(response, self.second.title)
         for title in (self.draft.title, self.outside.title):
             self.assertNotContains(response, title)

@@ -83,15 +83,14 @@ file is the wiring and the caption.
          immediately reflect whichever layer the carousel selects. -->
     <div
         class="pointer-events-none absolute inset-0 z-20 p-3 pt-8 font-serif italic flex flex-col justify-between text-white font-thin text-shadow-lg">
-        <!-- `published` is false only on the artist's own upload awaiting
-             review (nobody else is served one), so the badge is theirs alone:
-             it says why no one else can hear this layer yet. -->
+        <!-- A private room layer is never submitted for public review. -->
         <div class="text-left text-lg leading-tight pr-12"
             x-show="!$store.{{ name }}.currentLayer?.isNew && !$store.{{ name }}.currentLayer?.settingsOpen">
             <span x-text="$store.{{ name }}.currentLayer?.sound_title"></span>
             <span style="display: none" x-show="$store.{{ name }}.currentLayer?.published === false"
                 class="badge badge-warning badge-xs ml-1 align-middle font-sans not-italic text-shadow-none"
-                title="Only you can hear this until cosound has reviewed it">Unpublished</span>
+                :title="$store.{{ name }}.isRoom ? 'Only this player can use this sound' : 'Only you can hear this until cosound has reviewed it'"
+                x-text="$store.{{ name }}.isRoom ? 'Player only' : 'Unpublished'"></span>
         </div>
         <!-- A new sound (an artist's Create on the LIBRARY tab) is the artist's to name, so
              its title and artist are fields rather than a caption. They wear

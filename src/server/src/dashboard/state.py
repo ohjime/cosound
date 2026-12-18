@@ -3,38 +3,54 @@
 import time
 
 from django.conf import settings
+from django.db.models import Exists, OuterRef
 from django.urls import reverse
 from django.utils import timezone
 
-from core.models import Sound
+from core.models import Listener, Sound
 from core.spatial_room import PRESENCE_TTL, room_snapshot, room_speakers
 from receivers.models import ReceiverStatus
 
 from .events import dashboard_version
 
 
+def sound_card_info(player, sound, *, empty_tags=""):
+    """The card and picker use the same guarded artwork route for private sounds."""
+    artwork = ""
+    if sound.art:
+        artwork = (
+            reverse("dashboard:library-media", args=[player.pk, sound.pk, "art"])
+            if sound.private_player_id else sound.art.url
+        )
+    return {
+        "title": sound.title,
+        "artist": sound.artist_name,
+        "artwork_url": artwork,
+        "tags": " / ".join(tag.name for tag in sound.tags.all()) or empty_tags,
+    }
+
+
 def _operator_mix(player):
     layers = player.playing.layers
-    sounds = Sound.objects.for_player(player).select_related("artist").in_bulk(
-        [layer.sound_id for layer in layers],
+    saved = Listener.objects.filter(user_id=player.manager.user_id, collection=OuterRef("pk"))
+    sounds = (
+        Sound.objects.for_player(player).select_related("artist").prefetch_related("tags")
+        .annotate(saved=Exists(saved)).in_bulk([layer.sound_id for layer in layers])
     )
     mix = []
     for layer in layers:
         sound = sounds.get(layer.sound_id)
         if not sound:
             continue
-        artwork = ""
-        if sound.art:
-            artwork = (
-                reverse("dashboard:library-media", args=[player.pk, sound.pk, "art"])
-                if sound.private_player_id else sound.art.url
-            )
+        public = sound.published and sound.private_player_id is None
         mix.append({
             "sound_id": layer.sound_id,
-            "title": sound.title,
-            "artist": sound.artist_name,
-            "artwork_url": artwork,
             "gain": layer.sound_gain,
+            # What the shared card shows under the artwork (Cosound.as_layers).
+            **sound_card_info(player, sound, empty_tags="Unknown"),
+            "flavor": sound.flavor or "",
+            "published": public,
+            "saved": public and sound.saved,
         })
     return mix
 

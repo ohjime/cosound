@@ -206,3 +206,20 @@ test('a conflict midway through a pointer drag blocks remaining inputs until rel
     assert.equal(requests[1].body.gain, .7);
     await requests[1].answer();
 });
+
+test('a room volume step sends one gains command and excludes a second write until refresh', async t => {
+    const { commands, requests, refresh, drag } = fixture(t);
+    const gains = { 12: .35, 42: 0 };
+    const { promise, resolve } = Promise.withResolvers();
+    refresh.mock.mockImplementation(() => promise);
+    const sending = commands.run(initial, '/gains/', { gains }, 'Scheduled volume decrease.');
+    await requests[0].answer();
+    assert.equal(commands.busy, true);
+    drag(.7);
+    commands.run(initial, '/gains/', { gains }, 'Scheduled mute.');
+    assert.equal(requests.length, 1);
+    assert.deepEqual(requests[0].body, { expected: { revision: 'first', ...initial.player }, gains });
+    resolve();
+    await sending;
+    assert.equal(commands.busy, false);
+});

@@ -118,7 +118,9 @@ function layerTiming(layer) {
     };
 }
 
-function normalizeUiLayer(layer) {
+// Exported so the operator dashboard draws a room's layers with exactly the
+// card's own defaults (placeholder artwork, gain scale) without the audio engine.
+export function normalizeUiLayer(layer) {
     // A sound baked into a loop starts out as one: back to back, alone. Every
     // other sound keeps the two drifting copies it has always had. Whatever a
     // layer already carries — a saved mix's own timing — wins over both.

@@ -111,3 +111,41 @@ test('cards reconcile after mount, HTMX swaps and new snapshots, with no stale c
     unmount();
     assert.equal(listener, null);
 });
+
+test('the PLAYING slot follows carousel selections and invalidates a previous revision', async () => {
+    const root = new EventTarget();
+    const slot = {};
+    const summary = { classList: { toggle() {} } };
+    root.querySelector = selector => ({
+        '[data-current-track-status]': slot, '[data-receiver-status]': summary,
+    })[selector];
+    root.querySelectorAll = () => [];
+    const state = {
+        server_time: 1000, playback_sync: { revision: 'first' },
+        mix: [{ sound_id: 1, title: 'Rain' }, { sound_id: 2, title: 'Wind' }],
+        room: { speakers: [], receivers: [receiver] },
+    };
+    let publish;
+    const unmount = mountStatus(root, {
+        subscribe(callback) {
+            publish = callback;
+            return () => {};
+        },
+    });
+    const select = async id => root.dispatchEvent(new CustomEvent('current-track', { detail: id }));
+    publish(state, { stale: false });
+    await select(1);
+    assert.equal(slot.textContent, 'Confirmed on 1 of 1 receiver');
+    await select(2);
+    assert.equal(slot.textContent, 'Scheduled · 1 pending');
+    await select(1);
+    publish({ ...state, playback_sync: { revision: 'second' } }, { stale: false });
+    await Promise.resolve();
+    assert.equal(slot.textContent, 'Scheduled · 1 pending');
+    publish(state, { stale: true });
+    await Promise.resolve();
+    assert.equal(slot.textContent, 'Scheduled · Status stale');
+    await select(null);
+    assert.equal(slot.textContent, '');
+    unmount();
+});

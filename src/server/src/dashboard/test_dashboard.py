@@ -1,3 +1,4 @@
+import re
 from datetime import timedelta
 from unittest.mock import patch
 from uuid import uuid4
@@ -9,7 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.models import (
-    Artist, Comment, ListenerPresence, Manager, Player, Prediction, Sound,
+    Artist, Comment, Listener, ListenerPresence, Manager, Player, Prediction, Sound,
     SpatialRoom, SpatialSpeaker, User,
 )
 from core.spatial_room import ReceiverPresence, register_outputs
@@ -120,7 +121,7 @@ class DashboardTests(TestCase):
         self.manager.is_active = False
         check(self.manager, False)
 
-    def test_shell_and_htmx_are_read_only(self):
+    def test_shell_and_htmx_have_no_vote_or_discussion_writes(self):
         Comment.objects.create(user=self.other, post=self.player.program.post, body="Heard <rain>")
         Comment.objects.create(user=self.manager, post=self.private.program.post, body="Private post")
         for route in ("player", "playing", "discussion", "system", "library"):
@@ -128,16 +129,26 @@ class DashboardTests(TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertNotContains(response, self.player.token)
             self.assertNotContains(response, "Private post")
-            self.assertNotContains(response, "hx-post")
+            # Only the shared Explore card has library actions. Discussion
+            # remains read-only and a visit never activates the player.
+            allowed = set()
+            if route in ("player", "playing"):
+                allowed.update((reverse("library:keep_sound"), reverse("library:save")))
+            self.assertLessEqual(set(re.findall(r'hx-post="([^"]+)"', response.content.decode())), allowed)
             self.assertNotContains(response, "data-vote-")
             self.assertNotContains(response, "data-player-activation")
             self.assertIn("no-store", response["Cache-Control"])
             if route in ("player", "playing", "discussion"):
                 self.assertContains(response, "Heard &lt;rain&gt;")
+            if route in ("player", "playing"):
+                self.assertContains(response, "data-post-announcer")
+                self.assertContains(response, "data-core-card")
+                self.assertContains(response, 'id="library-master"', count=1)
+                self.assertContains(response, "data-current-track-status")
+                self.assertContains(response, "data-receiver-details")
             if route == "player":
                 self.assertContains(response, 'data-dashboard-tab="playing"')
-                self.assertContains(response, 'data-core-card')
-                self.assertContains(response, "Scheduled")
+                self.assertContains(response, "data-receiver-status")
                 self.assertContains(response, self.urls["state"])
                 self.assertContains(response, 'data-socket-url="/ws/dashboard/players/')
             else:
@@ -158,6 +169,10 @@ class DashboardTests(TestCase):
         self.assertNotContains(response, "<form")
 
     def test_state_allow_list_timeline_groups_and_motion(self):
+        self.sound.tags.add("Forest")
+        Sound.objects.filter(pk=self.sound.pk).update(flavor="A summer shower")
+        Listener.objects.create(user=self.manager).collection.add(self.sound)
+        Listener.objects.create(user=self.other).collection.add(self.other_sound)
         now = timezone.now()
         leader = SpatialSpeaker.objects.create(
             player=self.player, channel=0, instance_id=uuid4(), last_seen=now,
@@ -194,9 +209,11 @@ class DashboardTests(TestCase):
         })
         self.assertEqual(snapshot["mix"], [
             {"sound_id": self.other_sound.pk, "title": "River", "gain": 0.22,
-             "artist": "Old credit", "artwork_url": ""},
+             "artist": "Old credit", "artwork_url": "", "flavor": "", "tags": "Unknown",
+             "published": True, "saved": False},
             {"sound_id": self.sound.pk, "title": "Rain", "gain": 0.67,
-             "artist": "Composer", "artwork_url": "/media/art/rain.png"},
+             "artist": "Composer", "artwork_url": "/media/art/rain.png",
+             "flavor": "A summer shower", "tags": "Forest", "published": True, "saved": True},
         ])
         room = snapshot["room"]
         group, stale = room["speakers"]

@@ -1,3 +1,5 @@
+import { createRoomLayersStore } from './room-layers.js';
+
 // Serialize the room's writes. Freeze the precondition on first input, before
 // debouncing. Only a successful response to our own command can advance it
 // for edits queued during that request. Live snapshots may belong to someone else.
@@ -90,15 +92,16 @@ export function playingCommands({ post, refresh, changed, report, saved, conflic
             flush();
         },
         gain(state, url, sound_id, gain) {
-            if (disposed || this.editingMix) return;
+            if (disposed || this.editingMix) return false;
             // Don't resubmit the remainder of a rejected drag with the other
             // operator's freshly delivered revision.
-            if (rejected) return changed();
+            if (rejected) return false;
             remember(state);
             gains.set(sound_id, { url, data: { sound_id, gain }, isGain: true, message: 'Scheduled gain change.' });
             clearTimeout(timer);
             timer = setTimeout(flush, 250);
             changed();
+            return true;
         },
         flush,
         run(state, url, data, message) {
@@ -114,29 +117,6 @@ export function playingCommands({ post, refresh, changed, report, saved, conflic
     };
 }
 
-function updateCard(card, layer) {
-    card.dataset.soundId = layer.sound_id;
-    for (const key of ['title', 'artist']) {
-        const field = card.querySelector(`[data-${key}]`);
-        field.title = field.textContent = layer[key] || 'Unknown artist';
-    }
-    card.querySelector('[data-gain-slider]').setAttribute('aria-label', `Gain for ${layer.title}`);
-    card.querySelector('[data-action="remove"]').setAttribute('aria-label', `Remove ${layer.title} from mix`);
-    const image = card.querySelector('[data-artwork]');
-    // A fresh signature every poll shouldn't reload identical artwork.
-    const source = image.getAttribute('src');
-    if (!layer.artwork_url) {
-        image.hidden = true;
-        image.removeAttribute('src');
-    } else if (image.hidden || source?.split('?')[0] !== layer.artwork_url.split('?')[0]) {
-        image.hidden = false;
-        image.src = layer.artwork_url;
-    }
-    image.onerror = () => { image.hidden = true; };
-}
-
-const enter = 'motion-safe:motion-preset-expand';
-const exit = 'motion-safe:motion-opacity-out-0';
 const returned = 'The algorithm may change the mix on its next cycle.';
 
 export function algorithmSwitch(toolbar, options) {
@@ -172,28 +152,30 @@ export function algorithmSwitch(toolbar, options) {
 
 export function mountPlaying(panel, store) {
     const root = panel.querySelector('[data-playing]');
-    const list = root.querySelector('[data-mix]');
-    const template = root.querySelector('[data-layer-template]');
+    const card = root.querySelector('[data-room-card]');
     const empty = root.querySelector('[data-empty-mix]');
     const toolbar = root.querySelector('[data-toolbar]');
     const status = root.querySelector('[data-command-status]');
     const hint = toolbar.querySelector('[data-auto-hint]');
-    const sound = toolbar.querySelector('[data-sound]');
-    const saved = toolbar.querySelector('[data-saved]');
-    const title = toolbar.querySelector('[data-mix-name]');
-    const action = name => toolbar.querySelector(`[data-action="${name}"]`);
-    const leaving = new Map();
+    const saved = root.querySelector('[data-saved]');
+    const picker = root.querySelector('[data-sound-picker]');
+    const search = picker.querySelector('input');
+    const choices = picker.querySelectorAll('[data-add-sound]');
+    const saveDialog = root.querySelector('[data-save-dialog]');
+    const title = saveDialog.querySelector('[name=title]');
+    const saveError = saveDialog.querySelector('[role=alert]');
+    const action = name => root.querySelector(`[data-action="${name}"]`);
     const events = new AbortController();
     const options = { signal: events.signal };
     const updateAlgorithm = algorithmSwitch(toolbar, options);
-    let snapshot, stale, messageTimer;
+    let snapshot, stale, messageTimer, naming;
 
     const commands = playingCommands({
         post: (url, data) => fetch(url, {
             method: 'POST', mode: 'same-origin', redirect: 'error',
             headers: {
                 'Content-Type': 'application/json',
-                'X-CSRFToken': toolbar.querySelector('[name="csrfmiddlewaretoken"]').value,
+                'X-CSRFToken': root.querySelector('[name="csrfmiddlewaretoken"]').value,
             },
             body: JSON.stringify(data),
             signal: AbortSignal.timeout(12000),
@@ -204,6 +186,7 @@ export function mountPlaying(panel, store) {
             clearTimeout(messageTimer);
             status.textContent = message;
             status.classList.toggle('text-error', Boolean(error));
+            if (saveDialog.open) saveError.textContent = error ? message : '';
             hint.hidden = true;
             if (!error) {
                 messageTimer = setTimeout(() => {
@@ -213,6 +196,7 @@ export function mountPlaying(panel, store) {
             }
         },
         conflict(state) {
+            saveDialog.close();
             render(state);
         },
         saved(mix) {
@@ -223,32 +207,63 @@ export function mountPlaying(panel, store) {
             }
             option.textContent = `${mix.title || 'Untitled'} · #${mix.id}`;
             saved.value = mix.id;
-            title.value = '';
+            saveDialog.close();
         },
     });
 
+    function filter() {
+        const term = search.value.trim().toLowerCase();
+        let matches = 0;
+        for (const choice of choices) {
+            choice.hidden = !choice.querySelector('[data-words]').textContent.toLowerCase().includes(term);
+            if (!choice.hidden) matches++;
+        }
+        picker.querySelector('[data-no-results]').hidden = matches > 0;
+    }
+
+    function openPicker() {
+        search.value = '';
+        filter();
+        window.showCoSoundModal(picker);
+        controls();
+    }
+
+    const urls = root.dataset;
+    const run = (name, data, message = 'Scheduled mix change.') => {
+        if (!stale) return commands.run(snapshot, urls[name + 'Url'], data, message);
+    };
+    const { Alpine } = window;
+    Alpine.store('soundLayers')?.destroy?.();
+    Alpine.store('soundLayers', createRoomLayersStore({
+        gain(id, value) {
+            // The shared fader writes its local display first. During a
+            // rejected drag restore the authoritative level on every move.
+            if (stale || !commands.gain(snapshot, urls.gainUrl, id, value)) syncCard();
+        },
+        gains: (gains, message) => run('gains', { gains }, message),
+        remove: sound_id => run('remove', { sound_id }),
+        stop: () => run('stop', {}, 'Stop scheduled.'),
+        resume: () => run('resume', {}, 'Resume scheduled.'),
+        add: openPicker,
+    }, { maxLayers: Number(urls.maxLayers) }));
+    // All mutations must go through Alpine, including the very first snapshot.
+    const room = Alpine.store('soundLayers');
+
     function controls() {
-        const { player, mix } = snapshot;
-        toolbar.disabled = stale || commands.busy;
+        const { player } = snapshot;
+        const locked = stale || commands.busy;
+        toolbar.disabled = locked;
         updateAlgorithm(player, commands.busy);
         hint.hidden = !player.algorithm_enabled || Boolean(status.textContent);
-        action('stop').disabled = action('save').disabled = !mix.length;
-        action('resume').disabled = !player.can_resume;
-        action('load').disabled = !saved.value;
-        action('add').disabled = !sound.value || mix.length >= Number(root.dataset.maxLayers);
-
-        for (const card of list.children) {
-            const id = Number(card.dataset.soundId);
-            const layer = mix.find(item => item.sound_id === id);
-            if (!layer) continue;
-            const slider = card.querySelector('[data-gain-slider]');
-            const value = commands.draft(id) ?? layer.gain;
-            const percent = Math.round(100 * value) + '%';
-            slider.value = value;
-            slider.setAttribute('aria-valuetext', percent);
-            slider.disabled = stale || commands.editingMix;
-            card.querySelector('[data-gain]').textContent = `Gain ${percent}`;
-            card.querySelector('[data-action="remove"]').disabled = toolbar.disabled;
+        action('load').disabled = locked || !saved.value;
+        saveDialog.querySelector('[type=submit]').disabled = locked;
+        // Keep pointer capture and keyboard focus through debounced gain writes.
+        card.inert = Boolean(stale || commands.editingMix);
+        if (!picker.open) return;
+        for (const choice of choices) {
+            const added = snapshot.mix.some(layer => layer.sound_id === Number(choice.dataset.addSound));
+            choice.disabled = locked || added || room.isFull;
+            choice.querySelector('[data-membership]').textContent = added ? 'In mix' : room.isFull ? 'Mix full' : '+';
         }
     }
 
@@ -263,72 +278,69 @@ export function mountPlaying(panel, store) {
             status.textContent = '';
         }
         root.querySelector('[data-transition]').textContent = player.mix_transition_seconds;
-        if (mix === previous?.mix) return controls();
-        for (const option of sound.options) {
-            option.disabled = mix.some(layer => layer.sound_id === Number(option.value));
-            if (option.disabled && option.selected) sound.value = '';
-        }
-        empty.hidden = !sleeping && mix.length > 0;
-        empty.textContent = player.can_resume ? 'Stopped · Resume to restore the mix'
+        empty.hidden = mix.length > 0;
+        action('resume').hidden = !player.can_resume;
+        empty.querySelector('p').textContent = player.can_resume ? 'Stopped · Resume to restore the mix'
             : sleeping ? 'Sleeping · No mix scheduled' : 'No layers scheduled';
 
-        const cards = new Map(Array.from(list.children, card => [Number(card.dataset.soundId), card]));
-        const focus = document.activeElement;
-        for (const [index, layer] of mix.entries()) {
-            const card = cards.get(layer.sound_id) ?? template.content.firstElementChild.cloneNode(true);
-            cards.delete(layer.sound_id);
-            if (leaving.has(card)) {
-                clearTimeout(leaving.get(card));
-                leaving.delete(card);
-                card.inert = false;
-                card.classList.replace(exit, enter);
-            }
-            updateCard(card, layer);
-            const before = list.children[index] ?? null;
-            if (card !== before) {
-                // moveBefore retains focus and transient control state on reorder.
-                if (card.isConnected && list.moveBefore) list.moveBefore(card, before);
-                else list.insertBefore(card, before);
-            }
-        }
-        if (list.contains(focus) && document.activeElement !== focus) focus.focus({ preventScroll: true });
-
-        for (const card of cards.values()) {
-            if (leaving.has(card)) continue;
-            if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-                card.remove();
-                continue;
-            }
-            card.inert = true;
-            card.classList.replace(enter, exit);
-            leaving.set(card, setTimeout(() => {
-                leaving.delete(card);
-                card.remove();
-            }, 200));
-        }
+        syncCard();
         controls();
     }
 
-    const unsubscribe = store.subscribe((state, status) => {
-        stale = status.stale;
+    function syncCard() {
+        const index = room.sync(snapshot.mix, {
+            paused: snapshot.player.can_resume, draft: id => commands.draft(id),
+        });
+        if (index !== null) window.dispatchEvent(new CustomEvent('carousel-goto', { detail: index }));
+    }
+
+    const unsubscribe = store.subscribe((state, metadata) => {
+        stale = metadata.stale;
         render(state);
     });
-    toolbar.addEventListener('change', controls, options);
-    list.addEventListener('pointerdown', ({ target }) => {
-        if (target.matches('[data-gain-slider]:enabled')) commands.beginDrag(snapshot);
-    }, options);
+    // The shared fader captures the pointer and stops propagation on its handle.
+    card.addEventListener('pointerdown', event => {
+        if (event.target.closest('[role=slider]') && !stale && !commands.editingMix) commands.beginDrag(snapshot);
+    }, { ...options, capture: true });
     document.addEventListener('pointerup', commands.endDrag, options);
     document.addEventListener('pointercancel', commands.endDrag, options);
-    list.addEventListener('input', ({ target }) => {
-        if (!target.matches('[data-gain-slider]')) return;
-        const id = Number(target.closest('[data-sound-id]').dataset.soundId);
-        commands.gain(snapshot, list.dataset.gainUrl, id, target.valueAsNumber);
+    card.addEventListener('click', event => {
+        // Don't let an optimistic mute or volume step race a fader write.
+        if (stale || commands.busy) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        }
+    }, { ...options, capture: true });
+
+    // The dock normally posts to the public library. Here the server saves the
+    // whole room, including private sounds, at the revision the operator named.
+    card.addEventListener('htmx:confirm', event => {
+        if (!event.target.closest('#library-master')) return;
+        event.preventDefault();
+        if (stale || commands.busy) return;
+        naming = snapshot;
+        title.value = naming.player.name;
+        saveError.textContent = '';
+        window.showCoSoundModal(saveDialog);
+        title.select();
     }, options);
-    list.addEventListener('change', commands.flush, options);
+    saveDialog.querySelector('form').addEventListener('submit', event => {
+        event.preventDefault();
+        if (!stale) commands.run(naming, urls.saveUrl, { title: title.value }, 'Mix saved to your library.');
+    }, options);
+    search.addEventListener('input', filter, options);
+    picker.addEventListener('click', event => {
+        const choice = event.target.closest('[data-add-sound]');
+        if (!choice || choice.disabled || stale) return;
+        picker.close();
+        run('add', { sound_id: Number(choice.dataset.addSound) }, 'Addition scheduled.');
+    }, options);
+    saved.addEventListener('change', controls, options);
     root.addEventListener('click', async event => {
         const button = event.target.closest('[data-action]');
-        if (!button || button.disabled || stale) return;
-        const { action: command, url } = button.dataset;
+        if (!button || button.disabled || stale || commands.busy) return;
+        const command = button.dataset.action;
+        if (command === 'pick') return openPicker();
         const data = {};
         let message = 'Scheduled mix change.';
         if (command === 'algorithm') {
@@ -337,15 +349,8 @@ export function mountPlaying(panel, store) {
         }
         if (command === 'return') message = returned;
         if (command === 'extend') message = 'Hold extended.';
-        if (command === 'add') data.sound_id = Number(sound.value);
-        if (command === 'remove') data.sound_id = Number(button.closest('[data-sound-id]').dataset.soundId);
         if (command === 'load') data.mix_id = Number(saved.value);
-        if (command === 'save') {
-            data.title = title.value;
-            message = 'Mix saved to your library.';
-        }
-        await commands.run(snapshot, url, data, message);
-        // Disabling the fieldset temporarily drops keyboard focus.
+        await run(command, data, message);
         if (!event.detail && document.activeElement === document.body && root.isConnected) {
             (command === 'return' ? action('algorithm') : button).focus({ preventScroll: true });
         }
@@ -356,6 +361,8 @@ export function mountPlaying(panel, store) {
         clearTimeout(messageTimer);
         unsubscribe();
         commands.dispose();
-        leaving.forEach(timer => clearTimeout(timer));
+        picker.close();
+        saveDialog.close();
+        if (Alpine.store('soundLayers') === room) Alpine.store('soundLayers', {});
     };
 }

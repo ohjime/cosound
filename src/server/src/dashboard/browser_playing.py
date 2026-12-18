@@ -2,17 +2,21 @@
 
 import asyncio
 import os
+from contextlib import asynccontextmanager
 from datetime import datetime
 from shutil import which
 from unittest.mock import patch
+from uuid import uuid4
 
 from django.conf import settings
 from django.test import Client, TransactionTestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 from django_vite.core.asset_loader import DjangoViteAssetLoader
 from playwright.async_api import async_playwright, expect
 
-from core.models import Manager, Player, Prediction, Sound, User
+from core.models import Manager, Player, Prediction, Sound, SpatialSpeaker, User
+from receivers.models import ReceiverStatus
 
 from .browser_gate import local_server
 
@@ -38,6 +42,7 @@ class PlayingBrowserTests(TransactionTestCase):
             name="Hall", manager=Manager.objects.create(name="Venue", user=user), playing=mix,
         )
         self.player.program.collection.add(sound)
+        self.errors = []
         self.sessions = (Client(), Client())
         for session in self.sessions:
             session.force_login(user)
@@ -53,6 +58,7 @@ class PlayingBrowserTests(TransactionTestCase):
         cookie = settings.SESSION_COOKIE_NAME
         await context.add_cookies([{"name": cookie, "value": session.cookies[cookie].value, "url": self.origin}])
         page = await context.new_page()
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
         page.set_default_timeout(7500)
         await page.goto(self.url("player"))
         await expect(page.locator("#page-loader")).to_be_hidden()
@@ -64,14 +70,24 @@ class PlayingBrowserTests(TransactionTestCase):
             await action()
         response = await pending.value
         self.assertEqual(response.status, 200)
+        await expect(page.get_by_role("switch", name="Algorithm")).to_be_enabled()
         return (await response.json())["expected"]["control_hold_until"]
 
-    async def test_control_across_sessions(self):
+    @asynccontextmanager
+    async def browser(self):
         async with local_server() as self.origin, async_playwright() as playwright:
             browser = await playwright.chromium.launch(
                 executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
                 or which("chromium") or which("google-chrome"),
             )
+            try:
+                yield browser
+                self.assertEqual(self.errors, [])
+            finally:
+                await browser.close()
+
+    async def test_control_across_sessions(self):
+        async with self.browser() as browser:
             desktop = await self.open_page(browser, self.sessions[0], timezone_id="America/Edmonton")
             mobile = await self.open_page(
                 browser, self.sessions[1], timezone_id="Asia/Kathmandu", has_touch=True,
@@ -107,13 +123,16 @@ class PlayingBrowserTests(TransactionTestCase):
             )
             await expect(remote).to_be_checked()
 
+            await expect(switch).to_be_enabled()
             gain = desktop.get_by_role("slider", name="Gain for Rain")
             await expect(gain).to_be_enabled()
             initial = await self.hold_after(desktop, "gain", lambda: gain.press("ArrowRight"))
             await expect(mobile.locator("[data-control-mode] time")).to_have_attribute("datetime", initial)
             edited = await self.hold_after(desktop, "gain", lambda: gain.press("ArrowRight"))
             self.assertGreater(datetime.fromisoformat(edited), datetime.fromisoformat(initial))
-            await expect(mobile.get_by_role("slider", name="Gain for Rain")).to_have_value("0.52")
+            remote_gain = mobile.get_by_role("slider", name="Gain for Rain")
+            await expect(remote_gain).to_have_attribute("aria-valuenow", "52")
+            await expect(gain).to_be_focused()
             until = await self.hold_after(desktop, "extend", desktop.get_by_role("button", name="Extend").click)
             self.assertGreater(datetime.fromisoformat(until), datetime.fromisoformat(edited))
             for page in (desktop, mobile):
@@ -133,4 +152,124 @@ class PlayingBrowserTests(TransactionTestCase):
             await switch.click()
             await expect(remote).to_be_checked()
             await expect(mobile.locator("[data-command-status]")).to_be_empty(timeout=1500)
-            await browser.close()
+
+    async def test_conflicting_fader_drag_does_not_overwrite_the_other_session(self):
+        async with self.browser() as browser:
+            first = await self.open_page(browser, self.sessions[0])
+            second = await self.open_page(browser, self.sessions[1])
+            slider = second.get_by_role("slider", name="Gain for Rain")
+            await expect(slider).to_have_attribute("aria-valuenow", "50")
+
+            # Leave the pointer down across another manager session's edit.
+            # The original precondition must survive a live state refresh.
+            box = await slider.bounding_box()
+            x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+            await second.mouse.move(x, y)
+            await second.mouse.down()
+            try:
+                await self.hold_after(first, "gain", lambda: first.get_by_role("slider").press("ArrowRight"))
+                await expect(slider).to_have_attribute("aria-valuenow", "51")
+                async with second.expect_response(self.url("gain")) as conflict:
+                    await second.mouse.move(x - 30, y)
+                self.assertEqual((await conflict.value).status, 409)
+                await expect(second.locator("[data-command-status]")).to_contain_text("changed")
+                await expect(slider).to_have_attribute("aria-valuenow", "51")
+                await second.mouse.move(x - 50, y)
+            finally:
+                await second.mouse.up()
+            await expect(second.get_by_role("switch")).to_be_enabled()
+            await expect(slider).to_have_attribute("aria-valuenow", "51")
+            epoch = self.player.playback_sync["epoch"]
+            await self.player.arefresh_from_db()
+            self.assertEqual(self.player.playback_sync["epoch"], epoch)
+            self.assertEqual(self.player.playing.layers[0].sound_gain, .51)
+
+    async def test_room_card_and_private_mix(self):
+        private = await Sound.objects.acreate(
+            title="Forest", flavor="Dawn in the woods", private_player=self.player, embeddings=[0] * 5,
+        )
+        instance = uuid4()
+        await SpatialSpeaker.objects.acreate(
+            player=self.player, instance_id=instance, channel=0, name="Front", x=.2, y=.3, last_seen=timezone.now(),
+        )
+        await ReceiverStatus.objects.acreate(
+            player=self.player, instance_id=instance, software_version="1", sent_at=1,
+            revision=self.player.playback_sync["revision"], audible=[self.player.playing.layers[0].sound_id],
+            assets=[{"sound_id": private.pk, "state": "failed", "error": "Download failed"}],
+        )
+        async with self.browser() as browser:
+            page = await self.open_page(browser, self.sessions[0], viewport={"width": 375, "height": 812})
+            status = page.locator("[data-current-track-status]")
+            await expect(status).to_contain_text("Confirmed on 1 of 1 receiver")
+            self.assertTrue(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+
+            # The square artwork must shrink with the deck, or its bottom
+            # and right controls get clipped on phones.
+            figure = page.locator("[data-room-card] figure")
+            await expect(figure).to_be_visible()
+            self.assertTrue(await figure.evaluate("""el => {
+                const bounds = el.getBoundingClientRect();
+                const carousel = el.querySelector('.carousel').getBoundingClientRect();
+                return carousel.width <= bounds.width && carousel.height <= bounds.height;
+            }"""))
+            await page.get_by_role("button", name="Add to favourite sounds").click()
+            await expect(page.get_by_role("button", name="Remove from favourite sounds")).to_be_visible()
+            await page.get_by_role("button", name="Add a layer").click()
+            picker = page.locator("[data-sound-picker]")
+            search = picker.get_by_role("searchbox")
+            choice = picker.locator(f'[data-add-sound="{private.pk}"]')
+            await search.fill("missing")
+            await expect(choice).to_be_hidden()
+            await search.fill("FORe")
+            await expect(choice).to_contain_text(private.title)
+            await self.hold_after(page, "add", choice.click)
+            await expect(picker).to_be_hidden()
+
+            # Remount over HTMX. The earlier receiver confirmation no longer
+            # applies to this revision. Changing layers changes the report.
+            await page.get_by_role("radio", name="SYSTEM").click()
+            await expect(page.locator("[data-system]")).to_be_visible()
+            await page.get_by_role("radio", name="PLAYING").click()
+            await expect(page.get_by_role("slider", name="Gain for Rain")).to_be_visible()
+            await expect(status).to_contain_text("Scheduled · 1 pending")
+            second = page.get_by_role("button", name="2", exact=True)
+            await second.click()
+            await expect(page.get_by_text(private.flavor, exact=True)).to_be_visible()
+            await expect(status).to_contain_text("1 failed")
+            await expect(page.get_by_text("Player only", exact=True)).to_be_visible()
+            await expect(page.get_by_role("button", name="Add to favourite sounds")).to_have_count(0)
+            await page.get_by_text("Receivers", exact=True).click()
+            await expect(page.locator("[data-receiver-details]")).to_contain_text("Download failed")
+
+            async def press(route, label):
+                await self.hold_after(page, route, page.get_by_role("button", name=label, exact=True).click)
+
+            await press("gains", "Mute this layer")
+            await press("gains", "Unmute this layer")
+            await press("gains", "Isolate this layer")
+            await self.player.arefresh_from_db()
+            self.assertEqual([layer.sound_gain for layer in self.player.playing.layers], [0, 1])
+            await press("gains", "Stop isolating this layer")
+            await press("gains", "Lower all Sounds")
+            await expect(page.get_by_role("slider", name="Gain for Forest")).to_have_attribute("aria-valuenow", "90")
+
+            await page.get_by_role("button", name="Save this Cosound").click()
+            name = page.locator("[data-save-dialog]").get_by_label("Mix name")
+            await expect(name).to_have_value(self.player.name)
+            await name.fill("Rainforest")
+            await press("save-mix", "Save mix")
+            await press("remove", "Remove current layer")
+            await expect(second).to_have_count(0)
+
+            await page.get_by_text("Mixes", exact=True).click()
+            saved = page.locator("[data-saved]")
+            await expect(saved).to_contain_text("Rainforest")
+            await saved.select_option(index=1)
+            await self.hold_after(page, "load-mix", page.locator("[data-action=load]").click)
+            await expect(second).to_be_visible()
+            await press("stop", "Pause this Cosound")
+            await expect(page.get_by_role("slider")).to_have_count(0)
+            await press("resume", "Resume this Cosound")
+            await expect(second).to_be_visible()
+            await self.player.arefresh_from_db()
+            self.assertEqual(self.player.playing.layers[1].sound_id, private.pk)

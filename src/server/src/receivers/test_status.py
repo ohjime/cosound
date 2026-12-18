@@ -287,7 +287,7 @@ class ReceiverStatusTests(TransactionTestCase):
         self.assertTrue(receiver["status"]["verified"])
 
     def test_shell_contains_report_templates_and_tab_slots(self):
-        for tab, slot in [("playing", "data-track-status"), ("system", "data-receiver-details")]:
+        for tab, slot in [("playing", "data-current-track-status"), ("system", "data-receiver-details")]:
             page = self.client.get(reverse(f"dashboard:{tab}", args=[self.player.pk]))
             self.assertContains(page, slot)
             self.assertContains(page, "data-playback-reports")

@@ -19,7 +19,7 @@ from core.predict import _end_current_exposure
 from library.models import SoundMix
 
 from .permissions import can_operate
-from .state import algorithm_enabled, build_player_state
+from .state import algorithm_enabled, build_player_state, sound_card_info
 from .views import dashboard_required, render_tab
 
 
@@ -47,6 +47,27 @@ def _mix_choices(user, sounds):
     )
 
 
+def _picker(player, sounds):
+    # The add-sound pop-up shows each sound the way the library lists it.
+    return [
+        {"id": sound.pk, **sound_card_info(player, sound)}
+        for sound in sounds.select_related("artist").prefetch_related("tags").order_by("title", "pk")
+    ]
+
+
+def _heading(player):
+    # Explore's heading, saying what the room is playing instead of presenting a post.
+    post = player.program.post
+    return {
+        "announcers_call": post.vote_heading_text or "Playing now",
+        "title": player.name,
+        "font_css_stack": post.font_css_stack,
+        "announcers_call_font_size": post.announcers_call_font_size,
+        "title_size": post.title_size,
+        "title_font_css_stack": post.title_font_css_stack,
+    }
+
+
 @dashboard_required
 @require_GET
 def playing(request, player):
@@ -55,8 +76,11 @@ def playing(request, player):
         request, player, "playing",
         algorithm_enabled=algorithm_enabled(player),
         hold_minutes=settings.OPERATOR_HOLD_DEFAULT_MINUTES,
-        sounds=sounds.select_related("artist").order_by("title", "pk"),
+        sounds=_picker(player, sounds),
         mixes=_mix_choices(request.user, sounds), max_layers=MAX_ALGORITHM_LAYERS,
+        room_heading=_heading(player),
+        # c-explore-cosound-card names a save after post.post.title.
+        room_card={"post": {"title": player.name}},
         **_discussion(request, player),
     )
 
@@ -116,9 +140,35 @@ def _save_mix(user, player, title):
     return {"id": saved.pk, "title": saved.title}
 
 
+def _gain(value):
+    if type(value) not in (int, float) or not 0 <= value <= 1:
+        raise ValidationError("Gain must be between 0 and 1.")
+    return float(value)
+
+
+def _set_gains(player, layers, values):
+    """Mute, isolate and the card's volume buttons change several layers at once.
+
+    One write means one playback revision, so the room fades once instead of
+    stepping through each layer.
+    """
+    # Existing legacy mixes can have more layers than today's add limit.
+    if not isinstance(values, dict) or not 0 < len(values) <= len(layers):
+        raise ValidationError("Choose the layers to change.")
+    by_id = {str(layer.sound_id): layer for layer in layers}
+    if values.keys() - by_id.keys():
+        raise ValidationError("This sound is no longer in the mix.")
+    changes = [(by_id[key], _gain(value)) for key, value in values.items()]
+    _check_sounds(player, [layer.sound_id for layer, _ in changes])
+    for layer, gain in changes:
+        layer.sound_gain = gain
+
+
 def _edit_mix(player, user, action, data):
     layers = player.playing.layers
-    if action in ("gain", "add", "remove"):
+    if action == "gains":
+        _set_gains(player, layers, data.get("gains"))
+    elif action in ("gain", "add", "remove"):
         sound_id = _id(data, "sound_id")
         layer = next((item for item in layers if item.sound_id == sound_id), None)
         if action == "add":
@@ -131,11 +181,9 @@ def _edit_mix(player, user, action, data):
         elif action == "remove":
             layers.remove(layer)
         else:
-            gain = data.get("gain")
-            if type(gain) not in (int, float) or not 0 <= gain <= 1:
-                raise ValidationError("Gain must be between 0 and 1.")
+            gain = _gain(data.get("gain"))
             _check_sounds(player, [sound_id])
-            layer.sound_gain = float(gain)
+            layer.sound_gain = gain
     elif action == "stop":
         if not layers:
             raise ValidationError("No mix is scheduled.")

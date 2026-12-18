@@ -12,10 +12,19 @@ const store = createDashboardStore({
     initialState: JSON.parse(root.querySelector('#dashboard-state').textContent),
 });
 
+// The signed-in cloud overlays a profile picture, often from a third
+// party. Keep the local logo visible even if that picture cannot load.
+const avatar = root.querySelector('[data-core-avatar-anchor] img');
+if (avatar) {
+    const hideAvatar = () => { avatar.closest('[data-core-avatar-anchor]').hidden = true; };
+    avatar.addEventListener('error', hideAvatar);
+    if (avatar.complete && !avatar.naturalWidth) hideAvatar();
+}
+
 const connection = root.querySelector('[data-connection]');
-const playerName = root.querySelector('[data-player-name]');
 store.subscribe(({ player }, { connected, stale }) => {
-    playerName.textContent = player.name;
+    // The name now lives in a tab's heading, which HTMX can replace.
+    root.querySelectorAll('[data-player-name]').forEach(element => { element.textContent = player.name; });
     const label = connected ? 'Dashboard connected' : 'Dashboard disconnected';
     connection.textContent = stale ? `${label} · Stale data` : label;
     connection.classList.toggle('font-bold', stale || !connected);

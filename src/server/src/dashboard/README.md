@@ -11,7 +11,11 @@ Use the matching `urls_<tab>.py`, `views_<tab>.py`,
 `templates/dashboard/<tab>.html` and `vite/assets/js/dashboard/<tab>.js`.
 Reverse routes with `player_id` under the `dashboard` namespace. The player
 shell owns one store and one socket. The status template and `status.js` are
-shared by all tabs for S6. The PLAYING card partial is `card.html`.
+shared by all tabs for S6. PLAYING uses `c-explore-cosound-card`. The
+`room-layers.js` store binds it to room commands without starting Web Audio.
+The selected layer emits `current-track` so its receiver report follows the
+carousel. The dock saves through `dashboard:save-mix` so player-only layers
+survive saving and loading.
 
 - Put `@dashboard_required` outside the method decorator. The wrapper checks
   the flag, login and `can_operate`, and passes the authorized Player as the
@@ -35,8 +39,9 @@ gate already read that counter before fetching the player. This order prevents
 a snapshot from claiming a commit that occurred during its queries.
 
 - `player` has `id`, `name` and optional `control_mode`, `control_hold_until`.
-- `mix` is an ordered list of `sound_id`, `title`, `artist`, `artwork_url` and
-  normalized `gain`. `sleeping` is separate. `playback_sync` contains the
+- `mix` is an ordered list of `sound_id`, `title`, `artist`, `artwork_url`,
+  `tags`, `flavor`, `published`, `saved` (the manager’s favourite) and normalized
+  `gain`. `sleeping` is separate. `playback_sync` contains the
   revision UUID, `effective_at` and `fade_seconds`.
 - `room` follows the admin snapshot for `revision`, `enabled`, `tracks` and
   physical `speakers`. The speaker ID is the leader output ID. Channel numbers
@@ -61,8 +66,8 @@ Polling also detects silence when no new registration arrives.
 ## Tests
 
 Run `../.venv/bin/python main.py test --noinput dashboard` from `src/server/src`.
-From `src/server/vite`, run `node --test assets/js/dashboard/*.test.js`
-separately because `npm test` covers only top-level JS tests.
+From `src/server/vite`, run `npm test` for all JS tests or
+`node --test assets/js/dashboard/*.test.js` for the dashboard only.
 
 ## Manager sign-in gate (S4b)
 
@@ -185,6 +190,7 @@ the player lock. A control change alone can leave the playback revision intact.
 | `take-control` | Optional positive integer `hold_seconds`. Omit or send null to hold indefinitely. |
 | `return-to-algorithm` | None |
 | `gain` | `sound_id`, numeric `gain` from 0 to 1 |
+| `gains` | `gains` maps current sound IDs to gains from 0 to 1. Mute, isolate and volume steps each produce one revision. |
 | `add`, `remove` | `sound_id` |
 | `stop`, `resume` | None |
 | `save-mix` | Optional `title` up to 255 characters |
@@ -196,7 +202,7 @@ a fresh snapshot under `state`. Discard the pending edits and let the operator
 review before trying again. HTTP 400 includes an `error` and leaves the player
 unchanged. The JS coalesces gain inputs over 250 ms and flushes on release.
 
-Editing or saving under algorithm control starts an indefinite operator hold.
+Editing or saving under algorithm control starts a timed operator hold (S5b).
 A timed hold hands back on the next prediction, including NFC activation.
 The scheduler skips sleeping players, so a stopped room can wait until a tap.
 Returning control clears the stopped mix. Stop remembers exact layer gains,
@@ -205,9 +211,9 @@ restores the layers on the shared epoch, even for a legacy prediction above
 the add limit. Adding or loading a replacement clears the stopped mix.
 Playback stays Scheduled until confirmed by receivers.
 
-S8 should extend `core.eligibility.eligible_sounds(player)`, currently the
-player program's published sounds, alongside the receiver manifest. PLAYING
-uses the queryset for the picker and rechecks eligibility at write time.
+PLAYING uses `core.eligibility.eligible_sounds(player)` for the picker and
+rechecks eligibility at write time. This includes the program’s published
+sounds and this player’s private uploads.
 Only the creator's saved mixes of 1 to `MAX_ALGORITHM_LAYERS` distinct
 eligible sounds can load. Saving uses the library's Cosound normalization
 (gains round up in 0.05 steps) and never replaces another saved mix. The
@@ -263,7 +269,7 @@ a text credit at save time. It creates no Artist and accepts no artist ID.
   the public library. Shared socket events for private changes invalidate
   instead of carrying the mix. A signed download is a bearer grant until
   expiry. Never log or share it.
-- The receiver progress panel on PLAYING and LIBRARY uses S6 reports. Creation confirms
+- The Receivers tab on PLAYING and the progress panel in LIBRARY use S6 reports. Creation confirms
   storage and scheduling only. Preparation failures retry at the receiver's
   next refresh. As with other S5 adds, a failed addition leaves existing
   available layers in place. A load can transition to a partial mix.

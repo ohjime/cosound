@@ -1,0 +1,58 @@
+<section data-nfc-generator class="mx-auto w-full max-w-4xl space-y-5 px-4 pb-8 text-left" aria-labelledby="nfc-title">
+    <div>
+        <h2 id="nfc-title" class="text-xl font-semibold">NFC assets</h2>
+        <p class="mt-1 text-sm text-base-content/70">Create a printable NFC card for {{ player.name }}. The QR and tag link point to this room’s public voting page, not its receiver credentials.</p>
+    </div>
+
+    <div class="grid items-start gap-6 md:grid-cols-2">
+        <div class="space-y-4">
+            <form action="{% url 'dashboard:nfc' player.pk %}" method="get"
+                  hx-get="{% url 'dashboard:nfc' player.pk %}" hx-target="#tab_content" hx-sync="#tab_content:replace" hx-swap="innerHTML" hx-request='{"timeout":12000}'
+                  class="space-y-4 rounded-box border border-base-content/15 bg-base-200/30 p-4">
+                <label class="block">
+                    <span class="text-sm font-semibold">Section (optional)</span>
+                    <input name="section" type="text" maxlength="60" value="{{ section }}" placeholder="e.g. Reception" class="input mt-1 w-full" />
+                </label>
+                <label class="block">
+                    <span class="text-sm font-semibold">Card type</span>
+                    <select name="choice" class="select mt-1 w-full">
+                        <option value="" {% if not choice %}selected{% endif %}>General voting</option>
+                        <option value="1" {% if choice == '1' %}selected{% endif %}>Like</option>
+                        <option value="0" {% if choice == '0' %}selected{% endif %}>Dislike</option>
+                    </select>
+                </label>
+                {% if input_error %}<p class="text-sm text-error" role="alert">{{ input_error }}</p>{% endif %}
+                <button type="submit" class="btn btn-primary w-full">Generate card</button>
+            </form>
+            {% if nfc_vote_url %}
+                <div class="space-y-3 rounded-box border border-base-content/15 p-4"
+                     x-data="{ copied: false, async copyLink() { try { await navigator.clipboard.writeText(this.$refs.nfcLink.value); this.copied = true; } catch { this.$refs.nfcLink.select(); this.copied = false; } } }">
+                    <h3 class="font-semibold">Program the NFC tag</h3>
+                    <p class="text-sm text-base-content/70">Write this URL using your NFC writer app. The printed QR uses the same link.</p>
+                    <label class="block text-xs font-semibold">Voting URL
+                        <input x-ref="nfcLink" type="text" readonly value="{{ nfc_vote_url }}" class="input mt-1 w-full text-xs" @click="$el.select()" />
+                    </label>
+                    <div class="flex flex-wrap gap-2">
+                        <button class="btn btn-sm btn-outline" type="button" @click="copyLink()" @blur="copied = false" x-text="copied ? 'Copied' : 'Copy NFC URL'">Copy NFC URL</button>
+                        <a href="{{ nfc_vote_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-ghost">Open voting page</a>
+                    </div>
+                </div>
+            {% endif %}
+        </div>
+
+        {% if nfc_vote_url %}
+            <figure class="space-y-4 text-center">
+                <div class="mx-auto max-w-[16rem] rounded-box bg-white p-2 shadow-md">
+                    <img src="{{ preview_url }}" alt="Preview of printable NFC card for {{ player.name }}" width="638" height="1011" class="h-auto w-full" />
+                </div>
+                <figcaption class="text-sm text-base-content/70">Standard portrait NFC card · 54 × 85.6 mm · 300 DPI</figcaption>
+                <div class="flex flex-wrap justify-center gap-2">
+                    <a href="{{ png_url }}" class="btn btn-sm btn-outline">Download PNG</a>
+                    <a href="{{ pdf_url }}" class="btn btn-sm btn-outline">Download print PDF</a>
+                    <a href="{{ qr_url }}" class="btn btn-sm btn-outline">QR only</a>
+                </div>
+                <p class="text-xs text-base-content/70">Print the PDF at actual size (100%). Programming the physical NFC tag is a separate step.</p>
+            </figure>
+        {% endif %}
+    </div>
+</section>

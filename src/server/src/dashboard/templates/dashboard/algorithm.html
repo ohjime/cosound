@@ -1,0 +1,46 @@
+<section data-algorithm-editor aria-labelledby="algorithm-title" class="mx-auto w-full max-w-4xl space-y-5 px-2 text-left sm:px-4">
+    <div class="space-y-2">
+        <h2 id="algorithm-title" class="text-xl font-semibold">Algorithm settings</h2>
+        <p class="text-sm text-base-content/75">Tune how this player picks and changes soundscapes. These settings apply to {{ player.name }} only. Saving does not replace the current mix or switch out of manual control.</p>
+    </div>
+    <form id="algorithm-form" data-algorithm-form method="post" action="{% url 'dashboard:algorithm-settings' player.pk %}"
+          hx-post="{% url 'dashboard:algorithm-settings' player.pk %}" hx-target="closest [data-algorithm-editor]" hx-swap="outerHTML"
+          hx-disabled-elt="find button[type='submit']" hx-request='{"timeout":12000}' class="space-y-4">
+        {% csrf_token %}
+        <input type="hidden" name="version" value="{{ version }}" />
+        {% if saved %}
+            <p role="status" class="alert alert-success text-sm">Settings saved. The scheduler uses the new algorithm settings on its next eligible run.</p>
+        {% elif notice %}
+            <p role="alert" class="alert alert-warning text-sm">{{ notice }}</p>
+        {% endif %}
+        {{ program_form.non_field_errors }}
+        {{ timing_form.non_field_errors }}
+        {% for title, fields in groups %}
+            <fieldset class="min-w-0 rounded-box border border-base-content/15 bg-base-100 p-4">
+                <legend class="px-2 font-semibold">{{ title }}</legend>
+                <div class="grid gap-x-5 gap-y-4 sm:grid-cols-2">
+                    {% for field in fields %}
+                        <div class="min-w-0 space-y-1">
+                            <label for="{{ field.id_for_label }}" class="text-sm font-medium">{{ field.label }}</label>
+                            {{ field }}
+                            {% if field.help_text %}
+                                <p id="{{ field.id_for_label }}_helptext" class="text-xs leading-snug text-base-content/70">{{ field.help_text }}</p>
+                            {% endif %}
+                            {% if field.errors %}
+                                <ul id="{{ field.id_for_label }}_error" class="text-xs text-error" role="alert">
+                                    {% for error in field.errors %}<li>{{ error }}</li>{% endfor %}
+                                </ul>
+                            {% endif %}
+                        </div>
+                    {% endfor %}
+                </div>
+            </fieldset>
+        {% endfor %}
+        <div class="flex flex-wrap items-center justify-end gap-3">
+            <a href="{% url 'dashboard:algorithm-settings' player.pk %}" class="btn btn-ghost"
+               hx-get="{% url 'dashboard:algorithm-settings' player.pk %}" hx-target="#tab_content" hx-swap="innerHTML">Discard changes</a>
+            <button type="submit" class="btn btn-primary">Save settings</button>
+        </div>
+        <p class="text-right text-xs text-base-content/70">Changes apply to subsequent algorithm decisions and playback transitions.</p>
+    </form>
+</section>

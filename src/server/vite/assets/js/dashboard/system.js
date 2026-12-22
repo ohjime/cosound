@@ -91,9 +91,11 @@ function trackControls(root, reduced, write) {
 
 function speakerControls(root, write, save) {
     const dialog = field(root, 'speaker-dialog'), confirm = field(root, 'revoke-dialog');
+    const deleteConfirm = field(root, 'delete-dialog');
     const group = field(dialog, 'group'), choices = field(dialog, 'choices');
     const toggle = field(dialog, 'switch'), test = field(dialog, 'output-test');
     const list = field(dialog, 'credential-list');
+    const offlineList = field(dialog, 'offline-list'), offlineSection = field(dialog, 'offline-section');
     let room, speaker, load;
 
     function edit(change) {
@@ -161,6 +163,36 @@ function speakerControls(root, write, save) {
         return row;
     }
 
+    function offlineRow(installation, revision) {
+        const row = document.createElement('div');
+        row.className = 'flex flex-wrap items-center justify-between gap-2 wrap-anywhere';
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'btn btn-sm btn-outline btn-error';
+        remove.textContent = 'Delete offline receiver';
+        remove.onclick = () => {
+            field(deleteConfirm, 'receiver').textContent = installation.name;
+            field(deleteConfirm, 'message').textContent = '';
+            field(deleteConfirm, 'delete-explanation').textContent = installation.credentials.length
+                ? 'Its credentials will be permanently revoked. To reconnect, provision a new credential.'
+                : 'There is no active bound credential to revoke. If this device still uses a shared legacy key, it can reappear when it reconnects.';
+            const assignments = installation.assignments.length ? installation.assignments : ['No assigned outputs'];
+            field(deleteConfirm, 'assignments').replaceChildren(...[
+                ...assignments, ...installation.credentials.map(r => `Credential: ${r.name} · ${r.token_prefix}…`),
+            ].map(text => {
+                const item = document.createElement('li');
+                item.textContent = text;
+                return item;
+            }));
+            field(deleteConfirm, 'confirm').onclick = () => write('delete', {
+                instance_id: installation.instance_id, confirmation: installation.confirmation, revision,
+            }, 'Offline receiver deleted.', deleteConfirm);
+            deleteConfirm.showModal();
+        };
+        row.append(installation.name, remove);
+        return row;
+    }
+
     return async (node, snapshot) => {
         room = snapshot;
         speaker = node?.item;
@@ -170,6 +202,8 @@ function speakerControls(root, write, save) {
         field(dialog, 'message').textContent = '';
         if (speaker) showSpeaker();
         list.textContent = 'Loading credentials…';
+        offlineList.replaceChildren();
+        offlineSection.hidden = true;
         dialog.showModal();
         const request = new AbortController();
         load = request;
@@ -190,6 +224,9 @@ function speakerControls(root, write, save) {
             const matching = info.receivers.filter(r => !speaker || device(speaker) === r.instance_id);
             list.replaceChildren(...matching.map(r => credentialRow(r, info.revision)));
             if (!matching.length) list.textContent = 'No active credentials linked.';
+            const offline = (info.installations ?? []).filter(r => !r.online && (!speaker || device(speaker) === r.instance_id));
+            offlineList.replaceChildren(...offline.map(r => offlineRow(r, info.revision)));
+            offlineSection.hidden = !offline.length;
         } catch {
             if (request === load && dialog.open) list.textContent = 'Could not load credentials. Reopen to retry.';
         } finally {
@@ -312,7 +349,7 @@ export function mountSystem(panel, store) {
                 let message = result.error || 'Command failed. Reload the page and try again.';
                 if (response.status === 409) {
                     await store.refresh();
-                    if (dialog?.open) message += endpoint === 'revoke'
+                    if (dialog?.open) message += (endpoint === 'revoke' || endpoint === 'delete')
                         ? ' Close both dialogs and reopen the receiver to review.'
                         : ' Close and reopen to review.';
                 }
@@ -325,7 +362,7 @@ export function mountSystem(panel, store) {
             }
             await store.refresh();
             dialog?.close();
-            if (endpoint === 'revoke') field(root, 'speaker-dialog').close();
+            if (endpoint === 'revoke' || endpoint === 'delete') field(root, 'speaker-dialog').close();
             status.textContent = success;
         } catch {
             report('No response. Check the latest room settings before retrying.');

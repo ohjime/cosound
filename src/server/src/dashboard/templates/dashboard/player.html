@@ -22,13 +22,13 @@
                  should still work in that case. Home tab motion coalesces the
                  click and change from a single activation. -->
             <nav aria-label="Player sections" class="flex w-full flex-col items-center justify-center gap-1.5 pb-6">
-                <div class="relative tabs tabs-lift flex-nowrap" data-home-tabs data-dashboard-tabs data-home-tab-loaded="{{ tab }}" role="radiogroup" aria-label="Player sections">
+                <div class="relative tabs tabs-lift flex-nowrap max-w-full" data-home-tabs data-dashboard-tabs data-home-tab-loaded="{{ tab }}" role="radiogroup" aria-label="Player sections">
                     {% for section in tabs %}
                         {% with route="dashboard:"|add:section %}
                             <input type="radio" id="home-tab-{{ section }}" name="player_tabs" data-home-tab autocomplete="off"
-                                   class="tab w-auto" aria-label="{{ section|upper }}" aria-controls="tab_content"
+                                   class="tab w-auto max-sm:px-2 max-sm:text-[11px]" aria-label="{{ section|upper }}" aria-controls="tab_content"
                                    {% if section == tab %}checked{% endif %}
-                                   hx-get="{% url route player.pk %}" hx-target="#tab_content" hx-sync="#tab_content:replace"
+                                   hx-get="{% if section == 'algorithm' %}{% url 'dashboard:algorithm-settings' player.pk %}{% else %}{% url route player.pk %}{% endif %}" hx-target="#tab_content" hx-sync="#tab_content:replace"
                                    hx-trigger="click, change" hx-params="none" hx-request='{"timeout":12000}' hx-swap="innerHTML" />
                         {% endwith %}
                     {% endfor %}

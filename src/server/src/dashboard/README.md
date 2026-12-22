@@ -24,13 +24,25 @@ saving and loading.
   revision against locked state for commands.
 - `render_tab(request, player, tab, **context)` serves a full page or just the
   HTMX panel. Each JS `mount<Tab>(panel, store)` can return a cleanup function.
-  The shell calls it on tab replacement. Discussion pagination is independent.
+  The shell calls it on tab replacement where a mount exists. Server-rendered tabs can use ordinary forms and HTMX without a JS mount. Discussion pagination is independent.
 - Use `store.subscribe((snapshot, {connected, stale}) => ...)` for immediate
   and subsequent deliveries. Keep the returned unsubscribe function for cleanup.
   Treat snapshots as read-only. `await store.refresh()` reconciles after a
   command. The shell owns `start()` and `stop()`. See `store.js` for lifecycle.
 - A dashboard connection indicates only that invalidations can arrive.
   Presence indicates a recent check-in. Only receiver reports can confirm audio.
+
+## Algorithm and NFC
+
+ALGORITHM displays the current room's validated program policy and playback
+timing. It is independent of the existing manual/algorithm control command;
+saving settings does not start playback or switch control modes. A signed
+version detects concurrent changes, and the save rechecks the room manager
+inside a transaction.
+
+NFC is an operator-only asset generator. It uses the existing signed public
+voting link, never a receiver authentication token. Preview/download requests
+do not make a vote, activate the room, or alter its current mix.
 
 ## Snapshot and notifications
 

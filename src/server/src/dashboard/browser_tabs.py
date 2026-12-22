@@ -15,6 +15,22 @@ from .browser_playing import DashboardBrowserCase
 
 
 class DashboardTabBrowserTests(DashboardBrowserCase):
+    async def test_algorithm_and_nfc_tabs_mount_without_breaking_existing_tabs(self):
+        async with self.browser() as browser:
+            page = await self.open_page(browser, self.sessions[0], viewport={"width": 375, "height": 812},
+                                        reduced_motion="reduce")
+            group = page.locator("[data-dashboard-tabs]")
+            await expect(group.get_by_role("radio")).to_have_count(5)
+            self.assertTrue(await page.evaluate(
+                "document.documentElement.scrollWidth <= innerWidth"
+            ))
+            for label in ("ALGORITHM", "NFC", "SYSTEM", "LIBRARY", "PLAYING"):
+                await group.get_by_role("radio", name=label, exact=True).click()
+                await expect(group).to_have_attribute("data-home-tab-loaded", label.lower())
+                await expect(page.locator(f'[data-dashboard-tab="{label.lower()}"]')).to_be_visible()
+                await expect(group.get_by_role("radio", name=label, exact=True)).to_be_checked()
+                self.assertTrue(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+
     async def test_slow_system_fades_loader_out_before_entry(self):
         # The normal browser fixture skips Django's extra filename hash.
         # Collect to a private directory, then serve those files on loopback.

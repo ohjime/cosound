@@ -42,7 +42,7 @@ function mount() {
     if (!panel || currentPanel === panel) return;
     unmount?.();
     currentPanel = panel;
-    unmount = mounts[panel.dataset.dashboardTab](panel, store);
+    unmount = mounts[panel.dataset.dashboardTab]?.(panel, store);
 }
 // Retire the card and its Alpine effects while the outgoing panel is
 // still attached. The next tab may need a different soundLayers store.

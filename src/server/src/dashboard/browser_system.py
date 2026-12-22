@@ -2,6 +2,7 @@
 uv run --offline --no-sync --with playwright python main.py test --noinput dashboard.browser_system
 """
 
+from datetime import timedelta
 from shutil import which
 from unittest.mock import patch
 from uuid import uuid4
@@ -88,6 +89,49 @@ class SystemBrowserTests(StaticLiveServerTestCase):
             await self.draw_path(page)
             await self.mobile_controls(page)
             await self.revoke_credential(page)
+            self.assertEqual(errors, [])
+            await browser.close()
+
+    async def test_delete_offline_receiver_from_system(self):
+        await SpatialSpeaker.objects.filter(player=self.player).aupdate(
+            last_seen=timezone.now() - timedelta(seconds=120),
+        )
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch(executable_path=which("chromium") or which("google-chrome"))
+            context = await browser.new_context(reduced_motion="reduce", service_workers="block")
+            await context.route("**/*", lambda route: (
+                route.continue_() if route.request.url.startswith(self.live_server_url + "/") else route.abort()
+            ))
+            await context.route_web_socket("**/*", lambda socket: None)
+            cookie = settings.SESSION_COOKIE_NAME
+            await context.add_cookies([{
+                "name": cookie, "value": self.client.cookies[cookie].value, "url": self.live_server_url,
+            }])
+            page = await context.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(error))
+            page.set_default_timeout(6500)
+            await page.goto(self.url("system"))
+            row = page.locator("[data-room-speakers] button")
+            await expect(row).to_contain_text("Stale")
+            await row.click()
+            remove = page.locator("[data-speaker-dialog]").get_by_role("button", name="Delete offline receiver")
+            await remove.click()
+            dialog = page.locator("[data-delete-dialog]")
+            await expect(dialog).to_contain_text(self.receiver.name)
+            await expect(dialog).to_contain_text("permanently revoked")
+            await expect(dialog).to_contain_text("Group")
+            await dialog.get_by_role("button", name="Cancel").click()
+            self.assertTrue(await SpatialSpeaker.objects.filter(player=self.player).aexists())
+            await remove.click()
+            async with page.expect_response(self.url("system-delete")) as response:
+                await dialog.get_by_role("button", name="Delete offline receiver").click()
+            self.assertEqual((await response.value).status, 200)
+            await expect(dialog).to_be_hidden()
+            await expect(row).to_have_count(0)
+            await expect(page.locator("[data-room-status]")).to_have_text("Offline receiver deleted.")
+            await self.receiver.arefresh_from_db()
+            self.assertIsNotNone(self.receiver.revoked_at)
             self.assertEqual(errors, [])
             await browser.close()
 

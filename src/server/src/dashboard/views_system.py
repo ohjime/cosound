@@ -3,21 +3,24 @@
 import json
 from collections import defaultdict
 from functools import wraps
+from uuid import UUID
 
 from django.db import transaction
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.models import Player, SpatialRoom, SpatialSpeaker
-from core.player_events import publish_output_test
+from core.player_events import notify_players_changed, publish_output_test
 from core.spatial_room import (
-    InvalidGroup, LayoutConflict, LayoutEdit, OutputTest, SpeakerEdit,
+    PRESENCE_TTL, InvalidGroup, LayoutConflict, LayoutEdit, OutputTest, SpeakerEdit,
     apply_layout, edit_speakers, online_channels, room_snapshot, room_speakers,
 )
 
+from receivers.models import ReceiverStatus
 from vote.links import vote_url
 
 from .permissions import can_operate
@@ -105,6 +108,43 @@ def _receiver_info(receiver, assignments):
     return info
 
 
+def _installations(player, assignments, receivers):
+    """Inventory bound devices and stale records, not just linked channels.
+
+    A fresh output, authenticated credential use or status heartbeat is enough
+    to block deletion; never infer offline merely from an unplugged channel.
+    """
+    cutoff = timezone.now() - PRESENCE_TTL
+    installations = {}
+
+    def entry(instance, name):
+        return installations.setdefault(instance, {
+            "instance_id": str(instance), "name": name, "online": False,
+            "assignments": assignments[instance], "credentials": [],
+        })
+
+    for output in SpatialSpeaker.objects.filter(player=player).order_by("pk"):
+        item = entry(output.instance_id, output.name)
+        item["online"] |= bool(output.last_seen and output.last_seen >= cutoff)
+    for receiver in receivers:
+        if receiver.revoked_at or receiver.instance_id is None:
+            continue
+        item = entry(receiver.instance_id, receiver.name)
+        item["name"] = receiver.name
+        item["credentials"].append({
+            "id": receiver.pk, "name": receiver.name, "token_prefix": receiver.token_prefix,
+        })
+        item["online"] |= bool(receiver.last_seen_at and receiver.last_seen_at >= cutoff)
+    for report in ReceiverStatus.objects.filter(player=player).only("instance_id", "received_at"):
+        item = entry(report.instance_id, "Receiver " + str(report.instance_id)[:8])
+        item["online"] |= report.received_at >= cutoff
+    for item in installations.values():
+        item["confirmation"] = salted_hmac(
+            "dashboard.system.delete-receiver", json.dumps(item), algorithm="sha256",
+        ).hexdigest()
+    return list(installations.values())
+
+
 @_system_api
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
@@ -112,10 +152,9 @@ def layout(request, player):
     if request.method == "GET":
         snapshot = room_snapshot(player, admin=True)
         assignments, snapshot["groups"] = _assignments(player)
-        snapshot["receivers"] = [
-            _receiver_info(r, assignments)
-            for r in player.receivers.filter(revoked_at=None).defer("token_hash").order_by("pk")
-        ]
+        receivers = list(player.receivers.filter(revoked_at=None).defer("token_hash").order_by("pk"))
+        snapshot["receivers"] = [_receiver_info(r, assignments) for r in receivers]
+        snapshot["installations"] = _installations(player, assignments, receivers)
         return JsonResponse(snapshot)
 
     edit = LayoutEdit.model_validate_json(request.body)
@@ -184,3 +223,58 @@ def revoke(request, player):
         raise LayoutConflict("Receiver details changed. Review its assignments again.")
     receiver.revoke()
     return JsonResponse({"revoked": receiver.pk})
+
+
+class DeleteReceiverEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    instance_id: UUID
+    revision: int = Field(ge=0)
+    confirmation: str = Field(pattern="^[a-f0-9]{64}$")
+
+
+@_system_api
+@require_POST
+@transaction.atomic
+def delete_receiver(request, player):
+    edit = DeleteReceiverEdit.model_validate_json(request.body)
+    # Presence and authenticated telemetry acquire the credential before the
+    # room. Lock all active credentials, including unbound ones that could
+    # bind to this installation during the command, in that same order.
+    receivers = list(player.receivers.filter(revoked_at=None).select_for_update()
+                     .defer("token_hash").order_by("pk"))
+    player = _lock_player(request, player)
+    if set(player.receivers.filter(revoked_at=None).values_list("pk", flat=True)) != {
+        r.pk for r in receivers
+    }:
+        raise LayoutConflict("The receiver inventory changed. Reopen and try again.")
+    _check_revision(player, edit.revision)
+    assignments, _ = _assignments(player)
+    info = next((item for item in _installations(player, assignments, receivers)
+                 if item["instance_id"] == str(edit.instance_id)), None)
+    if info is None:
+        raise LayoutConflict("That receiver is no longer listed.")
+    if info["online"]:
+        raise LayoutConflict("That receiver has checked in recently. Only offline receivers can be deleted.")
+    if not constant_time_compare(info["confirmation"], edit.confirmation):
+        raise LayoutConflict("Receiver details changed. Review its assignments again.")
+
+    outputs = SpatialSpeaker.objects.filter(player=player, instance_id=edit.instance_id)
+    if SpatialSpeaker.objects.filter(group_leader__in=outputs).exclude(
+        player=player, instance_id=edit.instance_id,
+    ).exists():
+        raise LayoutConflict("That receiver has unexpected cross-device assignments.")
+
+    # Retain revoked credential rows as security tombstones, like revoke().
+    # This invalidates only this installation, never the printed vote link.
+    player.receivers.filter(revoked_at=None, instance_id=edit.instance_id).update(revoked_at=timezone.now())
+    ReceiverStatus.objects.filter(player=player, instance_id=edit.instance_id).delete()
+    outputs.delete()
+    delays = dict(player.output_delays_ms)
+    if str(edit.instance_id) in delays:
+        delays.pop(str(edit.instance_id))
+        Player.objects.filter(pk=player.pk).update(output_delays_ms=delays)
+    room, _ = SpatialRoom.objects.get_or_create(player=player)
+    room.revision += 1
+    room.save(update_fields=["revision"])
+    notify_players_changed([player.pk])
+    return JsonResponse({"deleted": str(edit.instance_id), "revision": room.revision})

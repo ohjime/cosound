@@ -19,7 +19,8 @@
          data-system data-layout="{% url 'dashboard:system-layout' player.pk %}"
          data-speakers="{% url 'dashboard:system-speakers' player.pk %}"
          data-test="{% url 'dashboard:system-test' player.pk %}"
-         data-revoke="{% url 'dashboard:system-revoke' player.pk %}">
+         data-revoke="{% url 'dashboard:system-revoke' player.pk %}"
+         data-delete="{% url 'dashboard:system-delete' player.pk %}">
     {% csrf_token %}
     <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h2 id="room-title" class="text-xl font-semibold">Room map</h2>
@@ -47,6 +48,7 @@
                     <h3 id="room-receivers" class="font-semibold">Receivers and groups</h3>
                     <button data-credentials class="btn btn-sm btn-outline">Credentials</button>
                 </div>
+                <p class="mt-1 text-xs text-base-content/75">Select a receiver or open Credentials to remove offline devices.</p>
                 <ul data-room-speakers class="mt-2 divide-y divide-base-content/10"></ul>
                 <p data-no-speakers hidden class="mt-2 text-sm text-base-content/75">No receivers linked.</p>
             </section>
@@ -128,6 +130,10 @@
             <h4 data-credential-title class="font-medium">Receiver credentials</h4>
             <div data-credential-list class="space-y-2 text-sm"></div>
         </div>
+        <div data-offline-section hidden class="space-y-2 border-t border-base-content/15 pt-3">
+            <h4 class="font-medium">Offline receivers</h4>
+            <div data-offline-list class="space-y-2 text-sm"></div>
+        </div>
         <p data-message role="status" class="text-sm font-medium"></p>
     </dialog>
     <dialog data-revoke-dialog aria-labelledby="revoke-title" class="m-auto w-104 max-w-[94vw] space-y-4 rounded-2xl bg-base-100 p-5 text-base-content shadow-xl backdrop:bg-black/60">
@@ -143,6 +149,19 @@
         </div>
     </dialog>
 
+    <dialog data-delete-dialog aria-labelledby="delete-receiver-title" class="m-auto w-104 max-w-[94vw] space-y-4 rounded-2xl bg-base-100 p-5 text-base-content shadow-xl backdrop:bg-black/60">
+        <h3 id="delete-receiver-title" class="text-xl font-semibold">Delete offline receiver?</h3>
+        <p data-receiver class="font-medium wrap-anywhere"></p>
+        <p class="text-sm">This removes its saved speaker positions, groups, timing offset and status. The server will refuse the deletion if the receiver has checked in recently. Other receivers and voting links are unaffected.</p>
+        <p data-delete-explanation class="text-sm"></p>
+        <h4 class="font-medium">Affected outputs and groups</h4>
+        <ul data-assignments class="list-inside list-disc text-sm wrap-anywhere"></ul>
+        <p data-message role="status" class="text-sm font-medium"></p>
+        <div class="flex flex-wrap justify-end gap-2">
+            <button data-close autofocus class="btn">Cancel</button>
+            <button data-confirm class="btn btn-error">Delete offline receiver</button>
+        </div>
+    </dialog>
     <dialog data-track-dialog aria-labelledby="track-title" class="m-auto w-104 max-w-[94vw] space-y-4 rounded-2xl bg-base-100 p-5 text-base-content shadow-xl backdrop:bg-black/60">
         <h3 id="track-title" class="text-xl font-semibold wrap-anywhere"></h3>
         <p data-current class="text-sm text-base-content/75"></p>

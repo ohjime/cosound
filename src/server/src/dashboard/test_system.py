@@ -9,7 +9,8 @@ from django.utils import timezone
 from core.models import Manager, Player, Prediction, Sound, SpatialRoom, SpatialSpeaker, User
 from core.player_mix import player_mix
 from core.spatial_room import ReceiverPresence, register_outputs
-from receivers.models import Receiver
+from receivers.auth import authenticate_player
+from receivers.models import Receiver, ReceiverStatus
 
 
 @override_settings(
@@ -40,7 +41,7 @@ class SystemTests(TestCase):
         cls.ids = [f"{cls.receiver.instance_id}:{i}" for i in range(3)]
         cls.urls = {
             route: reverse(f"dashboard:system-{route}", args=[cls.player.pk])
-            for route in ("layout", "speakers", "test", "revoke")
+            for route in ("layout", "speakers", "test", "revoke", "delete")
         }
 
     def setUp(self):
@@ -184,3 +185,117 @@ class SystemTests(TestCase):
         self.private.refresh_from_db()
         self.assertIsNotNone(self.receiver.revoked_at)
         self.assertIsNone(self.private.revoked_at)
+
+
+    def installation(self, instance=None):
+        selected = str(instance or self.receiver.instance_id)
+        inventory = self.client.get(self.urls["layout"]).json()
+        item = next(i for i in inventory["installations"] if i["instance_id"] == selected)
+        return item, {
+            "revision": inventory["revision"],
+            "instance_id": selected,
+            "confirmation": item["confirmation"],
+        }
+
+    def expire_receiver(self):
+        old = timezone.now() - timedelta(seconds=120)
+        SpatialSpeaker.objects.filter(player=self.player, instance_id=self.receiver.instance_id).update(last_seen=old)
+        Receiver.objects.filter(pk=self.receiver.pk).update(last_seen_at=old)
+        ReceiverStatus.objects.filter(player=self.player, instance_id=self.receiver.instance_id).update(received_at=old)
+
+    def status(self, instance=None, receiver=None, **fields):
+        return ReceiverStatus.objects.create(
+            player=self.player, instance_id=instance or self.receiver.instance_id, receiver=receiver,
+            software_version="test", revision=None, assets=[], audible=[], sent_at=0, **fields,
+        )
+
+    def test_delete_offline_credential_revokes_and_removes_only_its_installation(self):
+        sibling, sibling_token = Receiver.provision(player=self.player, name="East")
+        sibling.instance_id = uuid4()
+        sibling.save(update_fields=["instance_id"])
+        register_outputs(self.player.pk, ReceiverPresence(
+            instance_id=sibling.instance_id, name="East", channels=[0],
+        ))
+        # Revocation keeps the credential row, but no report or output may survive.
+        self.status(receiver=self.receiver)
+        self.status(instance=sibling.instance_id, receiver=sibling)
+        register_outputs(self.foreign.pk, ReceiverPresence(
+            instance_id=self.receiver.instance_id, name="Elsewhere", channels=[0],
+        ))
+        self.post("speakers", group=self.ids[:2])
+        self.expire_receiver()
+        self.player.output_delays_ms = {str(self.receiver.instance_id): 21, str(sibling.instance_id): 50}
+        self.player.save(update_fields=["output_delays_ms"])
+        before = player_mix(self.player)
+        item, payload = self.installation()
+        self.assertFalse(item["online"])
+        self.assertIn("Group", item["assignments"][0])
+        self.assertEqual(item["credentials"][0]["id"], self.receiver.pk)
+        with patch("core.player_events.publish_player_changes") as publish:
+            with self.captureOnCommitCallbacks(execute=True):
+                result = self.post("delete", **payload)
+            publish.assert_called_once_with((self.player.pk,))
+        self.assertEqual(result.status_code, 200, result.content)
+        self.assertEqual(result.json(), {"deleted": str(self.receiver.instance_id), "revision": 2})
+        self.receiver.refresh_from_db()
+        sibling.refresh_from_db()
+        self.player.refresh_from_db()
+        self.assertIsNotNone(self.receiver.revoked_at)
+        self.assertIsNone(sibling.revoked_at)
+        self.assertIsNone(authenticate_player(self.secret))
+        self.assertEqual(authenticate_player(sibling_token).receiver.pk, sibling.pk)
+        self.assertEqual(list(SpatialSpeaker.objects.filter(player=self.player).values_list("instance_id", flat=True)),
+                         [sibling.instance_id])
+        self.assertEqual(list(ReceiverStatus.objects.filter(player=self.player).values_list("instance_id", flat=True)),
+                         [sibling.instance_id])
+        self.assertTrue(SpatialSpeaker.objects.filter(player=self.foreign, instance_id=self.receiver.instance_id).exists())
+        self.assertEqual(self.player.output_delays_ms, {str(sibling.instance_id): 50})
+        self.assertEqual(player_mix(self.player)["playback_sync"], before["playback_sync"])
+        self.assertEqual(self.post("delete", **payload).status_code, 409)
+        self.assertNotIn(str(self.receiver.instance_id), [
+            row["instance_id"] for row in self.client.get(self.urls["layout"]).json()["installations"]
+        ])
+
+    def test_delete_checks_all_recent_presence_signals_and_confirmation_at_write_time(self):
+        self.status(receiver=self.receiver)
+        self.expire_receiver()
+        item, payload = self.installation()
+        self.assertFalse(item["online"])
+        # Every recent signal must independently block a stale confirmation.
+        for model, query, field in (
+            (SpatialSpeaker, {"player": self.player, "instance_id": self.receiver.instance_id, "channel": 1}, "last_seen"),
+            (Receiver, {"pk": self.receiver.pk}, "last_seen_at"),
+            (ReceiverStatus, {"player": self.player, "instance_id": self.receiver.instance_id}, "received_at"),
+        ):
+            with self.subTest(field=field):
+                model.objects.filter(**query).update(**{field: timezone.now()})
+                self.assertTrue(self.installation()[0]["online"])
+                result = self.post("delete", **payload)
+                self.assertEqual(result.status_code, 409)
+                self.assertIn("recently", result.json()["error"])
+                self.expire_receiver()
+        # An additional credential bound after the user opened the dialog
+        # changes the confirmed inventory even if it is itself offline.
+        extra, _ = Receiver.provision(player=self.player, name="Another credential")
+        extra.instance_id = self.receiver.instance_id
+        extra.save(update_fields=["instance_id"])
+        self.assertEqual(self.post("delete", **payload).status_code, 409)
+        self.assertFalse(Receiver.objects.filter(revoked_at__isnull=False).exists())
+
+    def test_delete_legacy_installation_forgets_outputs_not_the_shared_vote_key(self):
+        instance = uuid4()
+        key = self.player.token
+        register_outputs(self.player.pk, ReceiverPresence(instance_id=instance, name="Old unit", channels=[0]))
+        SpatialSpeaker.objects.filter(player=self.player, instance_id=instance).update(last_seen=None)
+        self.status(instance=instance, received_at=timezone.now() - timedelta(seconds=100))
+        item, payload = self.installation(instance)
+        self.assertFalse(item["online"])
+        self.assertEqual(item["credentials"], [])
+        self.assertEqual(self.post("delete", **payload).status_code, 200)
+        self.assertFalse(SpatialSpeaker.objects.filter(player=self.player, instance_id=instance).exists())
+        self.assertFalse(ReceiverStatus.objects.filter(player=self.player, instance_id=instance).exists())
+        self.player.refresh_from_db()
+        self.receiver.refresh_from_db()
+        self.assertEqual(self.player.token, key)
+        self.assertIsNone(self.receiver.revoked_at)
+        self.assertEqual(self.post("delete", **{**payload, "instance_id": str(uuid4()), "revision": 1}).status_code, 409)

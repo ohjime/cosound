@@ -63,6 +63,6 @@ def render_tab(request, player, tab, **context):
     context.update(
         snapshot=build_player_state(player, version=request.dashboard_version),
         socket_url=reverse("dashboard-socket", urlconf="dashboard.routing", kwargs={"player_id": player.pk}),
-        tabs=("system", "playing", "library"),
+        tabs=("system", "playing", "library", "algorithm", "nfc"),
     )
     return render(request, "dashboard/player.html", context)

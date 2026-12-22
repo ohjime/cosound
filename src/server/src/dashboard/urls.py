@@ -16,4 +16,6 @@ urlpatterns = [
     path("<int:player_id>/system/", include("dashboard.urls_system")),
     path("<int:player_id>/playing/", include("dashboard.urls_playing")),
     path("<int:player_id>/library/", include("dashboard.urls_library")),
+    path("<int:player_id>/algorithm/", include("dashboard.urls_algorithm")),
+    path("<int:player_id>/nfc/", include("dashboard.urls_nfc")),
 ]

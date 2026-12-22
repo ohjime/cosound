@@ -255,8 +255,7 @@ def submit_vote(request):
             .values_list("pk", flat=True)
         )
 
-        # Vote on the room's actual mix. Its public carousel deliberately
-        # omits private layers, even for a signed-in operator.
+        # Vote on the room's actual mix, not just the displayed metadata.
         needs_activation = (
             player.sleeping or not prediction_layers
             or len(locked_sound_ids) != len(prediction_sound_ids)
@@ -320,7 +319,7 @@ def submit_vote(request):
         if wake_disabled(player):
             return _wake_disabled_response(player)
         # The algorithm refreshes the player after choosing or retaining a
-        # mix. A held mix may have no public layer at all.
+        # mix. Room-local sounds have only minimal now-playing labels.
         rendered_layers = (
             serialize_player_for_carousel(player, request.user, choice)
             if prediction is not None else []

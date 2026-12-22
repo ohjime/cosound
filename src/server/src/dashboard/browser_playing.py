@@ -657,6 +657,43 @@ class PlayingBrowserTests(DashboardBrowserCase):
             self.assertEqual(self.player.playback_sync["epoch"], epoch)
             self.assertEqual(self.player.playing.layers[0].sound_gain, .51)
 
+    async def test_open_vote_follows_room_edits_without_a_vote(self):
+        private = await Sound.objects.acreate(
+            title="Ocean and plane", flavor="Private notes",
+            private_player=self.player, published=False,
+            file="sounds/private.wav", art="sound_arts/private.jpg", embeddings=[0] * 5,
+        )
+        async with self.browser() as browser:
+            page = await browser.new_page(viewport={"width": 390, "height": 844})
+            page.on("pageerror", lambda error: self.errors.append(str(error)))
+            await page.route("**/*", lambda route: (
+                route.continue_() if route.request.url.startswith(self.origin + "/") else route.abort()
+            ))
+            await page.goto(self.origin + self.vote_path)
+            card = page.locator("[data-vote-display]")
+            await expect(card.locator("figure")).to_contain_text("Rain")
+            dislike = card.get_by_role("button", name="Dislike", exact=True)
+            await dislike.click()
+            # Commit the same state a manual addition writes to the Player.
+            self.player.control_mode = "operator"
+            self.player.playing.add_layer(private.pk, .6)
+            await self.player.asave(update_fields=["control_mode", "playing"])
+            await expect(card.locator("figure")).to_contain_text(private.title, timeout=10000)
+            await expect(card.locator("[data-vote-layer]")).to_have_count(2)
+            await expect(dislike).to_have_attribute("aria-pressed", "true")
+            await expect(card).not_to_contain_text(private.flavor)
+            await expect(card.locator('img[src*="private.jpg"]')).to_have_count(0)
+
+            # Keep following on the same tab after the first change.
+            replacement = Prediction.new()
+            replacement.add_layer(self.player.playing.layers[0].sound_id, .8)
+            self.player.playing = replacement
+            await self.player.asave(update_fields=["playing"])
+            await expect(card.locator("figure")).to_contain_text("Rain", timeout=10000)
+            await expect(card.locator("[data-vote-layer]")).to_have_count(1)
+            await expect(dislike).to_have_attribute("aria-pressed", "true")
+            self.assertFalse(await Vote.objects.aexists())
+
     async def test_room_card_and_private_mix(self):
         private = await Sound.objects.acreate(
             title="Forest", flavor="Dawn in the woods", private_player=self.player, embeddings=[0] * 5,

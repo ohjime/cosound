@@ -111,7 +111,7 @@ def serialize_player_for_carousel(player, user=None, choice=None):
     sound_ids = [l.sound_id for l in layer_objs]
     sounds = {
         s.pk: s
-        for s in Sound.objects.published().filter(pk__in=sound_ids).select_related("artist").prefetch_related("tags")
+        for s in Sound.objects.for_player(player).filter(pk__in=sound_ids).select_related("artist").prefetch_related("tags")
     }
 
     saved_ids = set()
@@ -125,6 +125,24 @@ def serialize_player_for_carousel(player, user=None, choice=None):
     for l in layer_objs:
         sound = sounds.get(l.sound_id)
         if sound is None:
+            continue
+        # A venue link may identify what listeners are hearing right now, but
+        # it is not a credential for the venue's private library or media.
+        # Do not resolve private artwork/audio URLs, credits, tags or notes.
+        if sound.private_player_id:
+            items.append({
+                "kind": "layer",
+                "sound_id": sound.pk,
+                "sound_gain": l.sound_gain,
+                "sound_title": sound.title,
+                "sound_artist": "",
+                "artist_url": "",
+                "artwork_url": "",
+                "gain": int(round(l.sound_gain * 100)),
+                "flavor": "",
+                "tags": "Room sound",
+                "saved": False,
+            })
             continue
         items.append(
             {

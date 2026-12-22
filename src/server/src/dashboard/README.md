@@ -407,7 +407,7 @@ Pause keeps the selected card visible and changes its transport to Resume.
 Vote shows the sleeping card with a disabled **Paused** button until playback
 resumes. Pausing never clears the active player layers.
 The sleep caption reads **Sleeping Player** and **Mr. Sleepy Head**.
-On Vote, a successful wake opens the current public layers
+On Vote, a successful wake opens the current room layers
 directly. The numbered buttons pop in individually and the dock grows
 when more slots are needed. Seven numbers plus the add button still sit
 on the left. Only the eighth layer centers the row. A wake does not
@@ -419,10 +419,12 @@ the manager can wake it and shows a disabled **Paused** button. The manager stil
 hold while visible. A playing room under manual control still accepts
 votes.
 
-After a vote, the carousel stays usable during the cooldown. The visible
-page checks the signed `GET /vote/layers/` URL immediately, then at 5, 10
-and 15 second intervals, staying at 15 seconds until the mix changes.
-A new sound becomes the selected layer. Gain edits retain the selection.
+The carousel follows the current room continuously while visible, including
+manual edits, using the signed `GET /vote/layers/` URL every five seconds
+(backing off on failed reads). After a vote it refreshes without resetting
+the cooldown. A new sound becomes selected; gain edits retain the selection.
+Private sounds in this room's current mix show only their title and gain;
+private artwork, files, credits, tags and library contents are not exposed.
 The checks stop on navigation and pause while the tab is hidden. They
 neither record another visit nor force the scheduler to change the mix.
 

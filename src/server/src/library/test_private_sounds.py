@@ -134,7 +134,12 @@ class PrivateSoundVisibilityTests(TestCase):
         playing = Prediction.new()
         playing.add_layer(self.private.pk)
         self.player.update(playing)
-        self.assertEqual(serialize_player_for_carousel(self.player, self.user), [])
+        labels = serialize_player_for_carousel(self.player, self.user)
+        self.assertEqual(labels, [{
+            "kind": "layer", "sound_id": self.private.pk, "sound_gain": 1.0,
+            "sound_title": self.private.title, "sound_artist": "", "artist_url": "",
+            "artwork_url": "", "gain": 100, "flavor": "", "tags": "Room sound", "saved": False,
+        }])
         request = RequestFactory().post("/", {"pleasant": "1"})
         request.GET = {"player": self.player.token}
         request.user = self.user
@@ -146,6 +151,6 @@ class PrivateSoundVisibilityTests(TestCase):
         self.player.update(playing)
         request.POST = {"activation": "1"}
         result = json.loads(submit_vote(request)["HX-Trigger"])
-        self.assertEqual([s["sound_id"] for s in result["player-activated"]["layers"]], [self.public.pk])
+        self.assertEqual([s["sound_id"] for s in result["player-activated"]["layers"]], [self.private.pk, self.public.pk])
         self.player.refresh_from_db()
         self.assertEqual(self.player.playing, playing)

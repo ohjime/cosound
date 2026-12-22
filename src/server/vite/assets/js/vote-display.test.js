@@ -362,3 +362,53 @@ test("pending votes lock the selection and unlock for retry if the request fails
     assert.equal(display.voteError, "");
     assert.equal(display.voteSubmitting, false);
 });
+
+test("an open vote card continuously follows manual edits before and after voting", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const doc = Object.assign(new EventTarget(), { hidden: false });
+    globalThis.document = doc;
+    t.after(() => { delete globalThis.document; });
+    const display = voteDisplay();
+    display.$el = {
+        dataset: { layersUrl: "/layers", playerSleeping: "false" },
+        querySelector: selector => selector.includes("script") ? { textContent: JSON.stringify(layers) } : null,
+    };
+    const roomSound = { sound_id: 33, sound_title: "Room sound", sound_gain: 0.5 };
+    let reads = 0, current = [...layers, roomSound];
+    t.mock.method(globalThis, "fetch", async () => {
+        reads++;
+        return Response.json({ sleeping: false, layers: current });
+    });
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    display.init();
+    t.after(() => display.destroy());
+    display.setVoteChoice(1);
+    t.mock.timers.tick(5000);
+    await flush();
+    assert.equal(reads, 1);
+    assert.equal(display.currentLayer.sound_id, 33);
+    assert.equal(display.pleasant, 1);
+    current = [{ ...layers[0], sound_gain: .8 }, roomSound];
+    t.mock.timers.tick(5000);
+    await flush();
+    assert.equal(reads, 2);
+    assert.equal(display.layers.length, 2);
+    assert.equal(display.currentLayer.sound_id, 33);
+    display.handleVoteSuccess({ seconds_left: 30 });
+    await flush();
+    current = [{ ...roomSound, sound_title: "Renamed room sound" }];
+    t.mock.timers.tick(5000);
+    await flush();
+    assert.equal(display.currentLayer.sound_title, "Renamed room sound");
+    assert.equal(display.secondsLeft, 30);
+    doc.hidden = true;
+    doc.dispatchEvent(new Event("visibilitychange"));
+    const prior = reads;
+    t.mock.timers.tick(30000);
+    assert.equal(reads, prior);
+    display.destroy();
+    doc.hidden = false;
+    doc.dispatchEvent(new Event("visibilitychange"));
+    await flush();
+    assert.equal(reads, prior);
+});

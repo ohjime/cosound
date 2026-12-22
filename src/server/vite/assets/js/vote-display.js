@@ -1,8 +1,7 @@
 import { revealIndicators, showWakeOverlay } from './wake-overlay.js';
 
-// A vote is recorded now, but the scheduler chooses the next mix later.
-// Read only while the listener is here. Back off when the mix is held.
-export function followNextMix(url, receive, doc = document, initialDelay = 0) {
+// Read only while the listener is here. Back off after failed reads.
+export function followNextMix(url, receive, doc = document, initialDelay = 0, continuous = false) {
     const controller = new AbortController();
     const { signal } = controller;
     let timer, inFlight = false, interval = 5000;
@@ -23,7 +22,10 @@ export function followNextMix(url, receive, doc = document, initialDelay = 0) {
             });
             if (response.status === 404) return stop();
             const data = response.ok && await response.json();
-            if (!signal.aborted && !doc.hidden && Array.isArray(data?.layers) && await receive(data)) return stop();
+            if (!signal.aborted && !doc.hidden && Array.isArray(data?.layers)) {
+                if (await receive(data)) return stop();
+                if (continuous) interval = 5000;
+            }
         } catch {
             // A lost refresh never resubmits the vote or resets its cooldown.
         } finally {
@@ -75,14 +77,24 @@ export function voteDisplay(initialLayers = [], initialSleeping = false) {
             this.playerSleeping = this.$el?.dataset.playerSleeping === "true";
             this.secondsLeft = Number(this.$el?.dataset.throttleSecondsLeft) || 0;
             this.startCooldown(this.secondsLeft);
-            if (root?.dataset.layersUrl && root.querySelector("[data-wake-disabled]")) {
-                // Only the server knows when the manager has resumed, released
-                // control or let a timed hold expire. Never POST to find out.
-                stopFollowing = followNextMix(root.dataset.layersUrl, data => {
-                    if (data.wake_disabled) return false;
+            this.followRoom(5000);
+        },
+
+        followRoom(delay = 0) {
+            stopFollowing?.();
+            if (!root?.dataset.layersUrl) return;
+            stopFollowing = followNextMix(root.dataset.layersUrl, async data => {
+                // Don't replace the card mid-submission or during its wake animation.
+                if (this.voteSubmitting || this.waking) return false;
+                const sleeping = Boolean(data.sleeping);
+                const disabled = Boolean(root.querySelector("[data-wake-disabled]"));
+                if (sleeping !== this.playerSleeping ||
+                    (sleeping && Boolean(data.wake_disabled) !== disabled)) {
                     return this.reloadForActivation();
-                }, document, 5000);
-            }
+                }
+                if (!sleeping) this.applyMix(data);
+                return false;
+            }, document, delay, true);
         },
 
         destroy() {
@@ -137,17 +149,15 @@ export function voteDisplay(initialLayers = [], initialSleeping = false) {
             this.pleasant = null;
             this.clearVoteHint();
             this.startCooldown(detail?.seconds_left);
-            stopFollowing?.();
-            if (root?.dataset.layersUrl) {
-                stopFollowing = followNextMix(root.dataset.layersUrl, data => this.applyMix(data));
-            }
+            this.followRoom();
         },
 
         applyMix({ sleeping, layers }) {
             if (sleeping) return this.reloadForActivation();
             const previous = this.layers;
             if (layers.length === previous.length && layers.every((layer, i) =>
-                layer.sound_id === previous[i].sound_id && layer.sound_gain === previous[i].sound_gain
+                Object.keys(layer).every(key => layer[key] === previous[i][key]) &&
+                Object.keys(previous[i]).length === Object.keys(layer).length
             )) return false;
 
             // Show the new sound first. For gain-only updates preserve the
@@ -179,7 +189,6 @@ export function voteDisplay(initialLayers = [], initialSleeping = false) {
         },
 
         beginVoteSubmission() {
-            stopFollowing?.();
             this.voteError = "";
             this.voteSubmitting = true;
         },
@@ -230,7 +239,6 @@ export function voteDisplay(initialLayers = [], initialSleeping = false) {
         },
 
         handlePlayerActivated(detail) {
-            stopFollowing?.();
             this.layers = Array.isArray(detail?.layers) ? detail.layers.map(layer => ({ ...layer })) : [];
             this.playerSleeping = false;
             this.activationError = "";

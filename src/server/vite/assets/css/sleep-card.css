@@ -155,7 +155,7 @@
     }
 
     @keyframes vote-room-wake {
-        from { background-color: #4a351d; }
+        from { background-color: #392b4d; }
         to { background-color: #1f3f23; }
     }
 }

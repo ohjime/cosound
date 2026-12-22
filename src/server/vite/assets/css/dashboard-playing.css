@@ -173,10 +173,6 @@
     transition: none !important;
 }
 
-[data-playing] [data-room-card][data-sleeping="true"] [data-empty-mix] [data-core-card] {
-    background-color: #5a4d6b;
-}
-
 [data-playing] [data-room-content-fade] {
     position: absolute;
     inset: 0;

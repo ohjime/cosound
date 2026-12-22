@@ -132,6 +132,7 @@ class DashboardTests(TestCase):
                 headers = {"HX-Request": "true"} if route == "playing" else {}
                 response = self.client.get(self.urls[route], headers=headers)
                 self.assertContains(response, "data-sleep-mark", count=3)
+                self.assertContains(response, "bg-[#392b4d]")
                 self.assertContains(response, "Sleeping")
                 self.assertContains(response, "Mr. Sleepy Head")
                 self.assertContains(response, "data-wake-overlay")

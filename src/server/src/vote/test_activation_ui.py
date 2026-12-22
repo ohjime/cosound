@@ -62,6 +62,7 @@ class SleepingPlayerCardTests(TestCase):
                     reverse(f"vote:{route}"), {"player": vote_key(self.player)}, headers=headers,
                 )
                 self.assertContains(response, "data-sleep-mark", count=4)
+                self.assertContains(response, "bg-[#392b4d]")
                 self.assertContains(response, "Sleeping")
                 self.assertContains(response, "Mr. Sleepy Head")
                 self.assertContains(response, "data-wake-overlay")

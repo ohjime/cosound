@@ -1,5 +1,5 @@
 <c-vars room="" />
-<c-core-mix-card variant="sleep" :room="room" :finish="room|yesno:'bg-[#1f3f23],bg-[#4a351d]'">
+<c-core-mix-card variant="sleep" :room="room" finish="bg-[#392b4d]">
     <c-slot name="layer_dock">
         <c-vote-layer-indicator-dock>
             <div data-sleep-header {% if not room %}id="vote-card-header"{% endif %} role="img" aria-label="Minimum layers: {{ sleep_layers|length }}" class="flex h-7 items-center bg-neutral font-mono text-lg font-bold text-white">

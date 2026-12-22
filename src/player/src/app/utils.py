@@ -1,4 +1,7 @@
+import getpass
 import json
+import re
+import warnings
 import os
 import sys
 import typer
@@ -70,8 +73,21 @@ def read_saved_api_key() -> str | None:
         return None
 
 
+def prompt_receiver_key() -> str:
+    """Read a provisioned device key without echoing it or using shell history."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            key = getpass.getpass("Enter Receiver API Key: ").strip()
+    except (getpass.GetPassWarning, EOFError):
+        raise SystemExit("Receiver enrollment needs an interactive terminal.") from None
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", key):
+        raise SystemExit("Use the individual receiver key from Players > Receivers, not the voting token.")
+    return key
+
+
 def get_or_read_api_key():
-    return read_saved_api_key() or input("Enter Player API Key:")
+    return read_saved_api_key() or prompt_receiver_key()
 
 
 def read_current_manifest() -> dict:

@@ -1,6 +1,6 @@
 ifeq ($(OS),Windows_NT)
 CLEAR := cls
-REMOTE_ENV := set COSOUND_API_URL=https://api.cosound.ca &&
+REMOTE_ENV := set "COSOUND_API_URL=https://api.cosound.ca" &&
 else
 CLEAR := reset
 REMOTE_ENV := COSOUND_API_URL=https://api.cosound.ca
@@ -98,7 +98,7 @@ else ifeq ($(run),remote)
 	@cd src/player \
 		&& uv sync
 	@cd src/player \
-		&& $(REMOTE_ENV) uv run src/main.py $(if $(token),--token=$(token)) $(if $(master_gain),--master-gain=$(master_gain))
+		&& $(REMOTE_ENV) uv run src/main.py $(if $(token),--token=$(token)) $(if $(enroll),--enroll) $(if $(master_gain),--master-gain=$(master_gain))
 else ifdef run
 	@echo "Running command in Player Environment..."
 	@cd src/player \
@@ -108,7 +108,7 @@ else
 	@cd src/player \
 		&& uv sync
 	@cd src/player \
-		&& uv run src/main.py $(if $(token),--token=$(token)) $(if $(master_gain),--master-gain=$(master_gain))
+		&& uv run src/main.py $(if $(token),--token=$(token)) $(if $(enroll),--enroll) $(if $(master_gain),--master-gain=$(master_gain))
 endif
 
 # --- Raspberry Pi receiver ---

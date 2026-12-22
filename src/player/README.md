@@ -245,3 +245,7 @@ refine with CoreAudio labels when present (esp. LFE → sub send)
 - `src/player/src/app/player.py:248-281` — `_adapt_channels_for_output` (the correlated-copy upmix to replace).
 - `src/player/src/app/player.py:191-195` — `_default_channel_gains` (ad-hoc channel 7–8 attenuation).
 - `src/player/src/app/player.py:31` — hardcoded `fs=44100` (no resample on read).
+
+## Receiver installation (macOS, Linux and Windows)
+
+With Git, GNU Make and `uv` installed, clone the deployed branch and run `make player run=remote` from the repository root. Provision a unique receiver on the room's admin page and copy the complete command shown there (or paste the key at the prompt). The copyable command uses `make player run=remote token=<receiver-key>`; it may leave the key in terminal history. Keep voting/NFC keys separate. For an existing installation, run `make player run=remote enroll=1` to replace its receiver key without clearing downloaded audio. The prompt hides the key, and the normal setup saves it only after completing successfully. Headless Raspberry Pi installations use `make player-os` and the device's dedicated key.

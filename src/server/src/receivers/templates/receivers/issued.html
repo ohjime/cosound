@@ -18,13 +18,12 @@
         <main>
             <h1>Receiver provisioned</h1>
             <p>{{ receiver.player.name }} · {{ receiver.name }}</p>
-            <p><strong>Copy this token now.</strong> It cannot be displayed again. If lost, revoke the credential and provision another.</p>
-            <code class="token">{{ token }}</code>
-            <h2>Remote player command</h2>
-            <p>Run this in Bash from the repository root. Paste the token at the hidden prompt to keep it out of shell history and process arguments.</p>
-            <code>(set +x; umask 077; read -rsp 'Receiver token: ' COSOUND_API_KEY &amp;&amp; echo &amp;&amp; [[ -n $COSOUND_API_KEY ]] &amp;&amp; export COSOUND_API_KEY COSOUND_ON_DEMAND_ASSETS=1 &amp;&amp; make player run=remote master_gain=0.70)</code>
-            <p>Adjust master_gain between 0 and 1 for the speaker level. For local development, omit run=remote and use a credential issued by your local server.</p>
-            <p>For a Pi, follow the receiver credentials runbook instead. Clear the clipboard after installation.</p>
+            <p><strong>Copy this command now.</strong> The receiver key is shown only once. If lost, revoke this credential and provision another.</p>
+            <h2>Install on macOS, Linux or Windows</h2>
+            <p>Click the command to select it, then copy and paste into a terminal at the CoSound repository root.</p>
+            <code class="token">make player run=remote token={{ token }}</code>
+            <p>This command contains your private receiver key. It may be saved in terminal history; do not share it. Clear the clipboard when finished.</p>
+            <p>For local development, omit run=remote. For a Pi, follow the receiver credentials runbook.</p>
             <p><a href="{{ back }}">Return to receivers</a></p>
         </main>
     </body>

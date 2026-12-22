@@ -2,6 +2,7 @@ import gc
 import os
 import json
 import argparse
+import tempfile
 from app.player import SoundDevicePlayer
 from app.presence import speaker_presence
 from app.client import (
@@ -10,7 +11,7 @@ from app.client import (
 )
 from app.devices import detect_output
 from app.conditioning import CONDITION_SAMPLE_RATE, condition_manifest
-from app.utils import get_or_read_api_key, read_saved_api_key
+from app.utils import get_or_read_api_key, prompt_receiver_key, read_saved_api_key
 
 ROOT_DIR = os.path.join(os.path.dirname(__file__), "..")
 ASSETS_DIR = os.path.join(ROOT_DIR, "assets")
@@ -51,13 +52,20 @@ def setup(api_key: str, target_fs: int):
     print(f"Conditioning {len(manifest)} sound(s) @ {target_fs} Hz…")
     manifest = condition_manifest(manifest, CONDITIONED_DIR, target_fs, strict=True)
 
-    config = {"API_KEY": api_key, "MANIFEST": manifest}
-
-    # Save Config to Root Directory
-    with open(CONFIG_PATH, "w") as f:
-        json.dump(config, f, indent=4)
-
+    save_config(api_key, manifest)
     return manifest
+
+
+def save_config(api_key: str, manifest: dict) -> None:
+    """Replace the saved credential only after successful setup, with private Unix permissions."""
+    descriptor, path = tempfile.mkstemp(prefix=".cosound-", dir=os.path.dirname(CONFIG_PATH))
+    try:
+        with os.fdopen(descriptor, "w") as f:
+            json.dump({"API_KEY": api_key, "MANIFEST": manifest}, f, indent=4)
+        os.replace(path, CONFIG_PATH)
+    finally:
+        if os.path.exists(path):
+            os.remove(path)
 
 
 def main(
@@ -67,14 +75,19 @@ def main(
     output_device: str | None = None,
     headless: bool = False,
     on_demand_assets: bool = False,
+    enroll: bool = False,
 ):
-    api_key = token or os.environ.get("COSOUND_API_KEY")
+    if enroll and (headless or token):
+        raise SystemExit("--enroll requires an interactive terminal and cannot be combined with --token.")
+    api_key = prompt_receiver_key() if enroll else token or os.environ.get("COSOUND_API_KEY")
     if not api_key and headless:
         # There is nobody to answer a prompt; fail clearly so the service log says why.
         api_key = read_saved_api_key()
         if not api_key:
             raise SystemExit("No player token: set COSOUND_API_KEY (headless mode cannot prompt).")
     api_key = api_key or get_or_read_api_key()
+    if len(api_key) != 43:
+        print("Legacy player key: private sounds are unavailable. Enroll this receiver with --enroll.")
 
     # Probe the output; loops are conditioned at a shared rate, then adapted
     # to this device during loading without changing their canonical duration.
@@ -91,6 +104,9 @@ def main(
         # Leave on-disk caches intact; cache hits are checked in that worker.
         print("Preparing audio on demand; skipping collection-wide preload.")
         manifest = {}
+        if enroll:
+            get_latest_manifest(api_key, startup=True)
+            save_config(api_key, manifest)
     else:
         manifest = setup(api_key, CONDITION_SAMPLE_RATE)
     player = SoundDevicePlayer(
@@ -128,7 +144,8 @@ def main(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--token", default=None, help="Player API key")
+    parser.add_argument("--token", default=None, help="Receiver API key")
+    parser.add_argument("--enroll", action="store_true", help="Prompt for a new receiver key, replacing the saved key after authentication")
     parser.add_argument(
         "--master-gain",
         type=float,
@@ -174,4 +191,5 @@ if __name__ == "__main__":
         output_device=args.output_device,
         headless=args.headless,
         on_demand_assets=args.on_demand_assets,
+        enroll=args.enroll,
     )

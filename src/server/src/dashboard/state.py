@@ -47,13 +47,7 @@ def edit_info(player, sound):
 
 def sound_credits(sound):
     """Only return public attribution fields, never original download links."""
-    return [
-        {
-            "provider": row.provider, "creator": row.creator, "source_url": row.source_url,
-            "license": row.license, "license_url": row.license_url, "attribution": row.attribution,
-        }
-        for row in sound.media_imports.all()
-    ]
+    return sound.public_credits()
 
 
 def _operator_mix(player):

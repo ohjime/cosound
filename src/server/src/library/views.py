@@ -219,6 +219,7 @@ def library_saved_list(request):
             .select_related("cosound")
             .prefetch_related(
                 "cosound__soundlayer_set__sound__tags",
+                "cosound__soundlayer_set__sound__media_imports",
                 "cosound__soundlayer_set__sound__artist",
             )
             .order_by("-created_at")

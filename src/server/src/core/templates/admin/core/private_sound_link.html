@@ -1,0 +1,6 @@
+{% if request.user.is_superuser %}
+    <div class="mb-4 flex flex-wrap gap-3 items-center">
+        <a class="font-medium underline" href="{% url 'admin:core_sound_private_list' %}">Player-only sounds →</a>
+        <span class="text-sm">View private venue uploads without publishing them.</span>
+    </div>
+{% endif %}

@@ -988,6 +988,7 @@ export function createSoundLayersStore(rawLayers, {
                 // up linking to a different artist's site — a local track
                 // dropped over a library sound sends no artist at all.
                 artist_url: source.artist_url ?? "",
+                credits: source.credits ?? [],
                 // A different file is a different length, so the crop the
                 // artist set on the old one points into nothing. The loudness
                 // target survives — it is a preference, not a measurement, and

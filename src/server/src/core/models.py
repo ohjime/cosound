@@ -93,6 +93,12 @@ class Sound(DjangoDB.Model):
         "Player", null=True, editable=False, related_name="private_sounds",
         on_delete=DjangoDB.PROTECT,
     )
+    # An explicit staff publication is a separate sound, leaving the room's
+    # original ID, media, mixes and permissions intact.
+    public_copy = DjangoDB.OneToOneField(
+        "self", null=True, blank=True, editable=False,
+        on_delete=DjangoDB.SET_NULL, related_name="private_original",
+    )
     # Who uploaded it. A player may edit the sounds its manager created.
     created_by = DjangoDB.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, editable=False, related_name="created_sounds",
@@ -196,6 +202,15 @@ class Sound(DjangoDB.Model):
             self.embeddings = classifier(self.pk)
         super().save(*args, **kwargs)
 
+    def public_credits(self):
+        """Attribution only, never private file URLs or venue information."""
+        return [
+            {"provider": row.provider, "creator": row.creator,
+             "source_url": row.source_url, "license": row.license,
+             "license_url": row.license_url, "attribution": row.attribution}
+            for row in self.media_imports.all()
+        ]
+
     def asLayer(self, with_gain=1.0):
         if self.private_player_id is not None:
             raise ValueError("Player-only media cannot be used in a public layer.")
@@ -204,9 +219,11 @@ class Sound(DjangoDB.Model):
         # the save dialog at once. `artist_url` rides along with the name it belongs
         # to: the two are one credit, and a layer carrying one without the
         # other is how a name comes to point at the wrong artist's site.
+        credits = self.public_credits()
         return {
             "sound_id": self.pk,
             "sound_file": self.file.url,
+            **({"credits": credits} if credits else {}),
             "sound_gain": with_gain,
             "sound_title": self.title,
             "sound_artist": self.artist_name,
@@ -407,7 +424,7 @@ class Cosound(DjangoDB.Model):
 
         layers = (
             self.soundlayer_set.filter(sound__private_player=None)
-            .select_related("sound__artist").prefetch_related("sound__tags")
+            .select_related("sound__artist").prefetch_related("sound__tags", "sound__media_imports")
         )
         return [
             {

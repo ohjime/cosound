@@ -12,6 +12,12 @@ the fields in place after a trip through the picker.
         <p class="py-1 not-italic font-bold font-serif text-xs font-stretch-95%"
            x-text="'[ ' + $store.soundLayers.currentLayer?.tags + ' ]'"></p>
         <span x-text="$store.soundLayers.currentLayer?.flavor"></span>
+        <template x-for="credit in $store.soundLayers.currentLayer?.credits || []" :key="credit.provider">
+            <p class="mt-1 text-[10px] leading-snug wrap-anywhere not-italic">
+                <a class="underline" :href="credit.source_url" target="_blank" rel="noopener noreferrer" x-text="credit.attribution"></a>
+                <a class="underline" :href="credit.license_url" target="_blank" rel="noopener noreferrer" x-text="credit.license"></a>
+            </p>
+        </template>
     </div>
 </template>
 <template x-if="$store.soundLayers.currentLayer?.isNew">

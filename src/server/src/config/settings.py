@@ -427,6 +427,12 @@ UNFOLD = {
                         "link": reverse_lazy("admin:core_sound_changelist"),
                     },
                     {
+                        "title": _("Player-only sounds"),
+                        "icon": "lock",
+                        "link": reverse_lazy("admin:core_sound_private_list"),
+                        "permission": lambda request: request.user.is_superuser,
+                    },
+                    {
                         "title": _("Players"),
                         "icon": "radio",
                         "link": reverse_lazy("admin:core_player_changelist"),

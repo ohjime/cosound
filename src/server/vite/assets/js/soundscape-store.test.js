@@ -372,7 +372,7 @@ test("a layer's artist page travels with its source, never from the layer before
     // a stale one is a credit pointing at somebody else's site. A new sound's
     // upload is the case that exposes it: it names no artist at all.
     const store = await startedStore([
-        soundLayer({ artist_url: "https://cameron.example/" }),
+        soundLayer({ artist_url: "https://cameron.example/", credits: [{ creator: "Cameron" }] }),
     ]);
     assert.equal(store.layers[0].artist_url, "https://cameron.example/");
 
@@ -382,14 +382,17 @@ test("a layer's artist page travels with its source, never from the layer before
         is_local: true,
     });
     assert.equal(store.layers[0].artist_url, "");
+    assert.deepEqual(store.layers[0].credits, []);
 
     await store.setLayerSource(0, {
         sound_id: 12,
         sound_file: "/media/sounds/bell.ogg",
         sound_title: "Harbour Bell",
         artist_url: "https://sam.example/",
+        credits: [{ creator: "Sam" }],
     });
     assert.equal(store.layers[0].artist_url, "https://sam.example/");
+    assert.deepEqual(store.layers[0].credits, [{ creator: "Sam" }]);
 });
 
 test("a mix of nothing but blank layers is an empty one to save", async () => {

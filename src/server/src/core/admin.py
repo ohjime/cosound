@@ -27,6 +27,7 @@ from taggit.models import Tag
 from core.models import Manager, User, Sound, Player, Listener, Cosound, Artist, Set, Comment, PlayerProgram, ProgramTrackReverb, Post, Prediction
 from core.forms import PlayerForm, PlayerProgramForm, ProgramTrackReverbForm, SoundForm
 from core.post_admin import PostAdmin, PostLinkAdmin
+from core.private_sound_admin import PrivateSoundAdminMixin
 from core.player_events import publish_output_test
 from core.speaker_calibration import room_calibration
 from core.spatial_room import (
@@ -208,8 +209,9 @@ class SoundResource(resources.ModelResource):
 
 
 @admin.register(Sound)
-class SoundAdmin(FileFormAdmin, ModelAdmin, ImportExportModelAdmin):  # type: ignore
+class SoundAdmin(PrivateSoundAdminMixin, FileFormAdmin, ModelAdmin, ImportExportModelAdmin):  # type: ignore
     form = SoundForm
+    list_before_template = "admin/core/private_sound_link.html"
     resource_classes = [SoundResource]
     search_fields = ["title", "artist__name", "artist_legacy"]
 

@@ -1,7 +1,7 @@
 import json
 from urllib.parse import quote
 
-from django.db.models import Q
+from django.db.models import Q, prefetch_related_objects
 
 from core.layers import LayerSpec
 
@@ -119,7 +119,7 @@ def get_random_sounds(user=None):
             "flavor": sound.flavor or "",
             "tags": " / ".join(sound.tags.names()) or "Unknown",
         }
-        for sound in Sound.objects.published().filter(id__in=sound_ids).prefetch_related("tags")
+        for sound in Sound.objects.published().filter(id__in=sound_ids).prefetch_related("tags", "media_imports")
     ]
     for sound in sounds[OPENING_AUDIBLE_LAYERS:]:
         sound["mute"] = True
@@ -127,6 +127,8 @@ def get_random_sounds(user=None):
 
 
 def serialize_sounds(sounds, user=None):
+    sounds = list(sounds)
+    prefetch_related_objects(sounds, "media_imports")
     saved_ids = set()
     if user and user.is_authenticated:
         try:

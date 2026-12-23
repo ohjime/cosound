@@ -36,7 +36,7 @@ class AdminNavigationTests(TestCase):
         sidebar = admin.site.get_sidebar_list(request)
         self.assertEqual(
             [str(item["title"]) for group in sidebar for item in group["items"]],
-            ["Sounds", "Players", "Programs", "Votes", "Posts", "Comments"],
+            ["Sounds", "Player-only sounds", "Players", "Programs", "Votes", "Posts", "Comments"],
         )
         app_list = admin.site.get_app_list(request)
         app_models = {model["object_name"] for app in app_list for model in app["models"]}

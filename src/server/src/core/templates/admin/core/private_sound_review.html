@@ -1,0 +1,31 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<div class="flex flex-col gap-5 max-w-3xl">
+    <a class="underline" href="{% url 'admin:core_sound_private_list' %}">← Player-only sounds</a>
+    <section class="border border-base-200 dark:border-base-800 rounded-default p-5 flex flex-col gap-3">
+        <h2 class="text-lg font-semibold">{{ sound.title }}</h2>
+        <p>Player: {{ sound.private_player.name }} · Player only</p>
+        {% if sound.artist_name %}<p>Artist: {{ sound.artist_name }}</p>{% endif %}
+        {% if sound.duration %}<p>{{ sound.duration|floatformat:1 }} seconds</p>{% endif %}
+        {% if sound.art %}<img class="rounded-default max-w-48" alt="Sound artwork" src="{% url 'admin:core_sound_private_media' sound.pk 'art' %}">{% endif %}
+        {% if sound.file %}<audio controls preload="none" src="{% url 'admin:core_sound_private_media' sound.pk 'audio' %}"></audio>{% endif %}
+        <p>{{ sound.flavor|default_if_none:"" }}</p>
+        {% for credit in credits %}
+            <p>{{ credit.attribution }} · <a class="underline" href="{{ credit.source_url }}" rel="noopener noreferrer" target="_blank">Source</a> · <a class="underline" href="{{ credit.license_url }}" rel="noopener noreferrer" target="_blank">{{ credit.license }}</a></p>
+        {% endfor %}
+    </section>
+    {% if error %}<p role="alert" class="text-red-600">{{ error }}</p>{% endif %}
+    {% if sound.public_copy_id %}
+        <p>A public copy already exists. <a class="underline" href="{% url 'admin:core_sound_change' sound.public_copy_id %}">Manage its publication in Sounds</a>.</p>
+    {% elif sound.file %}
+        <form method="post" class="border border-base-200 dark:border-base-800 rounded-default p-5 flex flex-col gap-3">
+            {% csrf_token %}
+            <input type="hidden" name="review" value="{{ review }}">
+            <h2 class="font-semibold">Publish a public copy</h2>
+            <p>This publishes a separate sound, including its title, audio, artwork, flavor text, tags and credits, for anyone to find and use in CoSound. It does not publish the player's mixes, change its playback, or move its original sound.</p>
+            <label class="flex gap-2 items-start"><input type="checkbox" name="confirm_rights" required> I have reviewed the sound and have permission to share its audio and artwork publicly, including applicable licence conditions.</label>
+            <div><button type="submit" class="bg-primary-600 text-white font-medium rounded-default px-4 py-2">Publish public copy</button></div>
+        </form>
+    {% endif %}
+</div>
+{% endblock %}

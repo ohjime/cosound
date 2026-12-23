@@ -1,0 +1,45 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<div class="flex flex-col gap-5">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <p>These sounds belong to a player and are not in the public library. Publishing a copy leaves the original sound and its mixes unchanged.</p>
+        <a class="underline font-medium" href="{% url 'admin:core_sound_changelist' %}">Public / artist sounds</a>
+    </div>
+    <form method="get" class="flex flex-wrap gap-3 items-end">
+        <label class="flex flex-col gap-1">Search by title or player
+            <input type="search" name="q" value="{{ q }}" class="border border-base-300 rounded-default px-3 py-2 dark:bg-base-900">
+        </label>
+        <label class="flex flex-col gap-1">Player
+            <select name="room" class="border border-base-300 rounded-default px-3 py-2 dark:bg-base-900">
+                <option value="">All players</option>
+                {% for player in rooms %}<option value="{{ player.pk }}" {% if player.pk|stringformat:"s" == room %}selected{% endif %}>{{ player.name }}</option>{% endfor %}
+            </select>
+        </label>
+        <button class="bg-primary-600 rounded-default px-4 py-2 text-white font-medium" type="submit">Filter</button>
+    </form>
+    <div class="overflow-x-auto border border-base-200 rounded-default dark:border-base-800">
+        <table class="w-full text-left">
+            <thead class="bg-base-100 dark:bg-base-800">
+                <tr><th class="p-3">Sound</th><th class="p-3">Player</th><th class="p-3">Visibility</th><th class="p-3">Duration</th><th class="p-3">Created</th><th class="p-3">Public copy</th></tr>
+            </thead>
+            <tbody>
+            {% for sound in page_obj %}
+                <tr class="border-t border-base-200 dark:border-base-800">
+                    <td class="p-3"><a class="underline font-medium" href="{% url 'admin:core_sound_private_review' sound.pk %}">{{ sound.title }}</a></td>
+                    <td class="p-3">{{ sound.private_player.name }}</td>
+                    <td class="p-3">Player only</td>
+                    <td class="p-3">{% if sound.duration %}{{ sound.duration|floatformat:1 }} s{% else %}—{% endif %}</td>
+                    <td class="p-3">{{ sound.created_at|date:"Y-m-d H:i" }}</td>
+                    <td class="p-3">{% if sound.public_copy_id %}<a class="underline" href="{% url 'admin:core_sound_change' sound.public_copy_id %}">{% if sound.public_copy.published %}Published{% else %}Unpublished{% endif %}</a>{% else %}<a class="underline" href="{% url 'admin:core_sound_private_review' sound.pk %}">Review and publish copy</a>{% endif %}</td>
+                </tr>
+            {% empty %}<tr><td class="p-3" colspan="6">No player-only sounds match.</td></tr>{% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <div class="flex gap-4 items-center">
+        {% if page_obj.has_previous %}<a class="underline" href="?{{ query }}&amp;page={{ page_obj.previous_page_number }}">Previous</a>{% endif %}
+        <span>Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }} · {{ page_obj.paginator.count }} sounds</span>
+        {% if page_obj.has_next %}<a class="underline" href="?{{ query }}&amp;page={{ page_obj.next_page_number }}">Next</a>{% endif %}
+    </div>
+</div>
+{% endblock %}
